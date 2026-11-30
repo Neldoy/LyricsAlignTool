@@ -132,9 +132,9 @@ chrome --headless=new --remote-debugging-port=9222 --user-data-dir=<temp> http:/
 ```powershell
 rm data\示例\.cache, data\示例\lyrics.json, data\示例\lyrics.txt*   # 还原样例
 find . -name __pycache__ -exec rm -rf {} +
-# 重新打 zip（排除 .git）
-workenv\python.exe -c "import shutil;shutil.make_archive('..\LyricsAlignTool','zip','..','LyricsAlignTool')"
 git add -A && git commit
+# 打 zip（必须排除 .git，shutil.make_archive 会把整个仓库历史打进去）
+workenv\python.exe -c "import os,zipfile;SKIP={'.git','__pycache__','.cache'};f={'lyrics.json','lyrics.txt','lyrics.txt.bak'};z=zipfile.ZipFile('..\LyricsAlignTool.zip','w',zipfile.ZIP_DEFLATED);[z.write(os.path.join(dp,fn),os.path.join(dp,fn)) for dp,dns,fns in os.walk('LyricsAlignTool') for fn in fns if not (set(dp.split(os.sep))&SKIP or fn in f)]"
 ```
 
 ## 12. 环境真相（为什么仓库里没有 workenv）
