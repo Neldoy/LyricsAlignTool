@@ -1,0 +1,15 @@
+# 不进版本库的运行时资产
+# 理由见 docs/环境还原.md：都能用 scripts/setup_env.ps1 一条命令还原
+workenv/
+ffmpeg/
+
+# 素材（体积大、内容各异），自己往 data/ 里放
+data/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# 打包产物
+*.zip
+*.log

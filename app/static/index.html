@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>歌词校对台 - LyricsAlignTool</title>
+<link rel="stylesheet" href="/static/assets/app.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-tools">
+    <select id="projSel" class="sel" title="项目"></select>
+    <button id="btnImport" class="btn" title="导入初稿 txt（按音轨时长均分）">导入初稿</button>
+    <span class="sep"></span>
+    <select id="trackSel" class="sel" title="音轨"></select>
+    <button id="btnMode" class="btn" title="波形 / 频谱切换">波形</button>
+    <span class="sep"></span>
+    <button id="zoomOut" class="btn icon" title="缩小（滚轮亦可）">−</button>
+    <button id="zoomFit" class="btn" title="适配视图 (F)">适配</button>
+    <button id="zoomIn" class="btn icon" title="放大（滚轮亦可）">+</button>
+    <button id="btnZoomLine" class="btn" title="缩放到本行（Z）">缩放到本行</button>
+    <span class="sep"></span>
+    <button id="btnSave" class="btn primary" title="保存 (Ctrl+S)">保存</button>
+    <button id="btnExport" class="btn" title="导出 QRC 文本">导出 QRC</button>
+  </div>
+  <span class="save-state" id="saveState">就绪</span>
+</header>
+
+<main class="app-main">
+  <aside class="side">
+    <div class="side-head">
+      <span>歌词行</span>
+      <span class="muted" id="lineCount">0 行</span>
+    </div>
+    <div class="line-list" id="lineList"></div>
+  </aside>
+
+  <section class="center">
+    <div class="stage" id="stage">
+      <div class="video-box">
+        <video id="video" muted playsinline preload="auto"></video>
+      </div>
+      <button class="fold" id="btnFold" title="折叠 / 展开视频小窗">‹</button>
+      <div class="props">
+        <div class="prop-col">
+          <div class="prop-title">当前字</div>
+          <div class="wchar-line">
+            <span class="wchar" id="wChar">—</span>
+            <span class="wdur" id="wDur"></span>
+          </div>
+          <div class="prop-row">
+            <span class="lbl">字</span>
+            <input class="num text" id="wEdit" type="text" maxlength="24" spellcheck="false" placeholder="改字后回车（N 个字=拆字）">
+          </div>
+          <div class="prop-row edit-btns">
+            <button class="mini" id="btnInsertWord" title="在当前字之前插入一个字 (Insert)">插字</button>
+            <button class="mini" id="btnDeleteWord" title="删除当前字 (Delete)">删字</button>
+            <button class="mini" id="btnSplitLine" title="从当前字拆成新的一行 (Ctrl+Enter)">拆行</button>
+            <button class="mini" id="btnMergeNext" title="与下一行合并 (Ctrl+M)">并下</button>
+            <button class="mini" id="btnMergePrev" title="与上一行合并 (Ctrl+Shift+M)">并上</button>
+          </div>
+          <div class="prop-row">
+            <span class="lbl">start</span>
+            <input class="num" id="wStart" type="number" step="1" min="0">
+            <span class="btn-group">
+              <button class="mini" id="ws-50" data-kind="start" data-delta="-50">-50</button>
+              <button class="mini" id="ws-10" data-kind="start" data-delta="-10">-10</button>
+              <button class="mini" id="ws10" data-kind="start" data-delta="10">+10</button>
+              <button class="mini" id="ws50" data-kind="start" data-delta="50">+50</button>
+            </span>
+            <button class="mini head" id="wsHead" title="start = 播放头 (I)">I</button>
+          </div>
+          <div class="prop-row">
+            <span class="lbl">end</span>
+            <input class="num" id="wEnd" type="number" step="1" min="0">
+            <span class="btn-group">
+              <button class="mini" id="we-50" data-kind="end" data-delta="-50">-50</button>
+              <button class="mini" id="we-10" data-kind="end" data-delta="-10">-10</button>
+              <button class="mini" id="we10" data-kind="end" data-delta="10">+10</button>
+              <button class="mini" id="we50" data-kind="end" data-delta="50">+50</button>
+            </span>
+            <button class="mini head" id="weHead" title="end = 播放头 (O)">O</button>
+          </div>
+        </div>
+        <div class="prop-col">
+          <div class="prop-title">当前行</div>
+          <textarea class="line-text" id="lineText" rows="2" spellcheck="false" placeholder="行文本"></textarea>
+          <div class="prop-row">
+            <button class="mini wide" id="btnApplyText">应用行文本（保留时间）</button>
+            <span class="muted small" id="lineTimeInfo"></span>
+          </div>
+          <div class="prop-row">
+            <span class="lbl">偏移</span>
+            <input class="num narrow" id="offsetInput" type="number" step="10" value="0">
+            <span class="muted small">ms</span>
+            <button class="mini" id="btnApplyOffset">应用</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="wave-wrap" id="waveWrap">
+      <canvas id="waveCanvas" class="fill"></canvas>
+    </div>
+
+    <div class="wave-scroll" id="waveScroll">
+      <div class="wave-scroll-thumb" id="waveScrollThumb"></div>
+    </div>
+
+    <div class="word-wrap">
+      <canvas id="wordCanvas" class="fill"></canvas>
+      <input class="word-edit" id="wordEdit" type="text" maxlength="24" spellcheck="false" autocomplete="off" hidden>
+    </div>
+  </section>
+</main>
+
+<footer class="player">
+  <button id="btnPlay" class="btn primary play">播放</button>
+  <span class="time"><span id="timeCur">00:00.0</span><span class="muted"> / </span><span id="timeTotal">00:00.0</span></span>
+  <label class="spd">倍速
+    <select id="speedSel" class="sel small">
+      <option value="0.5">0.5</option>
+      <option value="0.75">0.75</option>
+      <option value="1" selected>1.0</option>
+    </select>
+  </label>
+  <span class="chip" id="loopChip"></span>
+  <button id="btnLoopClear" class="btn ghost">清除选区</button>
+</footer>
+
+<audio id="player" preload="metadata"></audio>
+<input type="file" id="importFile" accept=".txt,text/plain" hidden>
+
+<script src="/static/assets/api.js"></script>
+<script src="/static/assets/wave.js"></script>
+<script src="/static/assets/main.js"></script>
+</body>
+</html>

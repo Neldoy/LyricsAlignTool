@@ -1,0 +1,46 @@
+# LyricsAlignTool · 歌词校对台
+
+把流水线产出的**片段 mp4（1 视频 + 4 条音轨）**和**初稿歌词 txt**，变成校对后的 QRC 歌词。
+波形是主编辑区，视频缩成小窗；照 Aegisub 的打轴范式做（左键设起、右键设止、拖边界、逐字微调、试听五连）。
+
+## 快速开始
+
+```powershell
+# 1. 还原运行时（workenv + ffmpeg，约 150MB，只需一次）
+powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
+
+# 2. 启动
+run.bat        # 或 workenv\python.exe launch.py
+```
+
+浏览器会自动打开 <http://127.0.0.1:5002/>。素材放在 `data\<项目名>\` 下（一个 mp4 + 一个 `.txt`）。
+
+## 目录
+
+```
+app\server.py          Flask 路由（项目/音轨/peaks/频谱/歌词读写/导出）
+app\audio.py           抽轨、时长、峰值、频谱（numpy rfft）
+app\lyrics_store.py    项目扫描、QRC 解析、lyrics.json 读写、导出
+app\lyrics_format.py   导出格式（与 OperaTool-Lab 复用，保字节口径）
+app\static\            前端（原生 JS + canvas 自绘，无第三方库）
+docs\DESIGN.md         接口契约与交互规格 —— 改功能前先读
+docs\环境还原.md       workenv / ffmpeg 的来源与重建方法
+scripts\setup_env.ps1  环境还原脚本
+data\                  素材（不进 git）
+```
+
+## 依赖与环境
+
+- Python **3.10.11**（官方 embeddable 发行版）+ `flask 3.1.3` + `numpy 2.2.6`，见 `requirements.txt`
+- ffmpeg **7.1.1**（gyan.dev essentials），只要 `ffmpeg.exe`
+- 为什么不用 venv、这两个二进制从哪来：见 [docs/环境还原.md](docs/环境还原.md)
+
+## 不进 git 的东西
+
+`workenv\`、`ffmpeg\`、`data\`（见 `.gitignore`）。前两个用脚本还原，`data\` 放你自己的素材。
+
+## 自检
+
+```powershell
+workenv\python.exe app\tests_backend.py     # 52 项断言
+```
