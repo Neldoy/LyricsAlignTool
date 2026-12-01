@@ -171,6 +171,7 @@
   function curWord() {
     var l = curLine();
     if (!l || !l.words || !l.words.length) return null;
+    if (S.curWord < 0) return null; /* -1 = 未选中任何字（导航态） */
     return l.words[clamp(S.curWord, 0, l.words.length - 1)] || null;
   }
 
@@ -354,10 +355,14 @@
       if (prev && v < prev.end_ms + 1) v = prev.end_ms + 1;
       if (v > w.end_ms) {
         var oldEnd = w.end_ms;
-        if (next && next.start_ms - 1 > oldEnd) v = Math.min(v, next.start_ms - 1);
-        w.start_ms = oldEnd;
-        w.end_ms = v;
-        kind = 'end';
+        var upper = next ? next.start_ms - 1 : Infinity;
+        if (upper > oldEnd) {
+          /* 起点滑过终点：两光标交换，被拖光标变成 end，最多贴到后字 start-1 */
+          w.start_ms = oldEnd;
+          w.end_ms = Math.min(v, upper);
+          kind = 'end';
+        }
+        /* 放不下（后字紧贴/重叠）：不动，宁可拖不动也不压到邻字 */
       } else {
         w.start_ms = v;
       }
@@ -365,10 +370,14 @@
       if (next && v > next.start_ms - 1) v = next.start_ms - 1;
       if (v < w.start_ms) {
         var oldStart = w.start_ms;
-        if (prev && prev.end_ms + 1 < oldStart) v = Math.max(v, prev.end_ms + 1);
-        w.start_ms = v;
-        w.end_ms = oldStart;
-        kind = 'start';
+        var lower = prev ? prev.end_ms + 1 : -Infinity;
+        if (lower < oldStart) {
+          /* 终点滑过起点：两光标交换，被拖光标变成 start，最多贴到前字 end+1 */
+          w.start_ms = Math.max(v, lower);
+          w.end_ms = oldStart;
+          kind = 'start';
+        }
+        /* 放不下（前字紧贴/重叠）：不动 */
       } else {
         w.end_ms = v;
       }
@@ -425,6 +434,7 @@
     var n = l.words ? l.words.length : 0;
     var line = S.curLine;
     var word = S.curWord;
+    if (word < 0) word = 0; /* 未选中时走字从本行首字开始 */
     if (dir > 0) {
       if (word < n - 1) word++;
       else if (line < S.lines.length - 1) { line++; word = 0; }
@@ -585,7 +595,7 @@
     } else if (cur) {
       var cut = Math.round(cur.start_ms + (cur.end_ms - cur.start_ms) * 0.4);
       w = { char: '·', start_ms: prev ? prev.end_ms : cur.start_ms, end_ms: cut };
-      cur.start_ms = cut;
+      cur.start_ms = cut + 1; /* 与相邻字至少留 1ms 贴合间隙 */
     } else {
       var t = prev ? prev.end_ms : l.start_ms;
       w = { char: '·', start_ms: t, end_ms: t };
@@ -671,6 +681,7 @@
   }
 
   function insertWord() {
+    if (S.curWord < 0) { toast('先选中一个字再插字'); return; }
     if (!commitEdit(function () { return opInsertWord(S.curWord); })) toast('无法插字');
   }
 
@@ -1082,7 +1093,7 @@
     S.lines = [];
     for (var i = 0; i < list.length; i++) S.lines.push(normLine(list[i]));
     S.curLine = S.lines.length ? 0 : -1;
-    S.curWord = 0;
+    S.curWord = -1; /* 打开项目默认不选中字：点击波形只移播放轴 */
     S.selection = null;
     S.playRange = null;
     S.undo = [];
@@ -1151,7 +1162,7 @@
     S.playRange = null;
     S.lines = [];
     S.curLine = -1;
-    S.curWord = 0;
+    S.curWord = -1;
     S.playhead = 0;
     S.undo = [];
     S.redo = [];
@@ -1298,7 +1309,7 @@
         S.lines = next;
         S.meta = Object.assign({}, S.meta, res.meta || {});
         var l = S.lines[S.curLine];
-        if (l) S.curWord = clamp(S.curWord, 0, Math.max(0, l.words.length - 1));
+        if (l && S.curWord >= 0) S.curWord = clamp(S.curWord, 0, Math.max(0, l.words.length - 1));
       }
       S.dirty = false;
       el.saveState.classList.remove('dirty', 'err');
@@ -1357,10 +1368,10 @@
     S.lines = kept;
     if (!S.lines.length) {
       S.curLine = -1;
-      S.curWord = 0;
+      S.curWord = -1;
     } else {
       S.curLine = clamp(S.curLine, 0, S.lines.length - 1);
-      S.curWord = clamp(S.curWord, 0, Math.max(0, S.lines[S.curLine].words.length - 1));
+      if (S.curWord >= 0) S.curWord = clamp(S.curWord, 0, Math.max(0, S.lines[S.curLine].words.length - 1));
     }
     refresh(true);
     return true;
@@ -1409,6 +1420,12 @@
 
     /* 焦点在输入框时其余快捷键一律不拦截（Enter 由输入框自己提交，见 #wEdit / #wordEdit） */
     if (typing) return;
+    /* Esc = 取消选中字（回到导航态：点击波形只移播放轴） */
+    if (code === 'Escape') {
+      e.preventDefault();
+      if (S.curWord >= 0) { S.curWord = -1; refresh(true); }
+      return;
+    }
     /* 焦点在按钮上时，空格/回车留给按钮自身的点击 */
     if (onBtn && (isEnter || code === 'Space')) return;
     if (e.altKey) return;
@@ -1472,6 +1489,8 @@
     getSpectrum: function () { return S.spectrum; },
     beginEdit: function () { pushUndo(); },
     endEdit: function () { /* 拖动结束，快照已在 beginEdit 压栈 */ },
+    hasWordSelected: function () { return S.curWord >= 0; },
+    onSelectWord: function (word) { setCurrent(S.curLine, word, { seek: false }); },
     onSeek: function (ms, seekAudio) { seekTo(ms, seekAudio !== false); },
     onSetWordBoundary: function (kind, ms, opts) { return editWordAt(S.curWord, kind, ms, opts); },
     onShiftLine: function (delta, opts) { shiftLine(delta, opts); },
@@ -1488,6 +1507,11 @@
       return editWordAt(word, kind, ms, { noUndo: true, line: line });
     },
     onSelectWord: function (line, word) { setCurrent(line, word, { seek: false }); },
+    /* 点击字块 = 选中/再点取消（toggle）；拖动边界另行强制选中 */
+    onClickWord: function (line, word) {
+      if (S.curLine === line && S.curWord === word) { S.curWord = -1; refresh(true); return; }
+      setCurrent(line, word, { seek: false });
+    },
     onEditText: function (line, word, rect) { openWordEditor(line, word, rect); }
   };
 

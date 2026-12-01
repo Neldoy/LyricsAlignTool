@@ -609,8 +609,11 @@
     if (x < 0 || x > this.w) return;
     if (e.button === 2) {
       e.preventDefault();
-      var t2 = Math.round(this.xToTime(x));
-      this.host.onSetWordBoundary('end', t2, {});
+      /* 只有选中了字才打 end 点；导航态右键不改任何字 */
+      if (this.host.hasWordSelected && this.host.hasWordSelected()) {
+        var t2 = Math.round(this.xToTime(x));
+        this.host.onSetWordBoundary('end', t2, {});
+      }
       this.draw();
       return;
     }
@@ -618,6 +621,8 @@
     if (e.detail > 1) return; /* 双击交给 dblclick 处理，避免重复落 start */
     var hit = this.hitBoundary(x);
     if (hit) {
+      /* 拖边界 = 明确编辑意图：自动选中该字 */
+      if (this.host.onSelectWord) this.host.onSelectWord(hit.word);
       this.drag = {
         mode: 'boundary',
         hit: hit,
@@ -695,7 +700,10 @@
       else this.draw();
     } else if (d.mode === 'click' && !d.moved) {
       var t = Math.round(d.startT);
-      this.host.onSetWordBoundary('start', t, {});
+      /* 选中字时点击 = 打 start 点；未选中（导航态）只移播放轴，不碰任何字 */
+      if (this.host.hasWordSelected && this.host.hasWordSelected()) {
+        this.host.onSetWordBoundary('start', t, {});
+      }
       this.host.onSeek(t, true);
     }
     this.cv.style.cursor = 'crosshair';
@@ -972,6 +980,8 @@
     var x = this.localX(e);
     var hit = this.hitBoundary(x);
     if (hit) {
+      /* 拖边界 = 明确编辑意图：强制选中该字（再点取消的 toggle 不适用拖动） */
+      this.host.onSelectWord(hit.line, hit.word);
       this.drag = {
         line: hit.line,
         kind: hit.kind,
@@ -983,7 +993,7 @@
       return;
     }
     var at = this.wordAt(x);
-    if (at) this.host.onSelectWord(at.line, at.word);
+    if (at) this.host.onClickWord(at.line, at.word);
   };
 
   WordBar.prototype.dragMove = function (e) {
