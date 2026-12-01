@@ -245,6 +245,32 @@ def create_app(data_dir: str) -> Flask:
         store.write_export(proj, text)
         return _attachment(text, store.export_filename(doc))
 
+    # ------------------------------------------------------ 初稿读写（批 2）
+
+    @app.get("/api/projects/<pid>/lyrics/draft")
+    @_api
+    def get_draft(pid):
+        """初稿快照：{name, text, hash, mtime_ns}；无初稿 404。"""
+        proj = _project(root, pid)
+        draft = store.find_lyric_draft(proj)
+        if not draft:
+            raise FileNotFoundError("工程内无初稿 txt")
+        return jsonify(store.draft_snapshot(draft))
+
+    @app.post("/api/projects/<pid>/lyrics/sync")
+    @_api
+    def sync_draft(pid):
+        """body = lyrics 文档 → normalize → 备份(仅一次) → 写回初稿 txt + lyrics.json。"""
+        proj = _project(root, pid)
+        doc = request.get_json(silent=True)
+        if not isinstance(doc, dict):
+            raise ValueError("请求体必须是 JSON 对象")
+        if not isinstance(doc.get("lines"), list):
+            raise ValueError("lines 必须是数组")
+        if not store.find_lyric_draft(proj):
+            return jsonify({"error": "工程内无初稿 txt，无法写回"}), 409
+        return jsonify(store.sync_draft(proj, doc))
+
     # ------------------------------------------------------------ 兜底错误
 
     @app.errorhandler(404)

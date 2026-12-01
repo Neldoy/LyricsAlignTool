@@ -21,13 +21,16 @@
 ```
 data/<项目名>/
   <任意>.mp4            # 1 视频 + N 音轨（本项目固定 4 轨，顺序=流水线产物：原音/伴奏/人声/左伴右唱）
-  lyrics_qrc_<ms>.txt   # 初稿（QRC 兼容变体，带 XML 壳）
+  lyrics_qrc_<ms>.txt   # 初稿（QRC 兼容变体，带 XML 壳）；校对台编辑器的绑定文件
+  lyrics_qrc_<ms>.txt.backup  # 初稿首次写回前的原文备份（只建一次，已存在永不覆盖）
   lyrics.json           # 校对中间态（本工具写）
   lyrics.txt            # 导出产物（本工具写；与初稿同名时先备份 .bak）
   .cache/               # 抽轨缓存（m4a/peaks/spectrum），可随时删
 ```
 
 项目 id = 目录名（URL 里 `quote` 编码）。**路径穿越必须校验**（realpath 前缀判断）。
+初稿绑定 = `find_lyric_draft()` 结果（`lyrics_qrc_<ms>.txt` 优先），不允许选到
+`lyrics.txt` / `lyrics_raw.txt` / `.backup`。
 
 ### 1.2 lyrics.json（与 docs/05 §1.1 完全一致）
 
@@ -45,6 +48,7 @@ data/<项目名>/
 - QRC 行：`^\[(\d+),(\d+)\](.*)$`，字：`([^()]+)\((\d+),(\d+)\)`，第二个数按**时长**解释。
 - 头部 `[ti:]` `[ar:]` `[al:]` `[offset:]` 取 meta。
 - 找不到任何带时间的行 → 视为纯文本：返回 `lines: []` + `raw_text`，由前端按音轨时长均分后 POST import。
+- 前端编辑器的 `parseDraftText`（§4.8.1）与这里同语义，但**无时间行保留为"待对齐"行**（`words` 空、文本保留）。
 
 ## 2. HTTP API
 
@@ -62,6 +66,11 @@ data/<项目名>/
 | PUT | `/api/projects/<id>/lyrics` | body = 1.2 结构；规范化后原子写 lyrics.json，回写规范化结果 |
 | POST | `/api/projects/<id>/lyrics/import` | `{text, duration_ms}` → 按行/字均分重建时间轴，写 lyrics.json + lyrics_raw.txt |
 | GET | `/api/projects/<id>/lyrics/export` | 生成 QRC 文本（`lyrics_format.lyrics_to_qrc`），写 `lyrics.txt`（同名先备份 `.bak`），`Content-Disposition: attachment` |
+| GET | `/api/projects/<id>/lyrics/draft` | 初稿快照 `{name, text, hash(sha1 hex, 原始字节), mtime_ns}`；text 按 utf-8-sig 解码；工程无初稿 → 404 |
+| POST | `/api/projects/<id>/lyrics/sync` | body = 1.2 结构 → normalize → 备份（`<初稿名>.backup`，仅首次）→ `lyrics_to_qrc` 序列化写回初稿 txt（**编码/换行跟随源文件**：源带 BOM 保留 BOM，源 CRLF 写 CRLF）→ 写 lyrics.json → 返回 `{name, text, hash, mtime_ns}`；无初稿 → 409 |
+
+`GET/PUT /lyrics` 与 `GET /lyrics/export` 行为不变。`PUT /lyrics` 仍只写 lyrics.json；前端仅在**无初稿工程**时回退使用它保存（见 §4.8）。
+写回序列化口径（`lyrics_to_qrc`）：`[al:]` 缺省输出"未知专辑"、`[by:]` 置空、`<QrcHeadInfo SaveTime>` 每次重生成——源初稿的头字段如有特殊值，以同目录 `.backup` 留存的原文为准。
 
 音轨标签固定：`["原音","伴奏","人声","左伴右唱"]`（与流水线产物轨道顺序一致），索引即 `0..3`（不足 4 条按实际数量给）。
 
@@ -71,31 +80,42 @@ data/<项目名>/
 
 ```
 启动页  覆盖层   视频/歌词/项目名 + 「导入并开始校对」 + 已有项目列表
-header  48px   项目下拉 | 音轨下拉 | 波形/频谱 | 缩放 -/适配/+ | 保存 | 导出 QRC | 状态
-main    grid: 220px  | 1fr
-  左栏 行列表（行号/文本/时长；异常行标红；点击选中并跳到该行起点）
-  中列 三行：
-      .stage   视频小窗(360×203) + 当前字属性面板（flex:1）
-      .wave    canvas（主编辑区，min-height 220px）
-      .wordbar canvas（字块条，高度 88px）
+header  48px   项目下拉 | 导入初稿 | 音轨下拉 | 波形/频谱 | 缩放 -/适配/+ | 缩放到本行
+               | 一键匹配时间 | 导出 QRC | 状态（无"保存"按钮、无"未保存修改"字样）
+main    左栏 220px 行列表（跟随波形区冻结/刷新）
+        中列：
+          .stage    flex:1 1 auto  视频小窗 360×203（左上，可折叠）
+                    └ 右侧整列 = 编辑器面板 #editorPanel（批 2 可编辑）
+                       头部：#editorFileName | #editorState 角标 | #btnEditorSync(保存修改)
+                       主体：#draftEditor（textarea，等宽字体，显示磁盘原文，可直接编辑）
+          .wave-wrap flex:0 0 340px  （定高，约改版前的 60%）
+                    └ 右端叠加竖排按钮条 #waveTools：
+                        #btnSync(保存) / #btnAddWord(添字) / #btnDelWord(删字)
+          .wave-scroll 14px   波形底部横向滚动条
+          .word-wrap  88px    字块条
 footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 清除选区
 ```
 
 ### 3.1 DOM id（B 必须用这些 id，A 不关心）
 
-`#projSel #btnImport #btnSave #btnExport #saveState #trackSel #btnMode #zoomIn #zoomOut #zoomFit
-#video #waveWrap #waveCanvas #wordCanvas #lineList #lineCount
-#wChar #wStart #wEnd #wDur #ws-50 #ws-10 #ws10 #ws50 #we-50 #we-10 #we10 #we50 #wsHead #weHead
-#lineText #btnApplyText #lineTimeInfo #offsetInput #btnApplyOffset
+`#projSel #btnImport #btnExport #saveState #trackSel #btnMode #zoomIn #zoomOut #zoomFit
+#btnZoomLine #btnFillGaps #video #stage #btnFold
+#waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
+#wordWrap #wordCanvas #wordEdit #lineList #lineCount
+#editorPanel #editorFileName #editorState #btnEditorSync #draftEditor
 #btnPlay #timeCur #timeTotal #speedSel #loopChip #btnLoopClear
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
+
+批 1/2 已删除的 id（不得再引用）：`#btnSave #wChar #wStart #wEnd #wDur #ws-50 #ws-10 #ws10 #ws50
+#we-50 #we-10 #we10 #we50 #wsHead #weHead #wEdit #lineText #btnApplyText #lineTimeInfo
+#offsetInput #btnApplyOffset`（起止时间改拖动/快捷键，行文本改右侧编辑器，字改双击/Enter）。
 
 ## 4. 交互规格（照 Aegisub）
 
 ### 4.1 波形区鼠标
 
-**选中开关**：字块条点字块 = 选中该字（右栏显示该字）；再点同一个字块（或按 `Esc`）= 取消选中。
-**点击波形（左右键）永不改字，任何选中状态都只移动播放头**；字的起止时间只通过：拖边界、右栏 `#wStart/#wEnd` 输入框、±按钮、`I/O` 键（=播放头）。
+**选中开关**：字块条点字块 = 选中该字；再点同一个字块（或按 `Esc`）= 取消选中。
+**点击波形（左右键）永不改字，任何选中状态都只移动播放头**；字的起止时间只通过：拖边界、键盘 `[ ] ; '`、`I/O` 键（=播放头）。
 **只有当前选中字的边界线可拖**；其他字要先选中才能编辑。
 
 | 操作 | 行为 |
@@ -108,7 +128,7 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 | 滚轮 | 以光标为锚点横向缩放；Shift+滚轮=横向平移 |
 | 双击 | 适配视图（fit） |
 
-**贴合/交换规则**（对所有起止时间编辑入口生效）：start 最小只能贴到前字 `end_ms + 1`，end 最大只能贴到后字 `start_ms − 1`（填满空隙但不重叠）；拖动中 start 滑过自己的 end（或 end 滑过 start）时两根光标交换身份、被拖的光标继续拖，永远保证 `start ≤ end`；后字/前字已紧贴放不下时宁可拖不动，绝不与邻字重叠。入口：拖边界、`#wStart/#wEnd` 输入框、±按钮、键盘 `[ ] ; '`、`I/O` 取播放头。
+**贴合/交换规则**（对所有起止时间编辑入口生效）：start 最小只能贴到前字 `end_ms + 1`，end 最大只能贴到后字 `start_ms − 1`（填满空隙但不重叠）；拖动中 start 滑过自己的 end（或 end 滑过 start）时两根光标交换身份、被拖的光标继续拖，永远保证 `start ≤ end`；后字/前字已紧贴放不下时宁可拖不动，绝不与邻字重叠。入口：拖边界、键盘 `[ ] ; '`、`I/O` 取播放头。
 
 ### 4.2 键盘
 
@@ -121,7 +141,7 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 | `;` `'` | 当前字 end −10 / +10ms（Shift 为 50ms） |
 | I / O | start / end = 播放头 |
 | S | 播放当前行；Q/W/E/D = 起点前500 / 止点后500 / 行首500 / 行尾500 |
-| Ctrl+S | 保存（保存后自动跳到下一行开头） |
+| Ctrl+S | **波形区同步**（= 点 `#btnSync`）：写回初稿 txt + lyrics.json，保存后自动跳到下一行开头；无改动时只跳行。文本区的保存用 `#btnEditorSync` |
 | Ctrl+Z / Ctrl+Y | 撤销 / 重做（快照栈，≥50 步） |
 | F | 适配缩放 |
 | Esc | 取消选中当前字（回到导航态：波形点击只移播放轴） |
@@ -149,15 +169,20 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 
 | 操作 | 入口 | 语义 |
 |---|---|---|
-| 改字 | 双击字块条上的字块；或右栏 `#wEdit` 输入后回车；或快捷键 `Enter` | 输入 1 个字 = 替换；输入 N>1 个字 = 把该字拆成 N 个字，时间在 `[start, end]` 内均分（不改动后续字） |
-| 改整行文本 | 双击行列表某行 → 聚焦 `#lineText`；或 `#btnApplyText` | **字数相同**时按位替换、**时间全部保留**；字数不同时保留公共前缀的时间，新增字插入原间隙、多余字按相邻间距分配（不再一律均分整行） |
-| 插字 | 右栏「插字」按钮；快捷键 `Insert` | 在当前字**之前**插入一个占位字：前字与当前字间隙 **≥50ms** → 新字**填满空隙**（`[前字end, 当前字start]`）；间隙 **<50ms**（含贴合拖拽产生的 `前字end+1` 状态）或行首 → **空隙连同当前字前 40%** 一起给新字（`[前字end, 当前字start + 时长×40%]`），当前字保留后 60%。50ms 以下单独成字无意义，视为紧贴 |
-| 删字 | 右栏「删字」按钮；快捷键 `Delete` | 删除当前字；若该行只剩这一个字，整行一起删 |
-| 拆分行 | 右栏「从本字拆行」；快捷键 `Ctrl+Enter` | 把当前行从**当前字**起切成两行：原行保留前段，新行从当前字开始；两行 text 各自重拼，行 end = 末字 end |
-| 并入下一行 | 右栏「并入下一行」；快捷键 `Ctrl+M` | 当前行 words 与下一行 words 拼接成一行，end 取两者末字的较大者 |
-| 并入上一行 | 右栏「并入上一行」；快捷键 `Ctrl+Shift+M` | 同上，方向相反 |
+| 改字 | 双击字块条上的字块；或快捷键 `Enter`（选中字后就地输入） | 输入 1 个字 = 替换；输入 N>1 个字 = 把该字拆成 N 个字，时间在 `[start, end]` 内均分（不改动后续字） |
+| 改整行文本 | **右侧初稿编辑器 `#draftEditor`**：直接改文本 → `#btnEditorSync`（或切到波形区自动同步） | 走 §4.8 文本合并引擎：文件没改时间的行保留内存时间（同字数按位替换 / 字数不同 `realignWords`）；改过时间的行以文件为准 |
+| 插字 | 波形区竖条「添字」按钮（`#btnAddWord`）；快捷键 `Insert` | 在当前字**之前**插入一个占位字（`·`）：前字与当前字间隙 **≥50ms** → 新字**填满空隙**；间隙 **<50ms**（含贴合产生的 `前字end+1`）或行首 → 空隙连同当前字前 40% 一起给新字，当前字保留后 60% |
+| 删字 | 波形区竖条「删字」按钮（`#btnDelWord`）；快捷键 `Delete` | 删除当前字；若该行只剩这一个字，整行一起删 |
+| 拆分行 | 快捷键 `Ctrl+Enter`（按钮已移除） | 把当前行从**当前字**起切成两行：原行保留前段，新行从当前字开始；两行 text 各自重拼，行 end = 末字 end。也可直接在初稿 txt 里换行 |
+| 并入下一行 | 快捷键 `Ctrl+M`（按钮已移除） | 当前行 words 与下一行 words 拼接成一行，end 取末字 end。也可直接在初稿 txt 里去掉换行 |
+| 并入上一行 | 快捷键 `Ctrl+Shift+M`（按钮已移除） | 同上，方向相反 |
+| 增删行 | 初稿编辑器：加行 = 新增一行文本；删行 = 删掉一行 | 新增行没有时间 → 成为"待对齐"行（`words` 空，行文本保留）；在 txt 里给该行补 `[起,长]字(起,长)…` 标注后「保存修改」即完成对齐（该行以文件时间为准）。删除的行其时间一并丢弃 |
 
-拆/并之后必须重算：`line.text = words.map(char).join('')`，`line.start_ms = words[0].start_ms`，`line.end_ms = 最后一个字的 end_ms`。
+拆/并之后必须重算：`line.text = words.map(char).join('')`，`line.start_ms = words[0].start_ms`，`line.end_ms = 最后一个字的 end_ms`。任一端是待对齐行（有文本、无字）时拆/并拒绝执行（文本会被吞），先在 txt 里补时间再操作。
+
+**待对齐行**：`words` 为空且**无有效时长（`end <= start`，如 `[0,0]` / `[2000,0]`）**的歌词行（文本保留）是唯一合法的"待对齐"状态——合并引擎新增的无标注行就是这种；任何字编辑入口都不会清掉它（`commitEdit` 只清理无字且无文本的真空行）。
+它们随同步写回 txt（序列化为 `[起,长]行文本`），行列表时长 0、波形不画字块；导出前体检会提示。
+行级时间有效（`[start,dur]纯文本`、无逐字标注）的行**不是**待对齐行：加载时按行起止均分展开为可编辑字块（旧行为），保存后即成为逐字时间。
 
 ### 4.6 缩放
 
@@ -171,12 +196,50 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 - 倍速（footer `#speedSel`，1.0/0.7/0.5/0.3/0.2 五档，默认 **0.5**）必须同时写 `defaultPlaybackRate`：切轨/换项目会 `load()`，
   媒体加载算法会把 `playbackRate` 重置回 `defaultPlaybackRate`，只改 `playbackRate` 的话切轨后倍速就丢了。
 
+### 4.8 双区同步（初稿编辑器，批 2）
+
+页面分两个编辑区：**波形区**（波形 canvas + 字块条 + 左侧行列表 + 横向滚动条）与**文本区**（右侧初稿编辑器 `#editorPanel`）。
+
+- **激活区**：默认波形区。文本区 = 面板 `mousedown`/编辑框聚焦；波形区 = 波形 canvas / 字块条 / 行列表 / 滚动条 `mousedown`。
+  激活区边框/标题主色高亮；冻结区无高亮。
+- **脏判定**：`waveDirty` = 模型自上次落盘有改动（`commitEdit`/拖动/一键匹配置位）；`editorDirty` = 编辑框内容 ≠ 磁盘快照（按 `\n` 归一后比较，CRLF 不影响）。
+- **角标**：`#editorState` 状态为 `未载入 / 无初稿 / 已同步 / 待同步`；`待同步` 为黄色角标（文本区有未提交内容）。
+  波形区脏时 `#btnSync` 描橙圈；文本区脏时 `#btnEditorSync` 描橙圈。
+- **按钮可用性（D8）**：`#btnSync` 只在 `waveDirty` 时启用；`#btnEditorSync` 只在 `editorDirty` 时启用；工程无初稿时编辑器禁用、`#btnEditorSync` 恒禁用。
+- **无初稿工程**：波形区保存（按钮 / Ctrl+S / 切区与切工程前的自动同步）回退为 `PUT /lyrics`——仅写 lyrics.json，不改任何 txt；状态栏与 toast 标注"仅 lyrics.json"。
+- **落盘动作（两区共用，D7）**：`POST /lyrics/sync`（§2）→ 更新基线（`lastDiskText = resp.text`、`lastKnownHash = resp.hash`）→ 模型按写回文本重建 → 清脏 → 刷新行列表/波形/编辑框。**仅波形区直存路径**在写回前会把磁盘里"无行级时间、无逐字标注（`start==end==0`）且模型缺失"的裸文本行补进模型为待对齐（只增不改，不置脏、不入撤销栈）；行级时间行后端加载不丢、不在此列；文本区保存以编辑框文本为权威，跳过补行（编辑框里删掉的裸行不能被补回）。
+- **文本区保存**（`#btnEditorSync`）：先 `mergeDraftText(#draftEditor.value)`（§4.8.1 合并引擎）→ 再同一落盘动作 → 编辑框回显 `resp.text`。
+- **切换激活区**：离开区脏 → 先自动同步（toast 提示），成功才切换；失败保持原激活区并报错。
+- **切换工程**：同样先把脏区落盘（文本区优先），失败则中止切换并报错。
+- **失败语义**：解析失败 / IO 错误 → 明确报错，不更新基线、不清脏、不改选中。
+
+#### 4.8.1 文本合并引擎（文本 → 时间）
+
+前端 `parseDraftText(text)` 与后端 `parse_lyrics_text` 同语义（交叉验证过样例）：去 `<QrcInfos>` 壳；
+`[ti:][ar:][al:][offset:][by:]` 进 meta；`[start,dur]字(start,dur)...` 进行/字；无时间行 → 纯文本行（`words` 空）。
+**壳/行格式破损 → 抛错中止**，不合并不落盘。壳外残留（`LyricContent` 属性与标准壳标签之外的任何非空内容，
+如 `</QrcInfos>` 之后追加的行）同样视为壳破损 → 抛错中止，绝不静默丢弃。
+
+合并规则（`mergeDraftText`）：
+
+1. 新解析行与当前模型做**整行文本完全相同的单调锚定**（LCS），锚点之间剩余行按顺序配对。
+2. 对每个配对行先与**上次磁盘快照**（`parse(lastDiskText)`）做同样的匹配，判 `timeTouched`：
+   该行字时间标注数组 `(start,end) 序列` + 行 start 与快照对应行不同 → true；快照无对应行 → true。
+3. `timeTouched == false` → 保留内存时间（含未同步的拖动），只应用文本变化：
+   同字数按位替换；字数不同走 `realignWords`（公共前后缀保留，中间在旧区间均分/塞空隙，可产生 0 时长占位字）。
+4. `timeTouched == true` → 该行整体以文件为准（文本+时间都采用解析值）。
+5. 新文件多出的行：自带逐字时间标注 → 直接采用文件时间（一步完成对齐）；无标注 → 新增"待对齐"行（`words` 空，按位置插入）。模型多出的行 → 丢弃。
+6. 整体走 `commitEdit` 单步提交（可撤销），行 end 重算为末字 end；`[ti:][ar:][offset:]` 也以编辑框为准。
+
+外部文件监听（2s 轮询 / `externalNotice`）属批 3；本批已保留 `lastKnownHash` 基线。
+
 ## 5. 视觉规格
 
 浅色主题（与现有工具一致）：背景 `#f7f8fa`，面板 `#fff`，边框 `#e5e6eb`，主色 `#185fa5`，
 强调（当前字）`#e24b4a`，警告 `#d4380d`，成功 `#3b6d11`。
 字体 `-apple-system, "Microsoft YaHei", sans-serif`，基准 13px。波形色 `#3d4553`，进度 `#185fa5`。
 视频小窗固定宽 360px（16:9），可折叠为 0（按钮 `#btnFold`）。
+激活区高亮 = 边框主色 + 2px 淡色光圈；"待同步"角标底色 `#fff4e5`、文字 `#c76a00`；脏按钮描边 `#f0a020`。
 
 ## 6. 验收（集成时我按这个测）
 

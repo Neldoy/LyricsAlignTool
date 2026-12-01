@@ -23,7 +23,14 @@
     undo: [],
     redo: [],
     offsetApplied: 0,
-    dirty: false
+    dirty: false,
+    /* ---- 批 2：双区同步模型（方案 §4） ---- */
+    activeZone: 'wave',      // 'wave' | 'editor'
+    lastDiskText: null,      // 打开 / 上次同步时的磁盘初稿文本（基线，可能含 CRLF）
+    lastKnownHash: '',       // 上次磁盘快照 sha1（批 3 外部轮询的自写抑制用）
+    draftReady: false,       // 是否绑定到工程内的初稿 txt
+    draftName: '',
+    zoneBusy: null           // 正在自动同步的区切换 promise（防重入）
   };
 
   var UNDO_LIMIT = 60;
@@ -76,13 +83,26 @@
     el.saveState.classList.toggle('err', !!isErr);
   }
 
-  /* 未保存状态（波形区脏）：顶栏不再显示"未保存修改"字样，
-   * 批 1 用 #btnSync 描边提示，两区角标由批 2 接管。 */
+  /* 双区脏状态（D8）：波形区脏 = 模型自上次落盘有改动（S.dirty）；
+   * 文本区脏 = 编辑框内容 ≠ 磁盘快照（editorIsDirty）。
+   * 两个同步按钮都只在本区脏时启用，脏时描橙圈；激活区区边框高亮，
+   * 冻结区有未提交内容时 #editorState 显示黄色"待同步"角标。 */
   function updateDirtyUI() {
+    var waveDirty = !!S.dirty;
+    var edDirty = editorIsDirty();
     if (el.btnSync) {
-      el.btnSync.classList.toggle('dirty', !!S.dirty);
-      el.btnSync.title = S.dirty ? '保存 (Ctrl+S) · 有未保存的修改' : '保存 (Ctrl+S)';
+      el.btnSync.disabled = !waveDirty || !S.project;
+      el.btnSync.classList.toggle('dirty', waveDirty);
+      el.btnSync.title = waveDirty ? '保存 (Ctrl+S) · 波形区有未保存的修改' : '保存 (Ctrl+S)';
     }
+    if (el.btnEditorSync) {
+      el.btnEditorSync.disabled = !edDirty || !S.draftReady;
+      el.btnEditorSync.classList.toggle('dirty', edDirty);
+      el.btnEditorSync.title = edDirty ? '保存修改 · 文本区有未保存的修改' : '保存修改（文本区）';
+    }
+    if (el.editorPanel) el.editorPanel.classList.toggle('active-zone', S.activeZone === 'editor');
+    if (el.waveWrap) el.waveWrap.classList.toggle('active-zone', S.activeZone === 'wave');
+    syncEditorState();
   }
 
   function markDirty() {
@@ -117,12 +137,14 @@
       if (words[k].start_ms < start) start = words[k].start_ms;
       if (words[k].end_ms > end) end = words[k].end_ms;
     }
-    /* 只有行文本、没有逐字数据时，按行起止均分出字块，保证可编辑 */
-    if (!words.length && text) {
+    /* 只有行文本、没有逐字数据、且行起止有效时，按行起止均分出字块，保证可编辑。
+     * 0 时长（start==end==0）的"待对齐"行保持 words 空：合并引擎新增的行就是这种，
+     * 不能被伪造成从 0 开始的假字块。 */
+    if (!words.length && text && end > start) {
       var chars = Array.from(text.replace(/\s+/g, ''));
       if (chars.length) {
         var s0 = start;
-        var e0 = end > start ? end : start + chars.length * 200;
+        var e0 = end;
         var step = (e0 - s0) / chars.length;
         for (var n = 0; n < chars.length; n++) {
           words.push({
@@ -277,8 +299,8 @@
     if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
   }
 
-  /* 右侧面板改为歌词文件编辑器（批 1 只读占位，#editorPanel / #draftEditor）。
-   * 这里只刷新随选中状态联动的东西：竖条"添字/删字"可用性、编辑器角标、工具栏按钮。
+  /* 右侧面板改为歌词文件编辑器（#editorPanel / #draftEditor，批 2 可编辑）。
+   * 这里只刷新随选中状态联动的东西：竖条"添字/删字"可用性、双区脏位/角标/按钮。
    * 行文本/偏移输入框已随"当前字/当前行"面板删除。 */
   function renderPanel() {
     var w = curWord();
@@ -286,11 +308,7 @@
     if (el.btnAddWord) el.btnAddWord.disabled = !hasWord;
     if (el.btnDelWord) el.btnDelWord.disabled = !hasWord;
     if (el.btnFillGaps) el.btnFillGaps.disabled = !S.lines.length;
-    if (el.editorState) {
-      el.editorState.textContent = !S.project ? '未载入'
-        : (S.project.lyric_file ? '只读' : '无初稿');
-    }
-    updateDirtyUI();
+    updateDirtyUI(); /* 含 #editorState 角标与双区高亮 */
   }
 
   /* ------------------------------ 撤销 ------------------------------ */
@@ -455,22 +473,33 @@
   /* ------------------------ 文本编辑（DESIGN §4.5） ------------------------ */
 
   /* 所有文本类编辑（改字/改整行/插/删/拆/并）都走 commitEdit：
-   * 快照 → 变更 → 清理空行 → 重拼行 → 入撤销栈 → 重绘。 */
-  function commitEdit(mutate) {
-    if (!S.lines.length) return false;
+   * 快照 → 变更 → 清理空行 → 重拼行 → 入撤销栈 → 重绘。
+   * opts.keepEmpty：保留 0 字行 —— 合并引擎产生的"待对齐"行 words 为空，
+   * 不能被当垃圾清掉（行文本仍要写回 txt）。 */
+  function commitEdit(mutate, opts) {
+    var keepEmpty = !!(opts && opts.keepEmpty);
+    if (!S.lines.length && !keepEmpty) return false;
     var before = snapshot();
     var plan = mutate();
     if (!plan) { refresh(true); return false; }
     var i;
     var removed = 0;
-    for (i = S.lines.length - 1; i >= 0; i--) {
-      var ln = S.lines[i];
-      if (!ln.words || !ln.words.length) {
-        S.lines.splice(i, 1);
-        if (i < plan.line) removed++;
+    if (!keepEmpty) {
+      for (i = S.lines.length - 1; i >= 0; i--) {
+        var ln = S.lines[i];
+        if (!ln.words || !ln.words.length) {
+          /* 有文本的 0 字行 = "待对齐"行（DESIGN §4.5）——任何编辑入口都不清掉，
+           * 否则下一次保存会把该行从初稿 txt 里永久写没；只清真正无字无文本的空行 */
+          if (ln.text) continue;
+          S.lines.splice(i, 1);
+          if (i < plan.line) removed++;
+        }
       }
     }
-    for (i = 0; i < S.lines.length; i++) reflowLine(S.lines[i]);
+    for (i = 0; i < S.lines.length; i++) {
+      /* 0 字行（待对齐）没有字可拼，text 原样保留 */
+      if (S.lines[i].words && S.lines[i].words.length) reflowLine(S.lines[i]);
+    }
     if (!S.lines.length) {
       S.curLine = -1;
       S.curWord = 0;
@@ -558,7 +587,295 @@
   }
 
   /* 改整行文本入口（#lineText / #btnApplyText）已随"当前行"面板移除；
-   * 字数不同的对齐算法 realignWords 保留，供批 2 的文本合并引擎复用。 */
+   * 改整行统一走右侧初稿编辑器的文本合并引擎（下方 §5 引擎）。 */
+
+  /* ------------- 初稿文本解析 / 文本→时间合并引擎（方案 §5，批 2） ------------- */
+
+  function asInt(v) {
+    var n = Math.round(Number(v));
+    return isFinite(n) ? n : 0;
+  }
+
+  /* 与后端 parse_lyrics_text 同语义（app/lyrics_store.py）：
+   * 去 <QrcInfos> 壳；[ti:][ar:][al:][offset:][by:] 进 meta；
+   * `[start,dur]字(start,dur)...` → 行/字；无时间行 → 纯文本行（words 空）。
+   * 壳 / 行格式破损 → 抛错：调用方必须中止（不合并、不落盘）。 */
+  function parseDraftText(text) {
+    var src = String(text == null ? '' : text);
+    var content = src;
+    if (/<QrcInfos/i.test(src) || src.indexOf('LyricContent="') >= 0) {
+      var shell = src.match(/LyricContent="([\s\S]*?)"\s*\/>/);
+      if (!shell) throw new Error('QRC 壳破损：找不到完整的 LyricContent="…"/>');
+      content = shell[1];
+      /* 壳外残留检测：除标准壳结构外，LyricContent 前后不得有其他内容，
+       * 否则按"壳破损"中止（避免静默丢弃用户写在壳外的行） */
+      var before = src.slice(0, shell.index)
+        .replace(/<\/?(?:QrcInfos|QrcHeadInfo|LyricInfo)\b[^>]*>/gi, '')
+        .replace(/<Lyric_\d+\b[^>]*$/gi, '')
+        .trim();
+      var after = src.slice(shell.index + shell[0].length)
+        .replace(/<\/?(?:QrcInfos|LyricInfo)\b[^>]*>/gi, '')
+        .trim();
+      if (before || after) {
+        throw new Error('QRC 壳外存在无法识别的内容：' + (before + ' ' + after).trim().slice(0, 40));
+      }
+    }
+    var meta = { title: '', artist: '', offset_ms: 0 };
+    var lines = [];
+    var rows = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    var headRe = /^\[(ti|ar|al|offset|by):(.*)\]$/;
+    var lineRe = /^\[(\d+),(\d+)\](.*)$/;
+    for (var li = 0; li < rows.length; li++) {
+      var s = rows[li].trim();
+      if (!s) continue;
+      var hm = s.match(headRe);
+      if (hm) {
+        var key = hm[1];
+        var val = hm[2];
+        if (key === 'ti') meta.title = val;
+        else if (key === 'ar') meta.artist = val;
+        else if (key === 'al') meta.album = val;
+        else if (key === 'offset') meta.offset_ms = asInt(val);
+        /* by 只写不读（lyrics_to_qrc 固定 [by:]），与后端一致 */
+        continue;
+      }
+      var lm = s.match(lineRe);
+      if (lm) {
+        var start = parseInt(lm[1], 10);
+        var dur = parseInt(lm[2], 10);
+        var body = lm[3];
+        var words = [];
+        var rest = body.replace(/([^()]+?)\((\d+),(\d+)\)/g, function (all, ch, ws, wd) {
+          ch = ch.trim();
+          if (ch) {
+            words.push({
+              char: ch,
+              start_ms: parseInt(ws, 10),
+              end_ms: parseInt(ws, 10) + parseInt(wd, 10)
+            });
+          }
+          return '';
+        });
+        if (/[()]/.test(rest)) {
+          throw new Error('第 ' + (li + 1) + ' 行字标注破损：' + s.slice(0, 40));
+        }
+        var lineText = '';
+        var end;
+        if (words.length) {
+          for (var wi = 0; wi < words.length; wi++) lineText += words[wi].char;
+          end = words[words.length - 1].end_ms;
+        } else {
+          lineText = body.trim();
+          end = start + dur;
+        }
+        lines.push({ start_ms: start, end_ms: end, text: lineText, words: words });
+        continue;
+      }
+      if (s.charAt(0) === '<') continue; /* 壳残留行，与后端一致跳过 */
+      if (s.charAt(0) === '[') {
+        throw new Error('第 ' + (li + 1) + ' 行格式破损：' + s.slice(0, 40));
+      }
+      lines.push({ start_ms: 0, end_ms: 0, text: s, words: [] }); /* 纯文本行 = 待对齐 */
+    }
+    return { meta: meta, lines: lines };
+  }
+
+  function copyWords(words) {
+    var out = [];
+    for (var i = 0; i < (words || []).length; i++) {
+      out.push({ char: words[i].char, start_ms: words[i].start_ms, end_ms: words[i].end_ms });
+    }
+    return out;
+  }
+
+  /* timeTouched 判定：字时间标注（(start,end) 序列）+ 行 start 与快照完全一致 → false */
+  function lineTimesEqual(a, b) {
+    if (!a || !b) return false;
+    if (a.start_ms !== b.start_ms) return false;
+    var wa = a.words || [];
+    var wb = b.words || [];
+    if (wa.length !== wb.length) return false;
+    for (var i = 0; i < wa.length; i++) {
+      if (wa[i].start_ms !== wb[i].start_ms || wa[i].end_ms !== wb[i].end_ms) return false;
+    }
+    return true;
+  }
+
+  /* 整行文本完全相同的单调锚定（LCS）+ 锚点间剩余行按顺序配对。
+   * 返回 newRows 每行对应的 base 行下标（-1 = 无对应）。
+   * 行数 ≤ 数百，O(n·m) 可接受；重复文本行也能靠单调性配对。 */
+  function matchRows(newRows, baseRows) {
+    var n = newRows.length;
+    var m = baseRows.length;
+    var map = [];
+    var i;
+    var j;
+    for (i = 0; i < n; i++) map.push(-1);
+    if (!n || !m) return map;
+    var dp = [];
+    for (i = 0; i <= n; i++) {
+      var row = [];
+      for (j = 0; j <= m; j++) row.push(0);
+      dp.push(row);
+    }
+    for (i = n - 1; i >= 0; i--) {
+      for (j = m - 1; j >= 0; j--) {
+        dp[i][j] = newRows[i].text === baseRows[j].text
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    var anchors = [];
+    i = 0;
+    j = 0;
+    while (i < n && j < m) {
+      if (newRows[i].text === baseRows[j].text && dp[i][j] === dp[i + 1][j + 1] + 1) {
+        anchors.push([i, j]);
+        i++;
+        j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        i++;
+      } else {
+        j++;
+      }
+    }
+    var prevN = -1;
+    var prevB = -1;
+    for (var k = 0; k <= anchors.length; k++) {
+      var aN = k < anchors.length ? anchors[k][0] : n;
+      var aB = k < anchors.length ? anchors[k][1] : m;
+      var pairs = Math.min(aN - prevN - 1, aB - prevB - 1);
+      for (var t = 0; t < pairs; t++) map[prevN + 1 + t] = prevB + 1 + t;
+      if (k < anchors.length) map[aN] = aB;
+      prevN = aN;
+      prevB = aB;
+    }
+    return map;
+  }
+
+  /* 配对行 timeTouched == false：保留内存时间（含未同步的拖动），只按规则换文本。
+   * 同字数 → 按位替换字、时间全保留；字数不同 → realignWords（公共前后缀保留）。 */
+  function keepModelTiming(old, newText) {
+    var out = {
+      start_ms: old.start_ms,
+      end_ms: old.end_ms,
+      text: old.text,
+      words: copyWords(old.words)
+    };
+    if (!out.words.length) { /* 本就是"待对齐"行：文本换掉，仍无字 */
+      out.text = newText;
+      return out;
+    }
+    if (out.text === newText) return out;
+    var chars = Array.from(newText.replace(/\s+/g, ''));
+    if (!chars.length) { out.words = []; out.text = newText; return out; }
+    if (chars.length === out.words.length) {
+      for (var i = 0; i < chars.length; i++) out.words[i].char = chars[i];
+    } else {
+      out.words = realignWords(out.words, chars);
+    }
+    reflowLine(out); /* 行 end = 末字 end */
+    return out;
+  }
+
+  /* 合并引擎核心（纯函数）：模型行 × 新解析行 × 上次磁盘快照行 → 新模型行。
+   * - 整行文本锚定（LCS）+ 锚点间顺序配对；
+   * - timeTouched=false（文件没改这行的时间标注）→ 保留内存时间，只应用文本变化；
+   * - timeTouched=true → 整行以文件为准（文本+时间都采用解析值）；
+   * - 新文件多出的行 → 新增"待对齐"行（words 空）；模型多出的行 → 丢弃。 */
+  function mergeModel(modelLines, parsedLines, snapshotLines) {
+    modelLines = modelLines || [];
+    snapshotLines = snapshotLines || [];
+    var mapModel = matchRows(parsedLines, modelLines);
+    var mapSnap = matchRows(parsedLines, snapshotLines);
+    var merged = [];
+    for (var i = 0; i < parsedLines.length; i++) {
+      var p = parsedLines[i];
+      var mi = mapModel[i];
+      var si = mapSnap[i];
+      if (mi < 0) {
+        /* 新行：自带逐字时间标注 → 直接采用文件时间（一步完成对齐）；
+         * 无标注（纯文本）→ 待对齐 */
+        if (p.words && p.words.length) {
+          merged.push({ start_ms: p.start_ms, end_ms: p.end_ms, text: p.text, words: copyWords(p.words) });
+        } else {
+          merged.push({ start_ms: 0, end_ms: 0, text: p.text, words: [] });
+        }
+        continue;
+      }
+      var touched = si < 0 || !lineTimesEqual(p, snapshotLines[si]);
+      if (touched) {
+        merged.push({
+          start_ms: p.start_ms,
+          end_ms: p.end_ms,
+          text: p.text,
+          words: copyWords(p.words)
+        });
+      } else {
+        merged.push(keepModelTiming(modelLines[mi], p.text));
+      }
+    }
+    return merged;
+  }
+
+  /* 文本 → 模型合并（编辑框保存 / 批 3 外部修改共用同一引擎）。
+   * 解析失败抛错：调用方必须中止，不合并不落盘。返回是否提交了模型。 */
+  function mergeDraftText(newText) {
+    var parsed = parseDraftText(newText); /* ← 破损时在这里抛 */
+    var snapshotLines = [];
+    if (S.lastDiskText != null) {
+      try {
+        snapshotLines = parseDraftText(S.lastDiskText).lines;
+      } catch (e) {
+        snapshotLines = []; /* 快照坏了：全部按"文件改了时间"处理（以文件为准） */
+      }
+    }
+    var merged = mergeModel(S.lines, parsed.lines, snapshotLines);
+    var keepLine = S.curLine;
+    var keepWord = S.curWord;
+    var ok = commitEdit(function () {
+      S.lines = merged;
+      return { line: Math.max(0, keepLine), word: Math.max(0, keepWord) };
+    }, { keepEmpty: true });
+    if (!ok) return false;
+    /* meta 一并以编辑框为准（[ti:][ar:][offset:] 改了要能写回） */
+    S.meta.title = parsed.meta.title;
+    S.meta.artist = parsed.meta.artist;
+    S.offsetApplied = parsed.meta.offset_ms || 0;
+    /* 恢复提交前选中（commitEdit 会把"未选中"-1 夹成 0；行可能被清理，clamp 兜底） */
+    S.curLine = S.lines.length ? clamp(keepLine, 0, S.lines.length - 1) : -1;
+    var l = S.curLine >= 0 ? S.lines[S.curLine] : null;
+    var maxW = l && l.words && l.words.length ? l.words.length - 1 : 0;
+    S.curWord = keepWord < 0 ? -1 : clamp(keepWord, 0, maxW);
+    refresh(true);
+    return true;
+  }
+
+  /* 落盘前的"裸文本行补缺"：磁盘初稿里**无行级时间、无逐字标注**的行（`start==end==0`）
+   * 在后端加载时会被丢弃，模型里不存在；整模型重序列化会把它们从 txt 里抹掉。
+   * 这里按磁盘顺序把它们补进模型为待对齐行。
+   * 只增不改：带行时间/带字的行、模型的增删改一律以模型为准；
+   * 且仅用于波形区直存路径（文本区保存以编辑框文本为权威，跳过）。 */
+  function adoptDiskBareRows() {
+    if (S.lastDiskText == null) return;
+    var parsed;
+    try { parsed = parseDraftText(S.lastDiskText); } catch (e) { return; }
+    var insertAt = 0;
+    for (var i = 0; i < parsed.lines.length; i++) {
+      var p = parsed.lines[i];
+      if (!p.text) continue;
+      var found = -1;
+      for (var j = insertAt; j < S.lines.length; j++) {
+        if (S.lines[j].text === p.text) { found = j; break; }
+      }
+      if (found >= 0) { insertAt = found + 1; continue; }
+      /* 只补真裸行（无行级时间、无逐字标注）；行级时间行后端不会丢，不在此列 */
+      if (p.start_ms !== 0 || p.end_ms !== 0) continue;
+      if (p.words && p.words.length) continue;
+      S.lines.splice(insertAt, 0, { start_ms: 0, end_ms: 0, text: p.text, words: [] });
+      insertAt++;
+    }
+  }
 
   /* 插字：在当前字之前插入占位字。
    * 前面空隙 ≥50ms：新字填满整个空隙；
@@ -585,11 +902,17 @@
     return { line: S.curLine, word: idx };
   }
 
-  /* 删字：删掉当前字；只剩这一个字时整行一起删（commitEdit 清理空行） */
+  /* 删字：删掉当前字；只剩这一个字时整行一起删（DESIGN §4.5） */
   function opDeleteWord(idx) {
     var l = curLine();
     if (!l || !l.words || !l.words[idx]) return null;
     l.words.splice(idx, 1);
+    if (!l.words.length) {
+      /* 删空整行：连行一起删——若只留"有文本 0 字行"，重载后会被当行级时间行
+       * 重新展开，删掉的字会复活 */
+      S.lines.splice(S.curLine, 1);
+      return { line: S.curLine, word: 0 };
+    }
     return { line: S.curLine, word: Math.max(0, Math.min(idx, l.words.length - 1)) };
   }
 
@@ -616,6 +939,8 @@
     if (!l || !l.words || !l.words.length) return null;
     if (S.curLine >= S.lines.length - 1) return null;
     var nx = S.lines[S.curLine + 1];
+    /* 待对齐行（有文本、无字）不能并入：字块拼接会让它的文本被重拼吞掉 */
+    if (nx && (!nx.words || !nx.words.length) && nx.text) return null;
     var at = l.words.length;
     l.words = l.words.concat((nx && nx.words) || []);
     S.lines.splice(S.curLine + 1, 1);
@@ -625,8 +950,11 @@
   function opMergePrev() {
     var l = curLine();
     if (!l || S.curLine <= 0) return null;
+    /* 任一端是待对齐行（有文本、无字）→ 拒绝，避免文本被吞（与 opMergeNext 对称） */
+    if ((!l.words || !l.words.length) && l.text) return null;
     var pv = S.lines[S.curLine - 1];
     if (!pv) return null;
+    if ((!pv.words || !pv.words.length) && pv.text) return null;
     var at = pv.words ? pv.words.length : 0;
     pv.words = (pv.words || []).concat(l.words || []);
     S.lines.splice(S.curLine, 1);
@@ -634,10 +962,6 @@
   }
 
   var PLACEHOLDER_CHAR = '·';
-
-  function isPlaceholder(w) {
-    return !!w && w.char === PLACEHOLDER_CHAR;
-  }
 
   /* 输入 1 个字 = 替换；N>1 = 拆字；空 = 删除该字（等价于删字操作） */
   function editWordText(idx, chars) {
@@ -665,11 +989,22 @@
   }
 
   function mergeNextLine() {
-    if (!commitEdit(opMergeNext)) toast('没有下一行可并入');
+    if (!commitEdit(opMergeNext)) {
+      var nx = S.lines[S.curLine + 1];
+      toast(nx && (!nx.words || !nx.words.length) && nx.text
+        ? '下一行是待对齐行（无字），不能并入'
+        : '没有下一行可并入');
+    }
   }
 
   function mergePrevLine() {
-    if (!commitEdit(opMergePrev)) toast('没有上一行可并入');
+    if (!commitEdit(opMergePrev)) {
+      var pv = S.curLine > 0 ? S.lines[S.curLine - 1] : null;
+      var isPending = function (ln) { return ln && (!ln.words || !ln.words.length) && ln.text; };
+      toast(isPending(pv) || isPending(S.lines[S.curLine])
+        ? '待对齐行（无字）不能并入'
+        : '没有上一行可并入');
+    }
   }
 
   /* 改字（Enter）：#wEdit 输入框已随"当前字"面板删除，
@@ -849,11 +1184,13 @@
       return { line: Math.max(0, keepLine), word: Math.max(0, keepWord) };
     });
     if (!fixed || !ok) { toast('未发现句内空隙'); return; }
-    /* 补隙不改选中态与播放头：commitEdit 会把"未选中"(-1)夹到 0，这里还原 */
-    S.curLine = keepLine;
-    S.curWord = keepWord;
+    /* 补隙不改选中态与播放头：commitEdit 会把"未选中"(-1)夹到 0，这里还原；
+     * 恢复用提交前坐标，行被清理时可能错位，clamp 兜底 */
+    S.curLine = S.lines.length ? clamp(keepLine, 0, S.lines.length - 1) : -1;
+    var kl = S.curLine >= 0 ? S.lines[S.curLine] : null;
+    var maxW = kl && kl.words && kl.words.length ? kl.words.length - 1 : 0;
+    S.curWord = keepWord < 0 ? -1 : clamp(keepWord, 0, maxW);
     refresh(true);
-    setStatus('已一键匹配时间');
     toast('已消除 ' + fixed + ' 处句内空隙');
   }
 
@@ -1138,16 +1475,310 @@
     });
   }
 
-  /* 编辑器面板（批 1 只读占位）：显示工程初稿文件名（find_lyric_draft 结果），
-   * 正文只放占位文案；可编辑与双区同步由批 2 接入。 */
-  function applyEditorPlaceholder(p) {
-    var name = p && p.lyric_file ? String(p.lyric_file) : '';
+  /* --------------- 初稿编辑器 + 双区同步（方案 §4，批 2） --------------- */
+
+  var NO_DRAFT_HINT = '工程内无初稿 txt（lyrics_qrc_*.txt），编辑器不可用。';
+
+  /* textarea 的 value 会把 \r\n 归一成 \n，基线比较前先同样归一 */
+  function editorNorm(text) {
+    return String(text == null ? '' : text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  }
+
+  function editorValue() {
+    return el.draftEditor ? String(el.draftEditor.value || '') : '';
+  }
+
+  function editorIsDirty() {
+    return !!(S.draftReady && S.lastDiskText != null &&
+      editorValue() !== editorNorm(S.lastDiskText));
+  }
+
+  /* 编辑器状态角标：#editorState 的文案与黄色"待同步"态 */
+  function syncEditorState() {
+    if (!el.editorState) return;
+    var text;
+    if (!S.project) text = '未载入';
+    else if (!S.draftReady) text = '无初稿';
+    else if (editorIsDirty()) text = '待同步';
+    else text = '已同步';
+    el.editorState.textContent = text;
+    el.editorState.classList.toggle('warn', text === '待同步');
+    el.editorState.title = text === '待同步'
+      ? '编辑框内容未写回初稿（点「保存修改」或切到波形区会自动同步）'
+      : '初稿编辑器';
+  }
+
+  function setEditorFileLabel(name) {
+    if (!el.editorFileName) return;
     el.editorFileName.textContent = name || '—';
     el.editorFileName.title = name ? ('初稿文件：' + name) : '工程内未找到初稿 txt';
-    el.draftEditor.value = name
-      ? '将在批 2 接入编辑'
-      : '工程内未找到初稿 txt（lyrics_qrc_*.txt），编辑器暂不可用。';
-    if (el.btnEditorSync) el.btnEditorSync.disabled = true; /* 批 1 无同步端点，按钮禁用 */
+  }
+
+  /* 编辑器载入磁盘初稿（GET /lyrics/draft 响应）：建立双区基线 */
+  function applyDraftInfo(res) {
+    res = res || {};
+    S.draftReady = true;
+    S.draftName = String(res.name || '');
+    S.lastDiskText = String(res.text == null ? '' : res.text);
+    S.lastKnownHash = String(res.hash || '');
+    setEditorFileLabel(S.draftName);
+    if (el.draftEditor) {
+      el.draftEditor.readOnly = false;
+      el.draftEditor.classList.remove('disabled');
+      el.draftEditor.value = S.lastDiskText;
+    }
+    updateDirtyUI();
+  }
+
+  function applyDraftMissing(msg) {
+    S.draftReady = false;
+    S.draftName = '';
+    S.lastDiskText = null;
+    S.lastKnownHash = '';
+    setEditorFileLabel('');
+    if (el.draftEditor) {
+      el.draftEditor.readOnly = true;
+      el.draftEditor.classList.add('disabled');
+      el.draftEditor.value = msg || NO_DRAFT_HINT;
+    }
+    updateDirtyUI();
+  }
+
+  /* 切换工程时先清空编辑器（载入完成前不可编辑） */
+  function resetEditor() {
+    S.draftReady = false;
+    S.draftName = '';
+    S.lastDiskText = null;
+    S.lastKnownHash = '';
+    setEditorFileLabel('');
+    if (el.draftEditor) {
+      el.draftEditor.readOnly = true;
+      el.draftEditor.classList.add('disabled');
+      el.draftEditor.value = '载入中…';
+    }
+    updateDirtyUI();
+  }
+
+  function loadDraft() {
+    if (!S.project) return Promise.resolve();
+    var id = S.project.id;
+    return Api.draft(id).then(function (res) {
+      if (!S.project || S.project.id !== id) return;
+      applyDraftInfo(res);
+    }).catch(function (e) {
+      if (!S.project || S.project.id !== id) return;
+      applyDraftMissing();
+      if (e && e.status === 404) return; /* 正常边界：工程没有初稿 */
+      setStatus('初稿加载失败：' + e.message, true);
+    });
+  }
+
+  function buildDoc() {
+    for (var i = 0; i < S.lines.length; i++) recomputeLine(S.lines[i]);
+    var now = new Date();
+    var stamp = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate()) +
+      'T' + two(now.getHours()) + ':' + two(now.getMinutes()) + ':' + two(now.getSeconds());
+    return {
+      version: 1,
+      meta: {
+        title: S.meta.title || '',
+        artist: S.meta.artist || '',
+        offset_ms: S.offsetApplied || 0,
+        updated_at: stamp
+      },
+      lines: S.lines
+    };
+  }
+
+  /* 同步响应落地：模型按写回文本重建（与磁盘字节口径一致），刷新编辑框/基线/脏位。
+   * takeEditor=false（请求期间编辑框另有未同步输入）时不动编辑框，保持"待同步"。 */
+  function applySyncResult(res, editorAtRequest, takeEditor) {
+    res = res || {};
+    S.lastDiskText = String(res.text == null ? '' : res.text);
+    S.lastKnownHash = String(res.hash || '');
+    if (res.name) {
+      S.draftName = String(res.name);
+      setEditorFileLabel(S.draftName);
+    }
+    var parsed = null;
+    try {
+      parsed = parseDraftText(S.lastDiskText);
+    } catch (e) {
+      parsed = null;
+    }
+    if (parsed) {
+      var model = [];
+      for (var i = 0; i < parsed.lines.length; i++) {
+        var p = parsed.lines[i];
+        model.push({ start_ms: p.start_ms, end_ms: p.end_ms, text: p.text, words: copyWords(p.words) });
+      }
+      S.lines = model;
+      S.meta = { title: parsed.meta.title, artist: parsed.meta.artist, offset_ms: parsed.meta.offset_ms };
+      S.offsetApplied = parsed.meta.offset_ms || 0;
+    }
+    if (el.draftEditor && takeEditor &&
+      (editorAtRequest == null || editorValue() === editorAtRequest)) {
+      el.draftEditor.value = S.lastDiskText; /* 回显写回文本（含规范化结果） */
+    }
+    S.dirty = false;
+    if (!S.lines.length) {
+      S.curLine = -1;
+      S.curWord = -1;
+    } else {
+      S.curLine = clamp(S.curLine, 0, S.lines.length - 1);
+      var l = S.lines[S.curLine];
+      var maxW = l.words && l.words.length ? l.words.length - 1 : 0;
+      S.curWord = S.curWord < 0 ? -1 : clamp(S.curWord, 0, maxW);
+    }
+    setLoopChip();
+    refresh(true);
+    updateDirtyUI();
+  }
+
+  function advanceLine() {
+    if (S.curLine >= 0 && S.curLine < S.lines.length - 1) {
+      setCurrent(S.curLine + 1, 0, { seek: true });
+    }
+  }
+
+  /* 落盘动作（两区共用，D7）：POST /lyrics/sync → 返回 Promise<boolean>。
+   * opts.textSynced：本次同步已消费文本区内容（编辑框回显 resp.text）。 */
+  function syncWave(advance, auto, opts) {
+    if (!S.project) return Promise.resolve(false);
+    if (!S.draftReady) {
+      /* 无初稿工程（如纯文本导入）：回退旧 PUT /lyrics 保存（仅写 lyrics.json），
+       * 保住"改完能存盘"；编辑器保持禁用，无 txt 可写回 */
+      if (!S.dirty) {
+        if (advance) advanceLine();
+        return Promise.resolve(true);
+      }
+      setStatus('保存中…');
+      return Api.saveLyrics(S.project.id, buildDoc()).then(function (norm) {
+        if (norm && norm.lines) {
+          var model = [];
+          for (var i = 0; i < norm.lines.length; i++) {
+            var p = norm.lines[i];
+            model.push({ start_ms: p.start_ms, end_ms: p.end_ms, text: p.text, words: copyWords(p.words) });
+          }
+          S.lines = model;
+          var m = norm.meta || {};
+          S.meta = { title: m.title || '', artist: m.artist || '', offset_ms: m.offset_ms || 0 };
+          S.offsetApplied = m.offset_ms || 0;
+        }
+        S.dirty = false;
+        if (!S.lines.length) {
+          S.curLine = -1;
+          S.curWord = -1;
+        } else {
+          S.curLine = clamp(S.curLine, 0, S.lines.length - 1);
+          var l = S.lines[S.curLine];
+          S.curWord = S.curWord < 0 ? -1 :
+            clamp(S.curWord, 0, Math.max(0, (l.words || []).length - 1));
+        }
+        setLoopChip();
+        refresh(true);
+        updateDirtyUI();
+        setStatus(auto ? '已自动保存（仅 lyrics.json）' : '已保存（仅 lyrics.json）', false, '工程内无初稿 txt');
+        toast(auto ? '波形区已自动保存（仅 lyrics.json）' : '已保存（仅 lyrics.json）');
+        if (advance) advanceLine();
+        return true;
+      }).catch(function (e) {
+        setStatus('保存失败：' + e.message, true);
+        toast('保存失败：' + e.message);
+        return false;
+      });
+    }
+    if (!S.dirty) {
+      /* 干净时 Ctrl+S / 按钮仍保留"跳到下一行开头"手感 */
+      if (advance) advanceLine();
+      if (editorIsDirty()) toast('文本区有未保存修改，请用「保存修改」');
+      return Promise.resolve(true);
+    }
+    /* 落盘前把磁盘里"模型缺的裸文本行"补进模型为待对齐（仅波形区直存路径；
+     * 文本区保存以编辑框文本为权威——编辑框里删掉的裸行不能被补回）。 */
+    if (!(opts && opts.textSynced)) adoptDiskBareRows();
+    var payload = buildDoc();
+    var editorAtRequest = editorValue();
+    var takeEditor = !!(opts && opts.textSynced) || !editorIsDirty();
+    setStatus('保存中…');
+    return Api.syncLyrics(S.project.id, payload).then(function (res) {
+      applySyncResult(res, editorAtRequest, takeEditor);
+      setStatus(auto ? '已自动保存' : '已保存', false, '初稿与 lyrics.json 已同步');
+      toast(auto ? '波形区已自动保存' : '已保存');
+      if (advance) advanceLine();
+      return true;
+    }).catch(function (e) {
+      /* 失败：明确报错，不更新任何基线/脏位 */
+      setStatus('保存失败：' + e.message, true);
+      toast('保存失败：' + e.message);
+      return false;
+    });
+  }
+
+  /* 文本区同步：先跑 §5 合并引擎把编辑框文本并进模型，再走同一落盘动作。
+   * 解析失败 / 落盘失败 → 明确报错、不更新基线。 */
+  function syncEditor(auto) {
+    if (!S.project) return Promise.resolve(false);
+    if (!S.draftReady) {
+      toast('工程内无初稿 txt，无法保存修改');
+      return Promise.resolve(false);
+    }
+    if (!editorIsDirty()) {
+      return syncWave(false, auto); /* 无文本改动时退化为普通保存 */
+    }
+    var merged;
+    try {
+      merged = mergeDraftText(editorValue()); /* 解析失败在这里抛 */
+    } catch (e) {
+      setStatus('文本解析失败：' + e.message, true);
+      toast('文本解析失败，未保存：' + e.message);
+      return Promise.resolve(false);
+    }
+    if (!merged) {
+      setStatus('文本里没有可合并的歌词行', true);
+      toast('文本里没有可合并的歌词行');
+      return Promise.resolve(false);
+    }
+    return syncWave(false, auto, { textSynced: true }).then(function (ok) {
+      if (ok && auto) toast('文本区已自动同步');
+      return ok;
+    });
+  }
+
+  /* 双区激活（D5/D6）：离开区脏 → 先自动同步（toast），成功才切换；
+   * 失败保持原激活区并报错。 */
+  function activateZone(zone) {
+    if (zone !== 'wave' && zone !== 'editor') return Promise.resolve(false);
+    if (zone === S.activeZone) {
+      updateDirtyUI();
+      return Promise.resolve(true);
+    }
+    if (S.zoneBusy) return S.zoneBusy; /* 一次只跑一个自动同步 */
+    var leaving = S.activeZone;
+    var work = Promise.resolve(true);
+    if (leaving === 'wave' && S.dirty) {
+      work = syncWave(false, true);
+    } else if (leaving === 'editor' && editorIsDirty()) {
+      work = syncEditor(true);
+    }
+    S.zoneBusy = work.then(function (ok) {
+      S.zoneBusy = null;
+      if (!ok) return false;
+      S.activeZone = zone;
+      updateDirtyUI();
+      return true;
+    }, function () {
+      S.zoneBusy = null;
+      return false;
+    });
+    return S.zoneBusy;
+  }
+
+  /* 切工程前把脏区落盘（文本区优先：先合并文本再整模型写盘，避免互相覆盖） */
+  function flushZones() {
+    if (editorIsDirty()) return syncEditor(false);
+    if (S.dirty) return syncWave(false);
+    return Promise.resolve(true);
   }
 
   function selectProject(id) {
@@ -1156,6 +1787,27 @@
       if (S.projects[i].id === id) p = S.projects[i];
     }
     if (!p) return Promise.resolve();
+    if (S.zoneBusy) {
+      /* 上一次自动同步还没完：先别切，下拉还原到当前工程 */
+      if (S.project) el.projSel.value = S.project.id;
+      return S.zoneBusy;
+    }
+    if (S.project && (S.dirty || editorIsDirty())) {
+      /* 切换工程前先自动同步当前脏区；失败则中止切换并报错（§4.2） */
+      return flushZones().then(function (ok) {
+        if (!ok) {
+          if (S.project) el.projSel.value = S.project.id;
+          setStatus('同步失败，已取消切换工程', true);
+          toast('同步失败，已取消切换工程');
+          return;
+        }
+        return doSelectProject(p);
+      });
+    }
+    return doSelectProject(p);
+  }
+
+  function doSelectProject(p) {
     closeWordEditor();
     S.project = p;
     S.track = 0;
@@ -1172,6 +1824,7 @@
     S.undo = [];
     S.redo = [];
     S.dirty = false;
+    S.activeZone = 'wave'; /* 新工程默认激活波形区 */
     el.projSel.value = p.id;
     el.btnMode.textContent = '波形';
     buildTracks(p.tracks);
@@ -1180,14 +1833,14 @@
     el.video.src = Api.videoUrl(p.id);
     el.player.src = Api.audioUrl(p.id, 0);
     el.player.load();
-    applyEditorPlaceholder(p);
+    resetEditor();
     el.saveState.classList.remove('err');
     updateDirtyUI();
     setLoopChip();
     setStatus('载入…');
     refresh(true);
     updateScroll();
-    return Promise.all([loadPeaks(0), loadLyrics()]).then(function () {
+    return Promise.all([loadPeaks(0), loadLyrics(), loadDraft()]).then(function () {
       if (view) view.fit();
     });
   }
@@ -1280,60 +1933,24 @@
 
   /* ---------------------------- 保存 / 导出 ---------------------------- */
 
-  /* 批 1 过渡：波形区"保存"(#btnSync) 暂沿用旧的 PUT /lyrics 落盘逻辑，
-   * 批 2 起改调新同步端点（写回初稿 txt + lyrics.json）。 */
-  function save(advance) {
-    if (!S.project) return;
-    for (var i = 0; i < S.lines.length; i++) recomputeLine(S.lines[i]);
-    var now = new Date();
-    var stamp = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate()) +
-      'T' + two(now.getHours()) + ':' + two(now.getMinutes()) + ':' + two(now.getSeconds());
-    var payload = {
-      version: 1,
-      meta: {
-        title: S.meta.title || '',
-        artist: S.meta.artist || '',
-        offset_ms: S.offsetApplied || 0,
-        updated_at: stamp
-      },
-      lines: S.lines
-    };
-    setStatus('保存中…');
-    return Api.saveLyrics(S.project.id, payload).then(function (res) {
-      if (res && Array.isArray(res.lines)) {
-        var list = res.lines;
-        var next = [];
-        for (var k = 0; k < list.length; k++) next.push(normLine(list[k]));
-        S.lines = next;
-        S.meta = Object.assign({}, S.meta, res.meta || {});
-        var l = S.lines[S.curLine];
-        if (l && S.curWord >= 0) S.curWord = clamp(S.curWord, 0, Math.max(0, l.words.length - 1));
-      }
-      S.dirty = false;
-      el.saveState.classList.remove('err');
-      updateDirtyUI();
-      setStatus('已保存', false,
-        '已保存 ' + two(now.getHours()) + ':' + two(now.getMinutes()) + ':' + two(now.getSeconds()));
-      scheduleRefresh(true);
-      toast('已保存');
-      if (advance && S.curLine >= 0 && S.curLine < S.lines.length - 1) {
-        setCurrent(S.curLine + 1, 0, { seek: true });
-      }
-    }).catch(function (e) {
-      setStatus('保存失败：' + e.message, true);
-      toast('保存失败：' + e.message);
-    });
-  }
+  /* 保存统一走 syncWave / syncEditor（POST /lyrics/sync，写回初稿 txt + lyrics.json）。
+   * 旧的 PUT /lyrics 入口已随批 2 移除；导出前的兜底保存也走同一动作。 */
 
-  /* 导出前体检：占位字（·）会原样流进成品，0 字行也不该出现。
+  /* 导出前体检：占位字（·）会原样流进成品；纯空行不该出现；
+   * "待对齐"行（words 空但有文本）会以 [起,长]文本 的形式导出——提示但不阻止。
    * 返回需要提示的信息，message 为空表示可以静默导出。 */
   function scanExportIssues() {
     var hitLines = [];
     var hitCount = 0;
+    var pendingLines = [];
     var emptyCount = 0;
     for (var i = 0; i < S.lines.length; i++) {
       var words = S.lines[i].words || [];
-      if (!words.length) { emptyCount++; continue; }
+      if (!words.length) {
+        if (S.lines[i].text) pendingLines.push(i + 1);
+        else emptyCount++;
+        continue;
+      }
       var hit = 0;
       for (var k = 0; k < words.length; k++) {
         if (words[k].char === PLACEHOLDER_CHAR) hit++;
@@ -1348,19 +1965,27 @@
       msg = '还有 ' + hitCount + ' 个占位字「' + PLACEHOLDER_CHAR + '」没填（第 ' +
         hitLines.join('、') + ' 行），导出的歌词里会带出来。';
     }
+    if (pendingLines.length) {
+      msg += (msg ? '另有 ' : '有 ') + pendingLines.length + ' 个待对齐行（第 ' +
+        pendingLines.join('、') + ' 行，没有逐字时间），导出的 QRC 里只有行文本。';
+    }
     if (emptyCount) {
       msg += (msg ? '另有 ' : '有 ') + emptyCount + ' 个空行（0 字）会在导出时被过滤掉。';
     }
     if (msg) msg += '仍然导出吗？';
-    return { placeholder: hitCount, lines: hitLines, empty: emptyCount, message: msg };
+    return {
+      placeholder: hitCount, lines: hitLines,
+      pending: pendingLines.length, empty: emptyCount, message: msg
+    };
   }
 
-  /* commitEdit 已保证不会留下 0 字行；这里是对历史数据的兜底清理 */
+  /* commitEdit 已保证不会留下空行；这里是对历史数据的兜底清理。
+   * 只删"0 字且无文本"的行：待对齐行（有文本、无字）要保留。 */
   function stripEmptyLines() {
     var kept = [];
     for (var i = 0; i < S.lines.length; i++) {
       var l = S.lines[i];
-      if (l.words && l.words.length) kept.push(l);
+      if ((l.words && l.words.length) || l.text) kept.push(l);
     }
     if (kept.length === S.lines.length) return false;
     pushUndo();
@@ -1395,9 +2020,9 @@
       return; /* 先问再下载：取消时一个请求都不发 */
     }
     if (!issues.empty) { triggerExport(); return; }
-    /* 有 0 字行：先剔除并落盘，再导出，避免半成品进成品文件 */
+    /* 有空行：先剔除并落盘（同步写回初稿 txt + lyrics.json），再导出，避免半成品进成品文件 */
     stripEmptyLines();
-    save(false).then(triggerExport, triggerExport);
+    syncWave(false).then(triggerExport, triggerExport);
   }
 
   /* ------------------------------ 键盘 ------------------------------ */
@@ -1413,7 +2038,8 @@
     var isEnter = key === 'Enter' || code === 'NumpadEnter';
 
     /* 输入框内也生效的三条 */
-    if (ctrl && k === 's') { e.preventDefault(); save(true); return; }
+    /* Ctrl+S = #btnSync 的等价入口（波形区同步；干净时只跳下一行开头） */
+    if (ctrl && k === 's') { e.preventDefault(); syncWave(true); return; }
     if (ctrl && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (ctrl && k === 'y') { e.preventDefault(); redo(); return; }
 
@@ -1466,7 +2092,8 @@
     var ids = [
       'projSel', 'btnImport', 'importFile', 'btnFillGaps', 'btnExport', 'saveState',
       'trackSel', 'btnMode', 'zoomIn', 'zoomOut', 'zoomFit', 'video', 'player',
-      'stage', 'btnFold', 'waveCanvas', 'wordCanvas', 'lineList', 'lineCount',
+      'stage', 'btnFold', 'waveWrap', 'waveCanvas', 'wordWrap', 'wordCanvas',
+      'lineList', 'lineCount',
       'waveScroll', 'waveScrollThumb',
       'waveTools', 'btnSync', 'btnAddWord', 'btnDelWord',
       'editorPanel', 'editorFileName', 'editorState', 'btnEditorSync', 'draftEditor',
@@ -1579,14 +2206,33 @@
     });
   }
 
-  /* 波形区右端竖排按钮条（方案 D12）：
-   * #btnSync=保存（批 1 沿用旧 save，批 2 换同步端点）；#btnAddWord/#btnDelWord
-   * = 现有 opInsertWord/opDeleteWord，作用于当前选中字，无选中时禁用。
-   * 编辑器面板的 #btnEditorSync 批 1 无数端点可调，保持禁用（批 2 接入）。 */
+  /* 波形区右端竖排按钮条（方案 D12）：#btnSync=波形区同步（保存，Ctrl+S 等价）；
+   * #btnAddWord/#btnDelWord = 现有 opInsertWord/opDeleteWord，作用于当前选中字，无选中时禁用。
+   * 编辑器面板的 #btnEditorSync = 文本区同步（先合并编辑框文本再落盘）。 */
   function bindWaveTools() {
-    el.btnSync.addEventListener('click', function () { save(true); });
+    el.btnSync.addEventListener('click', function () { syncWave(true); });
+    if (el.btnEditorSync) {
+      el.btnEditorSync.addEventListener('click', function () { syncEditor(false); });
+    }
     el.btnAddWord.addEventListener('click', insertWord);
     el.btnDelWord.addEventListener('click', deleteWord);
+  }
+
+  /* 双区激活（§4）：文本区 = 编辑器面板 mousedown/聚焦；
+   * 波形区 = 波形 canvas / 字块条 / 左侧行列表 / 横向滚动条 mousedown。 */
+  function bindZoneSwitch() {
+    var toEditor = function () { activateZone('editor'); };
+    var toWave = function () { activateZone('wave'); };
+    if (el.editorPanel) el.editorPanel.addEventListener('mousedown', toEditor, true);
+    if (el.draftEditor) {
+      el.draftEditor.addEventListener('focus', toEditor);
+      /* 编辑框内容变化 → 文本区脏位/角标/按钮 */
+      el.draftEditor.addEventListener('input', function () { updateDirtyUI(); });
+    }
+    var waveEls = [el.waveWrap, el.wordWrap, el.lineList, el.waveScroll];
+    for (var i = 0; i < waveEls.length; i++) {
+      if (waveEls[i]) waveEls[i].addEventListener('mousedown', toWave, true);
+    }
   }
 
   function bindPanel() {
@@ -1710,6 +2356,26 @@
       redo: S.redo.length
     };
   };
+  /* 双区状态（批 2）：供手工/自动化断言 */
+  window.__zoneState = function () {
+    return {
+      activeZone: S.activeZone,
+      waveDirty: !!S.dirty,
+      editorDirty: editorIsDirty(),
+      draftReady: S.draftReady,
+      draftName: S.draftName,
+      lastKnownHash: S.lastKnownHash
+    };
+  };
+  /* 合并引擎纯函数出口（批 2）：用 Node 沙箱可直接断言 §5 全边界。 */
+  window.__mergeTest = {
+    parseDraftText: parseDraftText,
+    mergeModel: mergeModel,
+    matchRows: matchRows,
+    lineTimesEqual: lineTimesEqual,
+    keepModelTiming: keepModelTiming,
+    realignWords: realignWords
+  };
 
   /* ------------------------------ 启动 ------------------------------ */
 
@@ -1726,6 +2392,7 @@
     bindScroll();
     bindPanel();
     bindWaveTools();
+    bindZoneSwitch();
     bindMedia();
     applyRate(); /* 启动即应用 footer 的默认倍速（0.5） */
     renderPanel(); /* 初始态：无工程 → 编辑器"未载入"、添字/删字/一键匹配禁用 */

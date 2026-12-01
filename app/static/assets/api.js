@@ -70,6 +70,14 @@
     saveLyrics: function (id, payload) {
       return sendJSON('PUT', base(id) + '/lyrics', payload);
     },
+    /* 初稿快照 {name, text, hash, mtime_ns}；工程无初稿时 404 */
+    draft: function (id) {
+      return getJSON(base(id) + '/lyrics/draft');
+    },
+    /* 同步：doc=完整歌词模型 → 写回初稿 txt + lyrics.json，回 {name, text, hash, mtime_ns} */
+    syncLyrics: function (id, doc) {
+      return sendJSON('POST', base(id) + '/lyrics/sync', doc);
+    },
     importLyrics: function (id, text, durationMs) {
       return sendJSON('POST', base(id) + '/lyrics/import', {
         text: String(text || ''),

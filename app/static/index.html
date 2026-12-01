@@ -73,10 +73,10 @@
       <div class="editor-panel" id="editorPanel">
         <div class="editor-head">
           <span class="editor-name" id="editorFileName" title="工程初稿 txt">—</span>
-          <span class="editor-state" id="editorState" title="初稿编辑器（批 2 接入编辑）">未载入</span>
-          <button class="btn editor-sync" id="btnEditorSync" disabled title="保存修改（批 2 接入）">保存修改</button>
+          <span class="editor-state" id="editorState" title="初稿编辑器">未载入</span>
+          <button class="btn editor-sync" id="btnEditorSync" disabled title="保存修改（文本区）">保存修改</button>
         </div>
-        <textarea class="draft-editor" id="draftEditor" readonly spellcheck="false">将在批 2 接入编辑</textarea>
+        <textarea class="draft-editor" id="draftEditor" spellcheck="false">载入工程后显示初稿 txt 内容，可直接编辑；点「保存修改」或切到波形区会自动合并时间并写回。</textarea>
       </div>
     </div>
 
@@ -93,7 +93,7 @@
       <div class="wave-scroll-thumb" id="waveScrollThumb"></div>
     </div>
 
-    <div class="word-wrap">
+    <div class="word-wrap" id="wordWrap">
       <canvas id="wordCanvas" class="fill"></canvas>
       <input class="word-edit" id="wordEdit" type="text" maxlength="24" spellcheck="false" autocomplete="off" hidden>
     </div>

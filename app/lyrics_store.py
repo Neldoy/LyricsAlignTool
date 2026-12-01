@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -26,6 +27,7 @@ JSON_NAME = "lyrics.json"
 EXPORT_NAME = "lyrics.txt"
 RAW_NAME = "lyrics_raw.txt"
 CACHE_DIR = ".cache"
+BACKUP_SUFFIX = ".backup"                             # 初稿写回前的备份后缀（只建一次）
 
 # 行：[起,长]...   字：文本(起,长) —— 与 lyrics_format 口径一致
 _LINE_RE = re.compile(r"^\[(\d+),(\d+)\](.*)$")
@@ -304,6 +306,57 @@ def load_lyrics(proj: str, pid: str) -> dict:
             "meta": {"title": pid, "artist": "", "offset_ms": 0, "updated_at": now_iso()},
             "lines": [],
             "raw_text": ""}
+
+
+# ---------------------------------------------------------------- 初稿读写（批 2）
+
+_BOM = b"\xef\xbb\xbf"
+
+
+def draft_snapshot(path: str) -> dict:
+    """初稿文件快照：`{name, text, hash(sha1 hex), mtime_ns}`（方案 §6）。
+
+    hash 取**原始字节**（含 BOM）的 sha1；text 按 utf-8-sig 解码（去 BOM）。
+    """
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    st = os.stat(path)
+    return {
+        "name": os.path.basename(path),
+        "text": raw.decode("utf-8-sig"),
+        "hash": hashlib.sha1(raw).hexdigest(),
+        "mtime_ns": st.st_mtime_ns,
+    }
+
+
+def sync_draft(proj: str, doc: dict) -> dict:
+    """把歌词模型写回初稿 txt（同时同步 lyrics.json），返回写盘后的快照。
+
+    - 写回文本 = `lyrics_format.lyrics_to_qrc(normalize(doc))`，**编码/换行跟随源文件**
+      （源带 BOM 则保留 BOM；源为 CRLF 则写 CRLF）；
+    - 首次写回前把原文拷贝为 `<初稿文件名>.backup`，已存在永不覆盖；
+    - 无初稿 -> FileNotFoundError（路由翻成 409）。
+    """
+    draft = find_lyric_draft(proj)
+    if not draft:
+        raise FileNotFoundError("工程内无初稿 txt，无法写回")
+    with open(draft, "rb") as fh:
+        raw = fh.read()
+    has_bom = raw.startswith(_BOM)
+    has_crlf = b"\r\n" in raw
+
+    norm = normalize(doc)                       # 序列化失败要在动磁盘前抛出来
+    text = lyrics_format.lyrics_to_qrc(norm)
+    if has_crlf:
+        text = text.replace("\n", "\r\n")
+    data = (_BOM if has_bom else b"") + text.encode("utf-8")
+
+    backup = draft + BACKUP_SUFFIX
+    if not os.path.exists(backup):
+        _atomic_write(backup, raw)              # 只建一次：已存在永不覆盖
+    _atomic_write(draft, data)
+    write_json_doc(os.path.join(proj, JSON_NAME), doc)
+    return draft_snapshot(draft)
 
 
 # ---------------------------------------------------------------- 导入均分

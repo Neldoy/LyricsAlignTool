@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -282,6 +283,133 @@ def test_http(tmp: str) -> None:
     check("内容变化时生成 .bak", os.path.isfile(os.path.join(proj, "lyrics.txt.bak")))
 
 
+# ---------------------------------------------------------------- 7. 初稿读写
+
+_BOM = b"\xef\xbb\xbf"
+
+
+def test_draft_sync(tmp: str) -> None:
+    case("7. 初稿读写端点（GET /draft、POST /sync、备份、BOM/CRLF）")
+    proj = os.path.join(tmp, "初稿样例")
+    os.makedirs(proj, exist_ok=True)
+    src = "[ti:歌名]\r\n[5000,1200]你(5000,400)好(5400,800)\r\n"
+    raw = _BOM + src.encode("utf-8")               # 源：带 BOM + CRLF
+    draft_path = os.path.join(proj, "lyrics_qrc_5000.txt")
+    with open(draft_path, "wb") as fh:
+        fh.write(raw)
+
+    app = server.create_app(tmp)
+    client = app.test_client()
+
+    # GET draft
+    resp = client.get("/api/projects/初稿样例/lyrics/draft")
+    snap = resp.get_json() or {}
+    check("GET draft 200", resp.status_code == 200, str(resp.status_code))
+    check("GET draft 字段齐全", set(snap) >= {"name", "text", "hash", "mtime_ns"}, str(sorted(snap)))
+    check("GET draft name", snap.get("name") == "lyrics_qrc_5000.txt", str(snap.get("name")))
+    check("GET draft hash = sha1(原始字节)", snap.get("hash") == hashlib.sha1(raw).hexdigest())
+    check("GET draft mtime_ns", snap.get("mtime_ns") == os.stat(draft_path).st_mtime_ns)
+    check("GET draft text 去 BOM 保留 CRLF",
+          '\r\n[5000,1200]' in (snap.get("text") or ""), repr((snap.get("text") or "")[:60]))
+
+    # 无初稿工程：GET 404 / POST 409
+    os.makedirs(os.path.join(tmp, "没初稿"), exist_ok=True)
+    resp = client.get("/api/projects/没初稿/lyrics/draft")
+    check("无初稿 GET -> 404", resp.status_code == 404, str(resp.status_code))
+    check("无初稿 404 是 JSON error", isinstance((resp.get_json() or {}).get("error"), str))
+    resp = client.post("/api/projects/没初稿/lyrics/sync", json={"version": 1, "lines": []})
+    check("无初稿 POST -> 409", resp.status_code == 409, str(resp.status_code))
+    check("无初稿 409 是 JSON error", isinstance((resp.get_json() or {}).get("error"), str))
+
+    # POST sync：一条带字行 + 一条纯文本待对齐行（words 空）
+    doc = {
+        "version": 1,
+        "meta": {"title": "歌名", "artist": "某人", "offset_ms": 10},
+        "lines": [
+            {"start_ms": 5000, "end_ms": 9999, "text": "你好",
+             "words": [{"char": "你", "start_ms": 5000, "end_ms": 5400},
+                       {"char": "好", "start_ms": 5400, "end_ms": 6200}]},
+            {"start_ms": 0, "end_ms": 0, "text": "待对齐的一行", "words": []},
+        ],
+    }
+    resp = client.post("/api/projects/初稿样例/lyrics/sync", json=doc)
+    snap2 = resp.get_json() or {}
+    check("sync 200", resp.status_code == 200, str(resp.status_code))
+    norm = store.normalize(doc)
+    expect = lyrics_format.lyrics_to_qrc(norm).replace("\n", "\r\n")
+    check("sync text 与 lyrics_to_qrc 口径一致（CRLF）", snap2.get("text") == expect,
+          repr((snap2.get("text") or "")[:160]))
+    with open(draft_path, "rb") as fh:
+        disk = fh.read()
+    check("写回保留 BOM", disk.startswith(_BOM))
+    check("写回保留 CRLF（无裸 LF）", b"\r\n" in disk and b"\n" not in disk.replace(b"\r\n", b""))
+    check("写回文本带 <QrcInfos> 壳", disk.decode("utf-8-sig").startswith("<QrcInfos>"))
+    check("写回 hash = sha1(磁盘字节)", snap2.get("hash") == hashlib.sha1(disk).hexdigest())
+    check("写回 mtime_ns 与磁盘一致", snap2.get("mtime_ns") == os.stat(draft_path).st_mtime_ns)
+
+    # 备份：只建一次，内容 = 写回前原文
+    backup = draft_path + ".backup"
+    check("首次写回生成 .backup", os.path.isfile(backup))
+    with open(backup, "rb") as fh:
+        bak = fh.read()
+    check(".backup 内容 = 写回前原文", bak == raw)
+    check(".backup 不会被 find_lyric_draft 选中", store.find_lyric_draft(proj) == draft_path,
+          str(store.find_lyric_draft(proj)))
+
+    # lyrics.json 同步写（规范化后结构与模型一致）
+    jp = os.path.join(proj, "lyrics.json")
+    check("sync 写 lyrics.json", os.path.isfile(jp))
+    back = store.read_json_doc(jp)
+    check("lyrics.json 行数 = 2", len(back["lines"]) == 2, str(len(back["lines"])))
+    check("lyrics.json 行 end = 末字 end", back["lines"][0]["end_ms"] == 6200,
+          str(back["lines"][0]["end_ms"]))
+    check("lyrics.json 保留待对齐空字行",
+          back["lines"][1]["words"] == [] and back["lines"][1]["text"] == "待对齐的一行",
+          json.dumps(back["lines"][1], ensure_ascii=False))
+
+    # 写回文本 parse 回来与模型一致（纯文本行往返）
+    reparsed = store.parse_lyrics_text(snap2["text"])
+    check("往返行数 = 2", len(reparsed["lines"]) == 2, str(len(reparsed["lines"])))
+    check("往返首行字时间一致", reparsed["lines"][0]["words"] == norm["lines"][0]["words"])
+    check("往返待对齐行 words 空 + 文本保留",
+          reparsed["lines"][1]["words"] == [] and reparsed["lines"][1]["text"] == "待对齐的一行",
+          json.dumps(reparsed["lines"][1], ensure_ascii=False))
+
+    # 二次 sync：backup 不覆盖（新内容已写回，backup 保持最初原文）
+    doc["lines"][0]["words"][1]["end_ms"] = 6400
+    resp = client.post("/api/projects/初稿样例/lyrics/sync", json=doc)
+    resp2 = resp.get_json() or {}
+    check("二次 sync 200", resp.status_code == 200, str(resp.status_code))
+    check("二次写回已更新", "好(5400,1000)" in (resp2.get("text") or ""),
+          repr((resp2.get("text") or "")[-80:]))
+    with open(backup, "rb") as fh:
+        check("二次 sync 后 .backup 内容不变", fh.read() == raw)
+    check("二次 sync hash 变化", resp2.get("hash") != snap2.get("hash"))
+
+    # 非法 body -> 400
+    resp = client.post("/api/projects/初稿样例/lyrics/sync", json={"lines": "x"})
+    check("sync body.lines 非数组 -> 400", resp.status_code == 400, str(resp.status_code))
+
+    # LF 且无 BOM 的源：写回保持 LF / 无 BOM
+    proj2 = os.path.join(tmp, "LF样例")
+    os.makedirs(proj2, exist_ok=True)
+    lf_path = os.path.join(proj2, "lyrics_qrc_900.txt")
+    with open(lf_path, "wb") as fh:
+        fh.write("[ti:甲]\n[900,700]乙(900,700)\n".encode("utf-8"))
+    doc_lf = {"meta": {"title": "甲"}, "lines": [
+        {"start_ms": 900, "end_ms": 1600, "text": "乙",
+         "words": [{"char": "乙", "start_ms": 900, "end_ms": 1600}]}]}
+    resp = client.post("/api/projects/LF样例/lyrics/sync", json=doc_lf)
+    snap3 = resp.get_json() or {}
+    with open(lf_path, "rb") as fh:
+        disk3 = fh.read()
+    check("LF 源 sync 200", resp.status_code == 200, str(resp.status_code))
+    check("LF 源写回不带 BOM", not disk3.startswith(_BOM))
+    check("LF 源写回保持 LF", b"\r\n" not in disk3)
+    check("LF 源写回文本与 lyrics_to_qrc 一致",
+          snap3.get("text") == lyrics_format.lyrics_to_qrc(store.normalize(doc_lf)))
+
+
 # ---------------------------------------------------------------- main
 
 
@@ -295,6 +423,7 @@ def main() -> int:
         test_traversal(tmp)
         test_track()
         test_http(tmp)
+        test_draft_sync(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
