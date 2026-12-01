@@ -27,10 +27,20 @@
     /* ---- 批 2：双区同步模型（方案 §4） ---- */
     activeZone: 'wave',      // 'wave' | 'editor'
     lastDiskText: null,      // 打开 / 上次同步时的磁盘初稿文本（基线，可能含 CRLF）
-    lastKnownHash: '',       // 上次磁盘快照 sha1（批 3 外部轮询的自写抑制用）
+    lastKnownHash: '',       // 上次磁盘快照 sha1（外部轮询的自写抑制用）
     draftReady: false,       // 是否绑定到工程内的初稿 txt
     draftName: '',
-    zoneBusy: null           // 正在自动同步的区切换 promise（防重入）
+    zoneBusy: null,          // 正在自动同步的区切换 promise（防重入）
+    /* ---- 批 3：外部文件监听（DESIGN §4.8.2） ---- */
+    externalNotice: false,   // 编辑框有未保存内容 + 外部已改 → 提示态（D11）
+    externalNoticeHash: '',  // 已提示过的外部版本 hash（同一版本只提示/警告一次）
+    syncing: 0,              // 在途同步计数（轮询跳过：同步期间不判外部变化，防自写误报）
+    pollTimer: 0,            // 外部监听轮询 timer id
+    pollInFlight: false,     // 上一轮轮询 GET 未返回时跳过本轮（慢网络防重叠）
+    pollEnabled: true,       // 测试开关（window.__draftPollSetEnabled）
+    pollFails: 0,            // 连续失败轮数（网络抖动静默，连续 3 轮提示一次）
+    pollWarned: false,       // 是否已就"监听中断"提示过
+    pollSeq: 0               // 轮询代际：停表/新一轮使旧响应失效（防在途响应与新状态重叠）
   };
 
   var UNDO_LIMIT = 60;
@@ -818,8 +828,10 @@
     return merged;
   }
 
-  /* 文本 → 模型合并（编辑框保存 / 批 3 外部修改共用同一引擎）。
-   * 解析失败抛错：调用方必须中止，不合并不落盘。返回是否提交了模型。 */
+  /* 文本 → 模型合并（编辑框保存 / 外部修改共用同一引擎）。
+   * 解析失败抛错：调用方必须中止，不合并不落盘。返回是否提交了模型。
+   * 合并结果与现模型逐字节一致（如外部只改了壳/头字段）→ 不压撤销栈、不置脏，
+   * 避免 2s 轮询把"只动了 SaveTime 的外部保存"误标成待同步。 */
   function mergeDraftText(newText) {
     var parsed = parseDraftText(newText); /* ← 破损时在这里抛 */
     var snapshotLines = [];
@@ -831,24 +843,33 @@
       }
     }
     var merged = mergeModel(S.lines, parsed.lines, snapshotLines);
+    var sameLines = JSON.stringify(merged) === JSON.stringify(S.lines);
     var keepLine = S.curLine;
     var keepWord = S.curWord;
-    var ok = commitEdit(function () {
-      S.lines = merged;
-      return { line: Math.max(0, keepLine), word: Math.max(0, keepWord) };
-    }, { keepEmpty: true });
-    if (!ok) return false;
-    /* meta 一并以编辑框为准（[ti:][ar:][offset:] 改了要能写回） */
+    if (!sameLines) {
+      var ok = commitEdit(function () {
+        S.lines = merged;
+        return { line: Math.max(0, keepLine), word: Math.max(0, keepWord) };
+      }, { keepEmpty: true });
+      if (!ok) return { ok: false, same: false };
+    }
+    /* meta 一并以编辑框/文件为准（[ti:][ar:][offset:] 改了要能写回） */
+    var metaChanged = S.meta.title !== parsed.meta.title ||
+      S.meta.artist !== parsed.meta.artist ||
+      (S.offsetApplied || 0) !== (parsed.meta.offset_ms || 0);
     S.meta.title = parsed.meta.title;
     S.meta.artist = parsed.meta.artist;
     S.offsetApplied = parsed.meta.offset_ms || 0;
-    /* 恢复提交前选中（commitEdit 会把"未选中"-1 夹成 0；行可能被清理，clamp 兜底） */
-    S.curLine = S.lines.length ? clamp(keepLine, 0, S.lines.length - 1) : -1;
-    var l = S.curLine >= 0 ? S.lines[S.curLine] : null;
-    var maxW = l && l.words && l.words.length ? l.words.length - 1 : 0;
-    S.curWord = keepWord < 0 ? -1 : clamp(keepWord, 0, maxW);
+    if (sameLines && !metaChanged) return { ok: true, same: true }; /* 全同：选中态/撤销栈/脏位原样 */
+    if (!sameLines) {
+      /* 恢复提交前选中（commitEdit 会把"未选中"-1 夹成 0；行可能被清理，clamp 兜底） */
+      S.curLine = S.lines.length ? clamp(keepLine, 0, S.lines.length - 1) : -1;
+      var l = S.curLine >= 0 ? S.lines[S.curLine] : null;
+      var maxW = l && l.words && l.words.length ? l.words.length - 1 : 0;
+      S.curWord = keepWord < 0 ? -1 : clamp(keepWord, 0, maxW);
+    }
     refresh(true);
-    return true;
+    return { ok: true, same: false };
   }
 
   /* 落盘前的"裸文本行补缺"：磁盘初稿里**无行级时间、无逐字标注**的行（`start==end==0`）
@@ -1493,19 +1514,28 @@
       editorValue() !== editorNorm(S.lastDiskText));
   }
 
-  /* 编辑器状态角标：#editorState 的文案与黄色"待同步"态 */
+  /* 编辑器状态角标：#editorState 文案 / 颜色。
+   * 优先级（DESIGN §4.8.2）：未载入 > 无初稿 > 外部已修改(notice，红) > 待同步(warn，黄) > 已同步。
+   * 「外部已修改」必须优先于「待同步」：D11 场景恰恰是"编辑框脏 + 外部又改"，
+   * 若"待同步"优先，该提示在冲突现场永远不可见。 */
   function syncEditorState() {
     if (!el.editorState) return;
     var text;
     if (!S.project) text = '未载入';
     else if (!S.draftReady) text = '无初稿';
+    else if (S.externalNotice) text = '外部已修改';
     else if (editorIsDirty()) text = '待同步';
     else text = '已同步';
     el.editorState.textContent = text;
     el.editorState.classList.toggle('warn', text === '待同步');
-    el.editorState.title = text === '待同步'
-      ? '编辑框内容未写回初稿（点「保存修改」或切到波形区会自动同步）'
-      : '初稿编辑器';
+    el.editorState.classList.toggle('notice', text === '外部已修改');
+    if (text === '待同步') {
+      el.editorState.title = '编辑框内容未写回初稿（点「保存修改」或切到波形区会自动同步）';
+    } else if (text === '外部已修改') {
+      el.editorState.title = '磁盘初稿被外部修改；编辑框内容未被覆盖。点「保存修改」将以编辑框为准（会先确认）';
+    } else {
+      el.editorState.title = '初稿编辑器';
+    }
   }
 
   function setEditorFileLabel(name) {
@@ -1528,6 +1558,7 @@
       el.draftEditor.value = S.lastDiskText;
     }
     updateDirtyUI();
+    startDraftPolling(); /* 工程载入成功 → 启动外部修改监听（DESIGN §4.8.2） */
   }
 
   function applyDraftMissing(msg) {
@@ -1541,6 +1572,7 @@
       el.draftEditor.classList.add('disabled');
       el.draftEditor.value = msg || NO_DRAFT_HINT;
     }
+    stopDraftPolling();
     updateDirtyUI();
   }
 
@@ -1550,12 +1582,15 @@
     S.draftName = '';
     S.lastDiskText = null;
     S.lastKnownHash = '';
+    S.externalNotice = false;
+    S.externalNoticeHash = '';
     setEditorFileLabel('');
     if (el.draftEditor) {
       el.draftEditor.readOnly = true;
       el.draftEditor.classList.add('disabled');
       el.draftEditor.value = '载入中…';
     }
+    stopDraftPolling();
     updateDirtyUI();
   }
 
@@ -1571,6 +1606,121 @@
       if (e && e.status === 404) return; /* 正常边界：工程没有初稿 */
       setStatus('初稿加载失败：' + e.message, true);
     });
+  }
+
+  /* ------------------ 外部修改监听（2s 轮询，方案 D10，DESIGN §4.8.2） ------------------ */
+
+  var DRAFT_POLL_MS = 2000;
+
+  function startDraftPolling() {
+    stopDraftPolling();
+    S.pollFails = 0;
+    S.pollWarned = false;
+    S.pollInFlight = false;
+    if (!S.pollEnabled) return;
+    S.pollTimer = setInterval(pollDraftOnce, DRAFT_POLL_MS);
+  }
+
+  function stopDraftPolling() {
+    if (S.pollTimer) {
+      clearInterval(S.pollTimer);
+      S.pollTimer = 0;
+    }
+    S.pollInFlight = false;
+    S.pollSeq++; /* 使在途响应失效（切工程/停表后旧响应不得参与判定） */
+  }
+
+  /* 一轮轮询。返回结果串（调试钩子 __draftPollNow 直接返回它）：
+   * 'skip' 无工程·无初稿·页面隐藏·同步在途·上轮未回
+   * 'same' 自写抑制（hash 相同）/ 'notice' 编辑框脏只提示 / 'merged' 已合并
+   * 'parse-error' 外部文本破损未合并 / 'error' 网络或服务错误（静默）
+   * 注：pollEnabled 只控制自动定时器（__draftPollSetEnabled），手动调用始终执行。 */
+  function pollDraftOnce() {
+    if (!S.project || !S.draftReady || document.hidden) return Promise.resolve('skip');
+    if (S.zoneBusy || S.syncing || S.pollInFlight) return Promise.resolve('skip');
+    var id = S.project.id;
+    var seq = ++S.pollSeq;          /* 本轮代际：被停表/新轮取代的旧响应直接丢弃 */
+    var baseHash = S.lastKnownHash; /* 发起时基线：在途期间若发生保存，本轮判定过时 */
+    S.pollInFlight = true;
+    return Api.draft(id).then(function (res) {
+      if (seq !== S.pollSeq) return 'skip'; /* 已被停表/新一轮取代（in-flight 由最新一轮管理） */
+      S.pollInFlight = false;
+      if (!S.project || S.project.id !== id) return 'skip'; /* 请求期间切了工程 */
+      /* 请求在途期间开始了同步 / 进入了自动同步：本轮的磁盘快照已过时，
+       * 不参与判定也不更新基线（下一轮 hash 仍不同，会再触发） */
+      if (S.zoneBusy || S.syncing) return 'skip';
+      /* 在途期间基线已变（手动保存先完成）：本响应不再是"外部修改"，
+       * 丢弃本轮（下一轮会用新基线重新比对） */
+      if (baseHash !== S.lastKnownHash) return 'skip';
+      S.pollFails = 0;
+      if (S.pollWarned) {
+        S.pollWarned = false;
+        setStatus('初稿文件监听已恢复');
+      }
+      var hash = String((res && res.hash) || '');
+      if (!hash || hash === S.lastKnownHash) {
+        /* 自写抑制命中；若之前有外部提示而磁盘又回到基线，提示随之解除 */
+        if (S.externalNotice) {
+          S.externalNotice = false;
+          S.externalNoticeHash = '';
+          updateDirtyUI();
+          toast('初稿文件已恢复为上次同步的版本');
+        }
+        return 'same';
+      }
+      return handleExternalDraftChange(res, hash);
+    }).catch(function (e) {
+      if (seq !== S.pollSeq) return 'skip'; /* 已被停表/新一轮取代 */
+      S.pollInFlight = false;
+      if (!S.project || S.project.id !== id) return 'skip';
+      /* 网络抖动 / 服务不稳定：静默重试；连续 3 轮失败只在状态栏提示一次 */
+      S.pollFails++;
+      if (S.pollFails >= 3 && !S.pollWarned) {
+        S.pollWarned = true;
+        setStatus('初稿文件监听中断，正在自动重试', true,
+          '外部修改轮询连续失败：' + (e && e.message ? e.message : '未知错误'));
+      }
+      return 'error';
+    });
+  }
+
+  /* 外部变化落地（D10/D11）：
+   * - 编辑框脏 → 只置 externalNotice（同一外部版本只 toast 一次），绝不覆盖输入；
+   * - 干净 → 走 §4.8.1 合并引擎（快照 = lastDiskText），成功后回写基线并刷新；
+   * - 解析失败 → 不合并，仍更新 lastKnownHash（同一破损版本只警告一次）。 */
+  function handleExternalDraftChange(res, hash) {
+    var text = String(res.text == null ? '' : res.text);
+    if (editorIsDirty()) {
+      /* D11：编辑框有未保存输入 → 只提示，不动内容 */
+      if (!S.externalNotice || S.externalNoticeHash !== hash) {
+        S.externalNotice = true;
+        S.externalNoticeHash = hash;
+        updateDirtyUI();
+        toast('初稿文件被外部修改；编辑框有未保存内容，已保留（保存时会先确认）');
+      }
+      return 'notice';
+    }
+    S.lastKnownHash = hash; /* 先更新基线：破损时同样生效，避免每 2s 重复报错 */
+    var mergeRes;
+    try {
+      mergeRes = mergeDraftText(text); /* ← 破损时在这里抛（不合并） */
+    } catch (e) {
+      toast('外部修改格式破损，未合并：' + e.message);
+      return 'parse-error';
+    }
+    if (!mergeRes || !mergeRes.ok) {
+      toast('外部修改未能合并（合并引擎无结果），请检查初稿文件');
+      return 'parse-error';
+    }
+    S.lastDiskText = text;
+    if (S.externalNotice) { /* 编辑框已回到干净的边界态：提示解除 */
+      S.externalNotice = false;
+      S.externalNoticeHash = '';
+    }
+    if (el.draftEditor) el.draftEditor.value = editorNorm(text); /* 编辑框此时是干净的，直接回显 */
+    updateDirtyUI(); /* 行列表/波形已由合并提交的 refresh 刷过；这里刷新角标/按钮 */
+    if (!mergeRes.same) toast('检测到外部修改，已合并');
+    return 'merged';
   }
 
   function buildDoc() {
@@ -1596,6 +1746,9 @@
     res = res || {};
     S.lastDiskText = String(res.text == null ? '' : res.text);
     S.lastKnownHash = String(res.hash || '');
+    /* 本次同步已把磁盘刷成自家版本：外部修改提示随之解除（D11） */
+    S.externalNotice = false;
+    S.externalNoticeHash = '';
     if (res.name) {
       S.draftName = String(res.name);
       setEditorFileLabel(S.draftName);
@@ -1653,6 +1806,7 @@
         return Promise.resolve(true);
       }
       setStatus('保存中…');
+      S.syncing++; /* 在途同步：轮询跳过，防"自家写盘"被当成外部修改 */
       return Api.saveLyrics(S.project.id, buildDoc()).then(function (norm) {
         if (norm && norm.lines) {
           var model = [];
@@ -1686,10 +1840,14 @@
         setStatus('保存失败：' + e.message, true);
         toast('保存失败：' + e.message);
         return false;
+      }).finally(function () {
+        S.syncing--; /* finally 兜底：回调抛异常也不会漏减 */
       });
     }
-    if (!S.dirty) {
-      /* 干净时 Ctrl+S / 按钮仍保留"跳到下一行开头"手感 */
+    if (!S.dirty && !(opts && opts.textSynced)) {
+      /* 干净时 Ctrl+S / 按钮仍保留"跳到下一行开头"手感。
+       * textSynced（文本区保存）不短路：行级可能无变化但 meta（[ti:]/[ar:]/[offset:]）
+       * 改动也必须落盘，不能因模型不脏而静默跳过。 */
       if (advance) advanceLine();
       if (editorIsDirty()) toast('文本区有未保存修改，请用「保存修改」');
       return Promise.resolve(true);
@@ -1701,6 +1859,7 @@
     var editorAtRequest = editorValue();
     var takeEditor = !!(opts && opts.textSynced) || !editorIsDirty();
     setStatus('保存中…');
+    S.syncing++; /* 在途同步：轮询跳过，防"自家写盘"被当成外部修改 */
     return Api.syncLyrics(S.project.id, payload).then(function (res) {
       applySyncResult(res, editorAtRequest, takeEditor);
       setStatus(auto ? '已自动保存' : '已保存', false, '初稿与 lyrics.json 已同步');
@@ -1712,6 +1871,8 @@
       setStatus('保存失败：' + e.message, true);
       toast('保存失败：' + e.message);
       return false;
+    }).finally(function () {
+      S.syncing--; /* finally 兜底：回调抛异常也不会漏减 */
     });
   }
 
@@ -1726,15 +1887,15 @@
     if (!editorIsDirty()) {
       return syncWave(false, auto); /* 无文本改动时退化为普通保存 */
     }
-    var merged;
+    var mergeRes;
     try {
-      merged = mergeDraftText(editorValue()); /* 解析失败在这里抛 */
+      mergeRes = mergeDraftText(editorValue()); /* 解析失败在这里抛 */
     } catch (e) {
       setStatus('文本解析失败：' + e.message, true);
       toast('文本解析失败，未保存：' + e.message);
       return Promise.resolve(false);
     }
-    if (!merged) {
+    if (!mergeRes || !mergeRes.ok) {
       setStatus('文本里没有可合并的歌词行', true);
       toast('文本里没有可合并的歌词行');
       return Promise.resolve(false);
@@ -2212,7 +2373,16 @@
   function bindWaveTools() {
     el.btnSync.addEventListener('click', function () { syncWave(true); });
     if (el.btnEditorSync) {
-      el.btnEditorSync.addEventListener('click', function () { syncEditor(false); });
+      el.btnEditorSync.addEventListener('click', function () {
+        /* D11：外部已修改提示态下手工保存先确认（保存将以此处内容为准）。
+         * 切区/切工程的自动同步不弹确认（DESIGN §4.8.2「静默取舍」）。 */
+        if (S.externalNotice &&
+          !window.confirm('磁盘文件已被外部修改，保存将以此处内容为准，继续？')) {
+          toast('已取消「保存修改」');
+          return;
+        }
+        syncEditor(false);
+      });
     }
     el.btnAddWord.addEventListener('click', insertWord);
     el.btnDelWord.addEventListener('click', deleteWord);
@@ -2356,7 +2526,7 @@
       redo: S.redo.length
     };
   };
-  /* 双区状态（批 2）：供手工/自动化断言 */
+  /* 双区 / 外部监听状态（批 2/3）：供手工/自动化断言 */
   window.__zoneState = function () {
     return {
       activeZone: S.activeZone,
@@ -2364,8 +2534,23 @@
       editorDirty: editorIsDirty(),
       draftReady: S.draftReady,
       draftName: S.draftName,
-      lastKnownHash: S.lastKnownHash
+      lastKnownHash: S.lastKnownHash,
+      externalNotice: !!S.externalNotice,
+      externalNoticeHash: S.externalNoticeHash,
+      syncing: S.syncing,
+      pollTimer: !!S.pollTimer,
+      pollEnabled: !!S.pollEnabled,
+      pollFails: S.pollFails,
+      pollWarned: !!S.pollWarned
     };
+  };
+  /* 外部监听调试钩子（批 3）：手动跑一轮 / 开关轮询（DESIGN §4.8.2「测试开关」） */
+  window.__draftPollNow = function () { return pollDraftOnce(); };
+  window.__draftPollSetEnabled = function (flag) {
+    S.pollEnabled = !!flag;
+    if (!S.pollEnabled) stopDraftPolling();
+    else if (S.draftReady) startDraftPolling();
+    return S.pollEnabled;
   };
   /* 合并引擎纯函数出口（批 2）：用 Node 沙箱可直接断言 §5 全边界。 */
   window.__mergeTest = {

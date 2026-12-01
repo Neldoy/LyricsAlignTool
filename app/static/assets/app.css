@@ -315,6 +315,10 @@ button, input, select, textarea {
 /* 冻结区有未提交内容："待同步"黄色角标（方案 §4.1） */
 .editor-state.warn { background: #fff4e5; color: #c76a00; }
 
+/* 批 3（D11）：编辑框有未保存输入 + 磁盘被外部改 → 红色"外部已修改"角标
+ * （优先级高于"待同步"，否则冲突发生时该提示不可见，见 DESIGN §4.8.2） */
+.editor-state.notice { background: #fdecea; color: #d4380d; }
+
 .editor-sync {
   flex: 0 0 auto;
   height: 24px;
