@@ -74,15 +74,20 @@
     el.saveState.textContent = msg;
     el.saveState.title = detail || msg;
     el.saveState.classList.toggle('err', !!isErr);
-    if (!isErr) el.saveState.classList.remove('dirty');
+  }
+
+  /* 未保存状态（波形区脏）：顶栏不再显示"未保存修改"字样，
+   * 批 1 用 #btnSync 描边提示，两区角标由批 2 接管。 */
+  function updateDirtyUI() {
+    if (el.btnSync) {
+      el.btnSync.classList.toggle('dirty', !!S.dirty);
+      el.btnSync.title = S.dirty ? '保存 (Ctrl+S) · 有未保存的修改' : '保存 (Ctrl+S)';
+    }
   }
 
   function markDirty() {
     S.dirty = true;
-    el.saveState.textContent = '未保存修改';
-    el.saveState.title = '有未保存的修改';
-    el.saveState.classList.remove('err');
-    el.saveState.classList.add('dirty');
+    updateDirtyUI();
   }
 
   /* ---------------------------- 模型工具 ---------------------------- */
@@ -230,8 +235,7 @@
       el.lineCount.textContent = '0 行';
       return;
     }
-    /* 行数不变时原地更新，不重建节点：否则单击选中会替换 DOM，
-     * 双击的第二下落在新节点上，浏览器就不再派发 dblclick（双击改整行文本会失效）。 */
+    /* 行数不变时原地更新，不重建节点：避免选中/拖动刷新时整列 DOM 重建（闪烁、滚动位置丢失） */
     var rows = el.lineList.querySelectorAll('.line-item');
     if (rows.length !== n) {
       var frag = document.createDocumentFragment();
@@ -273,23 +277,20 @@
     if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
   }
 
+  /* 右侧面板改为歌词文件编辑器（批 1 只读占位，#editorPanel / #draftEditor）。
+   * 这里只刷新随选中状态联动的东西：竖条"添字/删字"可用性、编辑器角标、工具栏按钮。
+   * 行文本/偏移输入框已随"当前字/当前行"面板删除。 */
   function renderPanel() {
-    var l = curLine();
     var w = curWord();
-    el.wChar.textContent = w ? w.char : '—';
-    el.wDur.textContent = w ? (w.end_ms - w.start_ms) + ' ms' : '';
-    if (document.activeElement !== el.wStart) el.wStart.value = w ? String(w.start_ms) : '';
-    if (document.activeElement !== el.wEnd) el.wEnd.value = w ? String(w.end_ms) : '';
-    if (document.activeElement !== el.wEdit) el.wEdit.value = w ? w.char : '';
-    el.wEdit.disabled = !w;
-    if (document.activeElement !== el.lineText) el.lineText.value = l ? (l.text || '') : '';
-    el.lineText.disabled = !l;
-    el.btnApplyText.disabled = !l;
-    el.lineTimeInfo.textContent = l
-      ? fmtTime(l.start_ms) + ' → ' + fmtTime(l.end_ms) + ' · ' + fmtDur(l.end_ms - l.start_ms)
-      : '';
-    var editBtns = [el.btnInsertWord, el.btnDeleteWord, el.btnSplitLine, el.btnMergeNext, el.btnMergePrev];
-    for (var i = 0; i < editBtns.length; i++) if (editBtns[i]) editBtns[i].disabled = !w;
+    var hasWord = !!w;
+    if (el.btnAddWord) el.btnAddWord.disabled = !hasWord;
+    if (el.btnDelWord) el.btnDelWord.disabled = !hasWord;
+    if (el.btnFillGaps) el.btnFillGaps.disabled = !S.lines.length;
+    if (el.editorState) {
+      el.editorState.textContent = !S.project ? '未载入'
+        : (S.project.lyric_file ? '只读' : '无初稿');
+    }
+    updateDirtyUI();
   }
 
   /* ------------------------------ 撤销 ------------------------------ */
@@ -316,9 +317,6 @@
     S.curWord = s.curWord;
     markDirty();
     refresh(true);
-    /* 撤销/重做会换掉整份数据，右栏输入框若还停在旧值上必须同步回来 */
-    var w = curWord();
-    if (el.wEdit && document.activeElement !== el.wEdit) el.wEdit.value = w ? w.char : '';
   }
 
   function undo() {
@@ -559,25 +557,8 @@
     return out;
   }
 
-  /* 改整行：字数相同 => 按位替换，时间逐字保留；字数不同 => realignWords */
-  function opSetLineText(text) {
-    var l = curLine();
-    if (!l || !l.words || !l.words.length) return null;
-    var chars = Array.from(String(text == null ? '' : text).replace(/\s+/g, ''));
-    if (!chars.length) return null;
-    var old = l.words;
-    var i;
-    if (old.length === chars.length) {
-      var changed = false;
-      for (i = 0; i < chars.length; i++) if (old[i].char !== chars[i]) changed = true;
-      if (!changed) return null;
-      for (i = 0; i < chars.length; i++) old[i].char = chars[i];
-    } else {
-      l.words = realignWords(old, chars);
-      if (!l.words.length) return null;
-    }
-    return { line: S.curLine, word: Math.min(S.curWord, l.words.length - 1) };
-  }
+  /* 改整行文本入口（#lineText / #btnApplyText）已随"当前行"面板移除；
+   * 字数不同的对齐算法 realignWords 保留，供批 2 的文本合并引擎复用。 */
 
   /* 插字：在当前字之前插入占位字。
    * 前面空隙 ≥50ms：新字填满整个空隙；
@@ -668,18 +649,6 @@
     commitEdit(function () { return opReplaceWord(idx, chars); });
   }
 
-  function applyLineText() {
-    var l = curLine();
-    if (!l) return;
-    var chars = Array.from(String(el.lineText.value || '').replace(/\s+/g, ''));
-    if (!chars.length) { toast('行文本为空'); return; }
-    if (commitEdit(function () { return opSetLineText(chars.join('')); })) {
-      toast('已应用行文本（保留原有时间）');
-    } else {
-      renderPanel();
-    }
-  }
-
   function insertWord() {
     if (S.curWord < 0) { toast('先选中一个字再插字'); return; }
     if (!commitEdit(function () { return opInsertWord(S.curWord); })) toast('无法插字');
@@ -703,12 +672,18 @@
     if (!commitEdit(opMergePrev)) toast('没有上一行可并入');
   }
 
-  /* 当前字就地改字（#wEdit / Enter）：值 = 当前字，空值 = 删除 */
-  function applyWordEditBox() {
+  /* 改字（Enter）：#wEdit 输入框已随"当前字"面板删除，
+   * 改字统一走字块条上的就地输入框（与双击同一入口）；空值提交 = 删除该字。 */
+  function openWordEditorAtCurrent() {
     var w = curWord();
-    if (!w) return;
-    var chars = Array.from(String(el.wEdit.value || '').replace(/\s+/g, ''));
-    editWordText(S.curWord, chars);
+    if (!w) { toast('先选中一个字再改字'); return; }
+    if (!bar) return;
+    var rect = bar.wordRect(S.curLine, S.curWord);
+    if (!rect || rect.x + rect.w < 0 || rect.x > bar.w) {
+      toast('当前字不在可见范围内');
+      return;
+    }
+    openWordEditor(S.curLine, S.curWord, rect);
   }
 
   /* ---------------------- 字块条就地改字（双击） ---------------------- */
@@ -842,26 +817,44 @@
     });
   }
 
-  /* ------------------------------ 全局偏移 ------------------------------ */
+  /* -------------------------- 一键匹配时间（方案 §3） -------------------------- */
 
-  function applyOffset() {
-    var val = parseInt(el.offsetInput.value, 10);
-    if (!isFinite(val)) { el.offsetInput.value = String(S.offsetApplied); return; }
-    var delta = val - S.offsetApplied;
-    if (!delta) return;
-    pushUndo();
-    for (var i = 0; i < S.lines.length; i++) {
-      var l = S.lines[i];
-      for (var k = 0; k < l.words.length; k++) {
-        l.words[k].start_ms += delta;
-        l.words[k].end_ms += delta;
+  /* 只补"句内真空隙"：逐行逐相邻字对，cur.end < nxt.start 且 nxt.start-1 > cur.start
+   * （补完仍是正时长）时把 cur.end 拉到 nxt.start-1。
+   * 重叠 / 贴合 / 已 1ms 贴合 / 退化数据（nxt.start-1 <= cur.start）一律不动；
+   * 末字不动（行 end = 末字 end 不变），行与行之间的空隙不碰。
+   * 走 commitEdit：整次补隙 = 一个撤销步。 */
+  function fillGaps() {
+    if (!S.lines.length) { toast('未发现句内空隙'); return; }
+    var keepLine = S.curLine;
+    var keepWord = S.curWord;
+    var fixed = 0;
+    var ok = commitEdit(function () {
+      for (var i = 0; i < S.lines.length; i++) {
+        var ws = S.lines[i].words || [];
+        for (var k = 0; k < ws.length - 1; k++) {
+          var cur = ws[k];
+          var nxt = ws[k + 1];
+          if (cur.end_ms < nxt.start_ms && nxt.start_ms - 1 > cur.start_ms) {
+            /* 已 1ms 贴合（end 恰好 = next.start-1）：值不变，不计入 fixed，
+             * 避免空改动压撤销栈/报"已消除 N 处" */
+            if (cur.end_ms !== nxt.start_ms - 1) {
+              cur.end_ms = nxt.start_ms - 1;
+              fixed++;
+            }
+          }
+        }
       }
-      recomputeLine(l);
-    }
-    S.meta.offset_ms = val;
-    S.offsetApplied = val;
+      if (!fixed) return null; /* 无改动：commitEdit 不压撤销栈、不置脏 */
+      return { line: Math.max(0, keepLine), word: Math.max(0, keepWord) };
+    });
+    if (!fixed || !ok) { toast('未发现句内空隙'); return; }
+    /* 补隙不改选中态与播放头：commitEdit 会把"未选中"(-1)夹到 0，这里还原 */
+    S.curLine = keepLine;
+    S.curWord = keepWord;
     refresh(true);
-    toast('全局偏移 ' + (delta > 0 ? '+' : '') + delta + 'ms');
+    setStatus('已一键匹配时间');
+    toast('已消除 ' + fixed + ' 处句内空隙');
   }
 
   /* ---------------------------- 播放控制 ---------------------------- */
@@ -1088,7 +1081,6 @@
     closeWordEditor();
     S.meta = Object.assign({ title: '', artist: '', offset_ms: 0 }, res.meta || {});
     S.offsetApplied = Number(S.meta.offset_ms) || 0;
-    el.offsetInput.value = String(S.offsetApplied);
     var list = res.lines || [];
     S.lines = [];
     for (var i = 0; i < list.length; i++) S.lines.push(normLine(list[i]));
@@ -1099,7 +1091,8 @@
     S.undo = [];
     S.redo = [];
     S.dirty = false;
-    el.saveState.classList.remove('dirty', 'err');
+    el.saveState.classList.remove('err');
+    updateDirtyUI();
     setLoopChip();
     refresh(true);
     if (view) view.fit();
@@ -1145,6 +1138,18 @@
     });
   }
 
+  /* 编辑器面板（批 1 只读占位）：显示工程初稿文件名（find_lyric_draft 结果），
+   * 正文只放占位文案；可编辑与双区同步由批 2 接入。 */
+  function applyEditorPlaceholder(p) {
+    var name = p && p.lyric_file ? String(p.lyric_file) : '';
+    el.editorFileName.textContent = name || '—';
+    el.editorFileName.title = name ? ('初稿文件：' + name) : '工程内未找到初稿 txt';
+    el.draftEditor.value = name
+      ? '将在批 2 接入编辑'
+      : '工程内未找到初稿 txt（lyrics_qrc_*.txt），编辑器暂不可用。';
+    if (el.btnEditorSync) el.btnEditorSync.disabled = true; /* 批 1 无同步端点，按钮禁用 */
+  }
+
   function selectProject(id) {
     var p = null;
     for (var i = 0; i < S.projects.length; i++) {
@@ -1175,7 +1180,9 @@
     el.video.src = Api.videoUrl(p.id);
     el.player.src = Api.audioUrl(p.id, 0);
     el.player.load();
-    el.saveState.classList.remove('dirty', 'err');
+    applyEditorPlaceholder(p);
+    el.saveState.classList.remove('err');
+    updateDirtyUI();
     setLoopChip();
     setStatus('载入…');
     refresh(true);
@@ -1273,19 +1280,10 @@
 
   /* ---------------------------- 保存 / 导出 ---------------------------- */
 
-  function commitInputs() {
-    var w = curWord();
-    if (!w) return;
-    var sv = parseInt(el.wStart.value, 10);
-    var ev = parseInt(el.wEnd.value, 10);
-    if (isFinite(sv) && sv !== w.start_ms) editWordAt(S.curWord, 'start', sv);
-    w = curWord();
-    if (w && isFinite(ev) && ev !== w.end_ms) editWordAt(S.curWord, 'end', ev);
-  }
-
+  /* 批 1 过渡：波形区"保存"(#btnSync) 暂沿用旧的 PUT /lyrics 落盘逻辑，
+   * 批 2 起改调新同步端点（写回初稿 txt + lyrics.json）。 */
   function save(advance) {
     if (!S.project) return;
-    commitInputs();
     for (var i = 0; i < S.lines.length; i++) recomputeLine(S.lines[i]);
     var now = new Date();
     var stamp = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate()) +
@@ -1312,7 +1310,8 @@
         if (l && S.curWord >= 0) S.curWord = clamp(S.curWord, 0, Math.max(0, l.words.length - 1));
       }
       S.dirty = false;
-      el.saveState.classList.remove('dirty', 'err');
+      el.saveState.classList.remove('err');
+      updateDirtyUI();
       setStatus('已保存', false,
         '已保存 ' + two(now.getHours()) + ':' + two(now.getMinutes()) + ':' + two(now.getSeconds()));
       scheduleRefresh(true);
@@ -1418,7 +1417,7 @@
     if (ctrl && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (ctrl && k === 'y') { e.preventDefault(); redo(); return; }
 
-    /* 焦点在输入框时其余快捷键一律不拦截（Enter 由输入框自己提交，见 #wEdit / #wordEdit） */
+    /* 焦点在输入框时其余快捷键一律不拦截（Enter 由字块条就地输入框自己提交，见 #wordEdit） */
     if (typing) return;
     /* Esc = 取消选中字（回到导航态：点击波形只移播放轴） */
     if (code === 'Escape') {
@@ -1436,7 +1435,7 @@
       return;
     }
 
-    if (isEnter) { e.preventDefault(); applyWordEditBox(); return; }
+    if (isEnter) { e.preventDefault(); openWordEditorAtCurrent(); return; }
     if (code === 'Insert') { e.preventDefault(); insertWord(); return; }
     if (code === 'Delete') { e.preventDefault(); deleteWord(); return; }
 
@@ -1465,14 +1464,13 @@
 
   function cacheEls() {
     var ids = [
-      'projSel', 'btnImport', 'importFile', 'btnSave', 'btnExport', 'saveState',
+      'projSel', 'btnImport', 'importFile', 'btnFillGaps', 'btnExport', 'saveState',
       'trackSel', 'btnMode', 'zoomIn', 'zoomOut', 'zoomFit', 'video', 'player',
       'stage', 'btnFold', 'waveCanvas', 'wordCanvas', 'lineList', 'lineCount',
       'waveScroll', 'waveScrollThumb',
-      'wChar', 'wStart', 'wEnd', 'wDur', 'wsHead', 'weHead', 'wEdit',
-      'btnInsertWord', 'btnDeleteWord', 'btnSplitLine', 'btnMergeNext', 'btnMergePrev',
+      'waveTools', 'btnSync', 'btnAddWord', 'btnDelWord',
+      'editorPanel', 'editorFileName', 'editorState', 'btnEditorSync', 'draftEditor',
       'wordEdit', 'btnZoomLine',
-      'lineText', 'btnApplyText', 'lineTimeInfo', 'offsetInput', 'btnApplyOffset',
       'btnPlay', 'timeCur', 'timeTotal', 'speedSel', 'loopChip', 'btnLoopClear',
       'startMask', 'startVideo', 'startLyric', 'startName', 'btnStartUpload', 'startStatus', 'startList'
     ];
@@ -1552,7 +1550,7 @@
       };
       reader.readAsText(f, 'utf-8');
     });
-    el.btnSave.addEventListener('click', function () { save(true); });
+    el.btnFillGaps.addEventListener('click', fillGaps);
     el.btnExport.addEventListener('click', exportQrc);
     el.btnMode.addEventListener('click', function () {
       S.mode = S.mode === 'wave' ? 'spectrum' : 'wave';
@@ -1581,48 +1579,18 @@
     });
   }
 
+  /* 波形区右端竖排按钮条（方案 D12）：
+   * #btnSync=保存（批 1 沿用旧 save，批 2 换同步端点）；#btnAddWord/#btnDelWord
+   * = 现有 opInsertWord/opDeleteWord，作用于当前选中字，无选中时禁用。
+   * 编辑器面板的 #btnEditorSync 批 1 无数端点可调，保持禁用（批 2 接入）。 */
+  function bindWaveTools() {
+    el.btnSync.addEventListener('click', function () { save(true); });
+    el.btnAddWord.addEventListener('click', insertWord);
+    el.btnDelWord.addEventListener('click', deleteWord);
+  }
+
   function bindPanel() {
-    el.wStart.addEventListener('change', function () {
-      var v = parseInt(el.wStart.value, 10);
-      if (isFinite(v)) editWordAt(S.curWord, 'start', v);
-      else renderPanel();
-    });
-    el.wEnd.addEventListener('change', function () {
-      var v = parseInt(el.wEnd.value, 10);
-      if (isFinite(v)) editWordAt(S.curWord, 'end', v);
-      else renderPanel();
-    });
-    var btns = document.querySelectorAll('.mini[data-kind]');
-    for (var i = 0; i < btns.length; i++) {
-      (function (btn) {
-        btn.addEventListener('click', function () {
-          var w = curWord();
-          if (!w) return;
-          var kind = btn.getAttribute('data-kind');
-          var d = Number(btn.getAttribute('data-delta') || 0);
-          var base = kind === 'start' ? w.start_ms : w.end_ms;
-          editWordAt(S.curWord, kind, base + d);
-        });
-      })(btns[i]);
-    }
-    el.wsHead.addEventListener('click', function () { editWordAt(S.curWord, 'start', S.playhead); });
-    el.weHead.addEventListener('click', function () { editWordAt(S.curWord, 'end', S.playhead); });
-    el.btnApplyText.addEventListener('click', applyLineText);
-    /* 行文本框里的回车 = 提交行文本（Shift+回车才换行，避免误插换行符） */
-    el.lineText.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        applyLineText();
-      }
-    });
-    el.btnApplyOffset.addEventListener('click', applyOffset);
-    /* 改字入口 1：右栏 #wEdit，回车提交（故意不挂 change：失焦时若有撤销过的旧值会把旧值重新写回） */
-    el.wEdit.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); applyWordEditBox(); }
-      else if (e.key === 'Escape') { e.preventDefault(); renderPanel(); el.wEdit.blur(); }
-    });
-    /* 改字入口 2：字块条双击后的就地输入框 */
+    /* 改字入口：字块条双击后的就地输入框（#wEdit 已随"当前字"面板删除，Enter 走同一入口） */
     el.wordEdit.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -1635,27 +1603,11 @@
       }
     });
     el.wordEdit.addEventListener('blur', function () { if (editingWord >= 0) submitWordEditor(); });
-    el.btnInsertWord.addEventListener('click', insertWord);
-    el.btnDeleteWord.addEventListener('click', deleteWord);
-    el.btnSplitLine.addEventListener('click', splitLine);
-    el.btnMergeNext.addEventListener('click', mergeNextLine);
-    el.btnMergePrev.addEventListener('click', mergePrevLine);
     el.lineList.addEventListener('click', function (e) {
       var row = e.target && e.target.closest ? e.target.closest('.line-item') : null;
       if (!row) return;
       var idx = parseInt(row.getAttribute('data-i'), 10);
       if (isFinite(idx)) setCurrent(idx, 0, { seek: true });
-    });
-    /* 双击行列表某行 → 聚焦行文本框（改整行文本入口） */
-    el.lineList.addEventListener('dblclick', function (e) {
-      var row = e.target && e.target.closest ? e.target.closest('.line-item') : null;
-      if (!row) return;
-      var idx = parseInt(row.getAttribute('data-i'), 10);
-      if (!isFinite(idx)) return;
-      e.preventDefault();
-      setCurrent(idx, 0, { seek: false });
-      el.lineText.focus();
-      el.lineText.select();
     });
   }
 
@@ -1773,8 +1725,10 @@
     bindToolbar();
     bindScroll();
     bindPanel();
+    bindWaveTools();
     bindMedia();
     applyRate(); /* 启动即应用 footer 的默认倍速（0.5） */
+    renderPanel(); /* 初始态：无工程 → 编辑器"未载入"、添字/删字/一键匹配禁用 */
     el.btnStartUpload.addEventListener('click', startUpload);
     document.addEventListener('keydown', onKeyDown);
     updateScroll();

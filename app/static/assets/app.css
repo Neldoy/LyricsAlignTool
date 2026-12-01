@@ -112,7 +112,7 @@ button, input, select, textarea {
 
 .save-state {
   flex: 0 0 auto;
-  max-width: 46%;
+  max-width: 40%;
   padding-left: 2px;
   color: var(--muted);
   font-size: 12px;
@@ -120,7 +120,6 @@ button, input, select, textarea {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.save-state.dirty { color: #c76a00; }
 .save-state.err { color: var(--warn); }
 
 /* ------------------------------ 主体网格 ------------------------------ */
@@ -213,18 +212,22 @@ button, input, select, textarea {
   min-height: 0;
 }
 
+/* 顶部舞台行：视频小窗（左上，固定 360×203）+ 右侧歌词文件编辑器，整行吃掉剩余高度 */
 .stage {
-  flex: 0 0 203px;
+  flex: 1 1 auto;
+  min-height: 0; /* 窗口过矮时舞台行可压缩，不把字块条挤出视口 */
   display: flex;
   align-items: stretch;
   gap: 8px;
-  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .video-box {
   flex: 0 0 360px;
   width: 360px;
   height: 203px;
+  max-height: 100%; /* 矮窗口下随舞台压缩（object-fit: contain 兜底） */
   background: #000;
   border-radius: 6px;
   overflow: hidden;
@@ -239,11 +242,13 @@ button, input, select, textarea {
   cursor: pointer;
 }
 
+/* 折叠钮：贴着视频小窗右上角垂直居中（舞台行加高后不再整列居中） */
 .fold {
   flex: 0 0 15px;
   width: 15px;
   height: 56px;
-  align-self: center;
+  margin-top: 73px; /* (203 - 56) / 2 */
+  align-self: flex-start;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -255,151 +260,119 @@ button, input, select, textarea {
 }
 .fold:hover { color: var(--primary); border-color: #c9cdd4; }
 
-.props {
+/* ------------------------ 歌词文件编辑器面板（批 1 只读占位） ------------------------ */
+
+.editor-panel {
   flex: 1 1 auto;
   min-width: 0;
-  height: 203px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 2px 18px;
-  padding: 6px 10px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 6px;
-  overflow: auto;
+  overflow: hidden;
 }
 
-.prop-col {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.prop-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--sub);
-  line-height: 16px;
-}
-
-.wchar-line {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  height: 27px;
-}
-
-.wchar {
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--accent);
-}
-
-.wdur {
-  font-size: 11.5px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.prop-row {
+.editor-head {
+  flex: 0 0 34px;
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-width: 0;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid var(--border);
 }
 
-.lbl {
-  flex: 0 0 32px;
-  width: 32px;
-  color: var(--muted);
-  font-size: 11.5px;
-}
-
-.num {
-  flex: 0 0 auto;
-  width: 74px;
-  height: 23px;
-  padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: #fff;
-  font-variant-numeric: tabular-nums;
-}
-.num:focus { outline: none; border-color: var(--primary); }
-.num.narrow { width: 66px; }
-.num.text {
+.editor-name {
   flex: 1 1 auto;
-  width: auto;
   min-width: 0;
-}
-
-/* 文本编辑按钮组：五等分，窄面板下也不换行 */
-.edit-btns .mini {
-  flex: 1 1 0;
-  min-width: 0;
-  padding: 0 2px;
-  text-align: center;
-}
-.edit-btns .mini + .mini { margin-left: 2px; }
-
-.btn-group {
-  display: inline-flex;
-  flex: 0 0 auto;
-}
-
-.mini {
-  flex: 0 0 auto;
-  height: 22px;
-  min-width: 30px;
-  padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: #fff;
-  color: var(--sub);
-  font-size: 11px;
-  cursor: pointer;
-}
-.mini + .mini { margin-left: 2px; }
-.mini:hover { border-color: #c9cdd4; background: #fafbfc; }
-.mini.head { margin-left: 4px; color: var(--primary); font-weight: 600; }
-.mini.wide { min-width: 108px; }
-.mini:disabled { opacity: .45; cursor: default; }
-
-.line-text {
-  width: 100%;
-  height: 42px;
-  padding: 4px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: #fff;
-  resize: none;
-  line-height: 1.4;
-  font-size: 12.5px;
-}
-.line-text:focus { outline: none; border-color: var(--primary); }
-.line-text:disabled { background: #fafbfc; color: var(--muted); }
-
-#lineTimeInfo {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sub);
 }
+
+.editor-state {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: #f2f3f5;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.editor-sync {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.draft-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  resize: none;
+  background: #fbfcfd;
+  color: var(--sub);
+  font: 12px/1.7 Consolas, "Cascadia Mono", "Courier New", monospace;
+  tab-size: 4;
+  outline: none;
+}
+.draft-editor:focus { background: #fff; }
 
 /* 波形 / 字块条：canvas 绝对定位铺满容器，尺寸由 JS 设成 容器×dpr */
 
 .wave-wrap {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 220px;
+  /* 定高 340px（= 改版前约 60%），腾出的高度归 .stage；窗口更高时差值也归编辑器 */
+  flex: 0 0 340px;
+  min-height: 0;
   margin-top: 8px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
 }
+
+/* 波形区右端叠加竖排按钮条：保存 / 添字 / 删字（不占波形布局宽度） */
+.wave-tools {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wave-tool {
+  width: 54px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .94);
+  color: var(--sub);
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+}
+.wave-tool:hover { border-color: #c9cdd4; background: #fff; }
+.wave-tool:active { background: #f2f3f5; }
+.wave-tool:disabled { opacity: .45; cursor: default; }
+.wave-tool.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.wave-tool.primary:hover { background: #1a6bb8; border-color: #1a6bb8; }
+/* 有未保存修改：保存钮描一圈橙（两区"待同步"角标由批 2 接管） */
+.wave-tool.dirty { border-color: #f0a020; box-shadow: 0 0 0 2px rgba(240, 160, 32, .35); }
 
 .word-wrap {
   position: relative;
@@ -536,11 +509,11 @@ canvas.fill {
 /* ------------------------------ 滚动条美化 ------------------------------ */
 
 .line-list::-webkit-scrollbar,
-.props::-webkit-scrollbar { width: 8px; height: 8px; }
+.draft-editor::-webkit-scrollbar { width: 8px; height: 8px; }
 .line-list::-webkit-scrollbar-thumb,
-.props::-webkit-scrollbar-thumb { background: #d9dce3; border-radius: 4px; }
+.draft-editor::-webkit-scrollbar-thumb { background: #d9dce3; border-radius: 4px; }
 .line-list::-webkit-scrollbar-track,
-.props::-webkit-scrollbar-track { background: transparent; }
+.draft-editor::-webkit-scrollbar-track { background: transparent; }
 
 /* ------------------------------ 启动输入页 ------------------------------ */
 
