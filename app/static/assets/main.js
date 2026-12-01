@@ -570,8 +570,9 @@
   }
 
   /* 插字：在当前字之前插入占位字。
-   * 前面有空隙（间隙 > 1ms）：新字填满整个空隙；
-   * 紧贴（间隙 ≤ 1ms，含拖动贴合产生的前字 end+1 状态，或行首）：新字取当前字前 40%，当前字保留后 60%。 */
+   * 前面空隙 ≥50ms：新字填满整个空隙；
+   * 空隙 <50ms（含拖动贴合的 end+1 状态）或行首：空隙连同当前字前 40% 一起给新字，
+   * 当前字保留后 60%。50ms 以下单独成字没有意义，视为紧贴。 */
   function opInsertWord(idx) {
     var l = curLine();
     if (!l || !l.words || !l.words.length) return null;
@@ -579,11 +580,11 @@
     var prev = idx > 0 ? l.words[idx - 1] : null;
     var cur = l.words[idx] || null;
     var w;
-    if (cur && prev && cur.start_ms - prev.end_ms > 1) {
+    if (cur && prev && cur.start_ms - prev.end_ms >= 50) {
       w = { char: '·', start_ms: prev.end_ms, end_ms: cur.start_ms };
     } else if (cur) {
       var cut = Math.round(cur.start_ms + (cur.end_ms - cur.start_ms) * 0.4);
-      w = { char: '·', start_ms: cur.start_ms, end_ms: cut };
+      w = { char: '·', start_ms: prev ? prev.end_ms : cur.start_ms, end_ms: cut };
       cur.start_ms = cut;
     } else {
       var t = prev ? prev.end_ms : l.start_ms;
