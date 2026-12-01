@@ -18,7 +18,7 @@ import audio
 import lyrics_format
 
 # 音轨标签固定（索引即 0..3）
-TRACK_LABELS = ["原音", "人声", "伴奏", "左伴右唱"]
+TRACK_LABELS = ["原音", "伴奏", "人声", "左伴右唱"]
 
 VIDEO_EXTS = (".mp4", ".mkv", ".mov", ".webm", ".m4v")
 DRAFT_PREFIX = lyrics_format.LYRICS_PREFIX          # "lyrics_qrc_"

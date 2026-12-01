@@ -569,19 +569,27 @@
     return { line: S.curLine, word: Math.min(S.curWord, l.words.length - 1) };
   }
 
-  /* 插字：在当前字之前插入占位字，时间取“前字 end ~ 当前字 start”中点（时长 0） */
+  /* 插字：在当前字之前插入占位字。
+   * 前面有空隙（前字 end < 当前字 start）：新字填满整个空隙；
+   * 没空隙（紧挨前字或行首）：新字取当前字前 40%，当前字保留后 60%。 */
   function opInsertWord(idx) {
     var l = curLine();
     if (!l || !l.words || !l.words.length) return null;
     idx = clamp(idx, 0, l.words.length);
     var prev = idx > 0 ? l.words[idx - 1] : null;
-    var next = l.words[idx] || null;
-    var t;
-    if (prev && next) t = Math.round((prev.end_ms + next.start_ms) / 2);
-    else if (prev) t = prev.end_ms;
-    else if (next) t = next.start_ms;
-    else t = l.start_ms;
-    l.words.splice(idx, 0, { char: '·', start_ms: t, end_ms: t });
+    var cur = l.words[idx] || null;
+    var w;
+    if (cur && prev && cur.start_ms > prev.end_ms) {
+      w = { char: '·', start_ms: prev.end_ms, end_ms: cur.start_ms };
+    } else if (cur) {
+      var cut = Math.round(cur.start_ms + (cur.end_ms - cur.start_ms) * 0.4);
+      w = { char: '·', start_ms: cur.start_ms, end_ms: cut };
+      cur.start_ms = cut;
+    } else {
+      var t = prev ? prev.end_ms : l.start_ms;
+      w = { char: '·', start_ms: t, end_ms: t };
+    }
+    l.words.splice(idx, 0, w);
     return { line: S.curLine, word: idx };
   }
 
