@@ -1489,7 +1489,6 @@
     getSpectrum: function () { return S.spectrum; },
     beginEdit: function () { pushUndo(); },
     endEdit: function () { /* 拖动结束，快照已在 beginEdit 压栈 */ },
-    onSelectWord: function (word) { setCurrent(S.curLine, word, { seek: false }); },
     onSeek: function (ms, seekAudio) { seekTo(ms, seekAudio !== false); },
     onSetWordBoundary: function (kind, ms, opts) { return editWordAt(S.curWord, kind, ms, opts); },
     onShiftLine: function (delta, opts) { shiftLine(delta, opts); },
@@ -1505,8 +1504,7 @@
     onEditWord: function (line, word, kind, ms) {
       return editWordAt(word, kind, ms, { noUndo: true, line: line });
     },
-    onSelectWord: function (line, word) { setCurrent(line, word, { seek: false }); },
-    /* 点击字块 = 选中/再点取消（toggle）；拖动边界另行强制选中 */
+    /* 点击字块 = 选中/再点取消（toggle）；边界拖动只对选中字开放 */
     onClickWord: function (line, word) {
       if (S.curLine === line && S.curWord === word) { S.curWord = -1; refresh(true); return; }
       setCurrent(line, word, { seek: false });

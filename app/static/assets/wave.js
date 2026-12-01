@@ -562,19 +562,20 @@
 
   /* ---------------------------- 鼠标交互 ---------------------------- */
 
+  /* 边界命中只查当前选中字（只有选中字的边界可拖）。
+   * 紧贴字共享同一毫秒时（前字 end == 后字 start），归属当前选中字，避免被邻居抢走。 */
   WaveView.prototype.hitBoundary = function (x) {
     var cur = this.host.getCurrent();
     var line = this.host.getLines()[cur.line];
     if (!line || !line.words || !line.words.length) return null;
+    if (cur.word < 0 || !line.words[cur.word]) return null;
+    var wd = line.words[cur.word];
     var best = null;
-    for (var k = 0; k < line.words.length; k++) {
-      var wd = line.words[k];
-      var pairs = [[wd.start_ms, 'start', k], [wd.end_ms, 'end', k]];
-      for (var p = 0; p < 2; p++) {
-        var d = Math.abs(this.timeToX(pairs[p][0]) - x);
-        if (d <= 5.5 && (!best || d < best.dist)) {
-          best = { kind: pairs[p][1], word: pairs[p][2], dist: d };
-        }
+    var pairs = [[wd.start_ms, 'start'], [wd.end_ms, 'end']];
+    for (var p = 0; p < 2; p++) {
+      var d = Math.abs(this.timeToX(pairs[p][0]) - x);
+      if (d <= 5.5 && (!best || d < best.dist)) {
+        best = { kind: pairs[p][1], word: cur.word, dist: d };
       }
     }
     return best;
@@ -617,8 +618,8 @@
     if (e.detail > 1) return; /* 双击交给 dblclick 处理，避免重复落 start */
     var hit = this.hitBoundary(x);
     if (hit) {
-      /* 边界上按下先不切换选中：拖动超过阈值才激活编辑（单击=只移播放轴）。
-       * 否则选中 A 后误点 B 的边界线会把选中抢到 B。 */
+      /* 只有当前选中字的边界线可拖；按下先不进入编辑，拖动超过阈值才激活
+       * （单击=只移播放轴）。其他字的边界不可拖，先选中才能编辑。 */
       this.drag = {
         mode: 'boundary',
         hit: hit,
@@ -664,8 +665,6 @@
       if (!d.armed) {
         if (Math.abs(x - d.startX) <= 3) return; /* 还在点击容差内，不算拖 */
         d.armed = true;
-        /* 拖起来了 = 明确编辑意图：此时才切换选中并进入编辑 */
-        if (this.host.onSelectWord) this.host.onSelectWord(d.hit.word);
       }
       var t = this.xToTime(x);
       if (d.alt || e.altKey) {
@@ -755,6 +754,7 @@
     this.w = 0;
     this.h = 0;
     this.drag = null;
+    this.pendingClick = null;
     this.attach();
   }
 
@@ -762,7 +762,16 @@
     var self = this;
     this.cv.addEventListener('mousedown', function (e) { self.onDown(e); });
     window.addEventListener('mousemove', function (e) { if (self.drag) self.dragMove(e); });
-    window.addEventListener('mouseup', function (e) { if (self.drag) self.endDrag(e); });
+    window.addEventListener('mouseup', function (e) {
+      if (self.drag) {
+        self.endDrag(e);
+      } else if (self.pendingClick) {
+        /* 点击选中延后到松开：位移 ≤3px 才算点击，拖动不抢选中 */
+        var pc = self.pendingClick;
+        self.pendingClick = null;
+        if (Math.abs(self.localX(e) - pc.startX) <= 3) self.host.onClickWord(pc.line, pc.word);
+      }
+    });
     this.cv.addEventListener('mousemove', function (e) {
       if (self.drag) return;
       var hit = self.hitBoundary(self.localX(e));
@@ -924,20 +933,19 @@
       8, 10);
   };
 
-  /* 边界命中只看当前行：拖边界改的是当前行的字 */
+  /* 边界命中只看当前选中字（同 WaveView：只有选中字的边界可拖） */
   WordBar.prototype.hitBoundary = function (x) {
     var cur = this.host.getCurrent();
     var line = (this.host.getLines() || [])[cur.line];
     if (!line || !line.words) return null;
+    if (cur.word < 0 || !line.words[cur.word]) return null;
+    var wd = line.words[cur.word];
     var best = null;
-    for (var k = 0; k < line.words.length; k++) {
-      var wd = line.words[k];
-      var pairs = [[wd.start_ms, 'start', k], [wd.end_ms, 'end', k]];
-      for (var p = 0; p < 2; p++) {
-        var d = Math.abs(this.timeToX(pairs[p][0]) - x);
-        if (d <= 5.5 && (!best || d < best.dist)) {
-          best = { kind: pairs[p][1], word: pairs[p][2], dist: d, line: cur.line };
-        }
+    var pairs = [[wd.start_ms, 'start'], [wd.end_ms, 'end']];
+    for (var p = 0; p < 2; p++) {
+      var d = Math.abs(this.timeToX(pairs[p][0]) - x);
+      if (d <= 5.5 && (!best || d < best.dist)) {
+        best = { kind: pairs[p][1], word: cur.word, dist: d, line: cur.line };
       }
     }
     return best;
@@ -982,29 +990,37 @@
 
   WordBar.prototype.onDown = function (e) {
     if (e.button !== 0) return;
+    this.pendingClick = null;
     var x = this.localX(e);
     var hit = this.hitBoundary(x);
     if (hit) {
-      /* 拖边界 = 明确编辑意图：强制选中该字（再点取消的 toggle 不适用拖动） */
-      this.host.onSelectWord(hit.line, hit.word);
+      /* 只有选中字的边界可拖；拖动超过阈值才激活（单击 = 点击行为） */
       this.drag = {
         line: hit.line,
         kind: hit.kind,
         word: hit.word,
+        startX: x,
         lastT: this.xToTime(x),
-        pendingUndo: true
+        pendingUndo: true,
+        armed: false
       };
       this.cv.style.cursor = 'ew-resize';
       return;
     }
     var at = this.wordAt(x);
-    if (at) this.host.onClickWord(at.line, at.word);
+    /* 点击选中延后到 mouseup（拖过未选中字只算拖动，不抢选中） */
+    if (at) this.pendingClick = { line: at.line, word: at.word, startX: x };
   };
 
   WordBar.prototype.dragMove = function (e) {
     var d = this.drag;
     if (!d) return;
-    var t = Math.round(this.xToTime(this.localX(e)));
+    var x = this.localX(e);
+    if (!d.armed) {
+      if (Math.abs(x - d.startX) <= 3) return;
+      d.armed = true;
+    }
+    var t = Math.round(this.xToTime(x));
     if (t === d.lastT) return;
     if (d.pendingUndo) { this.host.beginEdit(); d.pendingUndo = false; }
     d.lastT = t;
@@ -1013,8 +1029,10 @@
   };
 
   WordBar.prototype.endDrag = function () {
+    var d = this.drag;
     this.drag = null;
     this.cv.style.cursor = 'pointer';
+    if (d && !d.armed) this.host.onClickWord(d.line, d.word); /* 没拖 = 点击（toggle 选中） */
   };
 
   WaveView.buildSpectrumImage = buildSpectrumImage;
