@@ -674,7 +674,8 @@
       t = Math.round(t);
       if (t !== d.lastT) {
         if (d.pendingUndo) { this.host.beginEdit(); d.pendingUndo = false; }
-        this.host.onSetWordBoundary(d.hit.kind, t, { noUndo: true });
+        /* 跨越自己的另一端时光标交换，拖拽继续控制同一根光标 */
+        d.hit.kind = this.host.onSetWordBoundary(d.hit.kind, t, { noUndo: true }) || d.hit.kind;
         d.lastT = t;
         this.draw();
       }
@@ -992,7 +993,8 @@
     if (t === d.lastT) return;
     if (d.pendingUndo) { this.host.beginEdit(); d.pendingUndo = false; }
     d.lastT = t;
-    this.host.onEditWord(d.line, d.word, d.kind, t);
+    /* 跨越自己的另一端时光标交换，拖拽继续控制同一根光标 */
+    d.kind = this.host.onEditWord(d.line, d.word, d.kind, t) || d.kind;
   };
 
   WordBar.prototype.endDrag = function () {

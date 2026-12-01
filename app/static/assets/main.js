@@ -336,19 +336,47 @@
 
   /* --------------------------- 时间编辑 --------------------------- */
 
+  /* 所有起止时间修改（拖边界/点按/输入框/键盘/播放头）的唯一入口。
+   * 贴合：start 不得进入前字（至少 prev.end+1），end 不得进入后字（至多 next.start-1）；
+   * 交换：start 滑过自己的 end（或 end 滑过 start）时两根光标互换身份，永远保持 start ≤ end。
+   * 返回编辑后被拖光标的新身份（'start'/'end'），拖拽手势据此在跨越后继续控制同一根光标。 */
   function editWordAt(idx, kind, ms, opts) {
     /* opts.line：字块条上点到别的行时由调用方指定目标行，缺省仍是当前行 */
     var l = (opts && opts.line != null) ? S.lines[opts.line] : curLine();
-    if (!l || !l.words || !l.words[idx]) return;
+    if (!l || !l.words || !l.words[idx]) return kind;
     if (!opts || !opts.noUndo) pushUndo();
     var v = Math.round(ms);
     v = clamp(v, 0, S.durationMs || v);
     var w = l.words[idx];
-    if (kind === 'start') w.start_ms = v;
-    else w.end_ms = v;
+    var prev = idx > 0 ? l.words[idx - 1] : null;
+    var next = idx < l.words.length - 1 ? l.words[idx + 1] : null;
+    if (kind === 'start') {
+      if (prev && v < prev.end_ms + 1) v = prev.end_ms + 1;
+      if (v > w.end_ms) {
+        var oldEnd = w.end_ms;
+        if (next && next.start_ms - 1 > oldEnd) v = Math.min(v, next.start_ms - 1);
+        w.start_ms = oldEnd;
+        w.end_ms = v;
+        kind = 'end';
+      } else {
+        w.start_ms = v;
+      }
+    } else {
+      if (next && v > next.start_ms - 1) v = next.start_ms - 1;
+      if (v < w.start_ms) {
+        var oldStart = w.start_ms;
+        if (prev && prev.end_ms + 1 < oldStart) v = Math.max(v, prev.end_ms + 1);
+        w.start_ms = v;
+        w.end_ms = oldStart;
+        kind = 'start';
+      } else {
+        w.end_ms = v;
+      }
+    }
     recomputeLine(l);
     markDirty();
     scheduleRefresh(false);
+    return kind;
   }
 
   function shiftLine(delta, opts) {
@@ -1376,7 +1404,7 @@
     beginEdit: function () { pushUndo(); },
     endEdit: function () { /* 拖动结束，快照已在 beginEdit 压栈 */ },
     onSeek: function (ms, seekAudio) { seekTo(ms, seekAudio !== false); },
-    onSetWordBoundary: function (kind, ms, opts) { editWordAt(S.curWord, kind, ms, opts); },
+    onSetWordBoundary: function (kind, ms, opts) { return editWordAt(S.curWord, kind, ms, opts); },
     onShiftLine: function (delta, opts) { shiftLine(delta, opts); },
     onSelection: function (a, b) { setSelection(a, b); }
   };
@@ -1388,7 +1416,7 @@
     getPlayhead: function () { return S.playhead; },
     beginEdit: function () { pushUndo(); },
     onEditWord: function (line, word, kind, ms) {
-      editWordAt(word, kind, ms, { noUndo: true, line: line });
+      return editWordAt(word, kind, ms, { noUndo: true, line: line });
     },
     onSelectWord: function (line, word) { setCurrent(line, word, { seek: false }); },
     onEditText: function (line, word, rect) { openWordEditor(line, word, rect); }
