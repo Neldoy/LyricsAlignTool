@@ -617,15 +617,16 @@
     if (e.detail > 1) return; /* 双击交给 dblclick 处理，避免重复落 start */
     var hit = this.hitBoundary(x);
     if (hit) {
-      /* 拖边界 = 明确编辑意图：自动选中该字 */
-      if (this.host.onSelectWord) this.host.onSelectWord(hit.word);
+      /* 边界上按下先不切换选中：拖动超过阈值才激活编辑（单击=只移播放轴）。
+       * 否则选中 A 后误点 B 的边界线会把选中抢到 B。 */
       this.drag = {
         mode: 'boundary',
         hit: hit,
         startX: x,
         lastT: this.xToTime(x),
         alt: e.altKey,
-        pendingUndo: true
+        pendingUndo: true,
+        armed: false
       };
       this.cv.style.cursor = 'ew-resize';
       return;
@@ -660,6 +661,12 @@
       return;
     }
     if (d.mode === 'boundary') {
+      if (!d.armed) {
+        if (Math.abs(x - d.startX) <= 3) return; /* 还在点击容差内，不算拖 */
+        d.armed = true;
+        /* 拖起来了 = 明确编辑意图：此时才切换选中并进入编辑 */
+        if (this.host.onSelectWord) this.host.onSelectWord(d.hit.word);
+      }
       var t = this.xToTime(x);
       if (d.alt || e.altKey) {
         var delta = t - d.lastT;
@@ -688,7 +695,12 @@
     this.drag = null;
     if (!d) return;
     if (d.mode === 'boundary') {
-      this.host.endEdit();
+      if (d.armed) {
+        this.host.endEdit();
+      } else {
+        /* 在边界线上单击（没拖）：只移动播放轴，不切换选中、不改字 */
+        this.host.onSeek(Math.round(d.lastT), true);
+      }
     } else if (d.mode === 'select') {
       var sel = this.previewSel;
       this.previewSel = null;
