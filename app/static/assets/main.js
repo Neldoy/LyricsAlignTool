@@ -1752,6 +1752,7 @@
     bindScroll();
     bindPanel();
     bindMedia();
+    applyRate(); /* 启动即应用 footer 的默认倍速（0.5） */
     el.btnStartUpload.addEventListener('click', startUpload);
     document.addEventListener('keydown', onKeyDown);
     updateScroll();

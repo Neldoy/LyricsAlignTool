@@ -160,7 +160,7 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 ### 4.7 播放与倍速
 
 - 音轨 `<audio #player>` 出声，视频小窗 `<video #video>` 静音跟随；两者 `playbackRate` 保持一致。
-- 倍速（footer `#speedSel`，1.0/0.7/0.5/0.3/0.2 五档）必须同时写 `defaultPlaybackRate`：切轨/换项目会 `load()`，
+- 倍速（footer `#speedSel`，1.0/0.7/0.5/0.3/0.2 五档，默认 **0.5**）必须同时写 `defaultPlaybackRate`：切轨/换项目会 `load()`，
   媒体加载算法会把 `playbackRate` 重置回 `defaultPlaybackRate`，只改 `playbackRate` 的话切轨后倍速就丢了。
 
 ## 5. 视觉规格
