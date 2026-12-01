@@ -1165,27 +1165,86 @@
     });
   }
 
+  /* ---------------------------- 启动输入页 ---------------------------- */
+
+  function renderStartList() {
+    el.startList.replaceChildren();
+    if (!S.projects.length) {
+      var ph = document.createElement('span');
+      ph.className = 'muted';
+      ph.textContent = '暂无项目，先导入素材。';
+      el.startList.appendChild(ph);
+      return;
+    }
+    for (var i = 0; i < S.projects.length; i++) {
+      (function (p) {
+        var b = document.createElement('button');
+        b.className = 'start-item';
+        b.textContent = (p.name || p.id) + (p.duration_ms ? '  ·  ' + fmtDur(p.duration_ms) : '');
+        b.addEventListener('click', function () { enterProject(p.id); });
+        el.startList.appendChild(b);
+      })(S.projects[i]);
+    }
+  }
+
+  function enterProject(id) {
+    el.startMask.classList.add('hidden');
+    return selectProject(id);
+  }
+
+  function startUpload() {
+    var vf = el.startVideo.files && el.startVideo.files[0];
+    var lf = el.startLyric.files && el.startLyric.files[0];
+    if (!vf) { el.startStatus.textContent = '先选择视频文件'; return; }
+    if (!lf) { el.startStatus.textContent = '先选择歌词 txt'; return; }
+    var fd = new FormData();
+    fd.append('video', vf);
+    fd.append('lyric', lf);
+    var name = (el.startName.value || '').trim();
+    if (name) fd.append('name', name);
+    el.btnStartUpload.disabled = true;
+    el.startStatus.textContent = '上传中…';
+    Api.uploadWithProgress(fd, function (pct) {
+      el.startStatus.textContent = pct == null ? '上传中…' : ('上传中 ' + pct + '%');
+    }).then(function (res) {
+      return Api.projects().then(function (list) {
+        fillProjects(list);
+        toast('素材已导入');
+        return enterProject(res.id);
+      });
+    }).catch(function (e) {
+      el.startStatus.textContent = '上传失败：' + e.message;
+    }).then(function () {
+      el.btnStartUpload.disabled = false;
+    });
+  }
+
+  function fillProjects(list) {
+    S.projects = Array.isArray(list) ? list : [];
+    el.projSel.replaceChildren();
+    if (!S.projects.length) {
+      var o = document.createElement('option');
+      o.value = '';
+      o.textContent = '（无项目）';
+      el.projSel.appendChild(o);
+      setStatus('还没有项目，先在启动页导入素材', true);
+      renderStartList();
+      return;
+    }
+    for (var i = 0; i < S.projects.length; i++) {
+      var p = S.projects[i];
+      var opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name || p.id;
+      el.projSel.appendChild(opt);
+    }
+    renderStartList();
+  }
+
   function loadProjects() {
+    /* 启动不自动进项目：先停在启动输入页，由用户传素材或点已有项目 */
     return Api.projects().then(function (list) {
-      S.projects = Array.isArray(list) ? list : [];
-      el.projSel.replaceChildren();
-      if (!S.projects.length) {
-        var o = document.createElement('option');
-        o.value = '';
-        o.textContent = '（无项目）';
-        el.projSel.appendChild(o);
-        setStatus('data/ 下暂无项目', true);
-        refresh(true);
-        return null;
-      }
-      for (var i = 0; i < S.projects.length; i++) {
-        var p = S.projects[i];
-        var opt = document.createElement('option');
-        opt.value = p.id;
-        opt.textContent = p.name || p.id;
-        el.projSel.appendChild(opt);
-      }
-      return selectProject(S.projects[0].id);
+      fillProjects(list);
     }).catch(function (e) {
       setStatus('项目列表加载失败：' + e.message, true);
       refresh(true);
@@ -1388,7 +1447,8 @@
       'btnInsertWord', 'btnDeleteWord', 'btnSplitLine', 'btnMergeNext', 'btnMergePrev',
       'wordEdit', 'btnZoomLine',
       'lineText', 'btnApplyText', 'lineTimeInfo', 'offsetInput', 'btnApplyOffset',
-      'btnPlay', 'timeCur', 'timeTotal', 'speedSel', 'loopChip', 'btnLoopClear'
+      'btnPlay', 'timeCur', 'timeTotal', 'speedSel', 'loopChip', 'btnLoopClear',
+      'startMask', 'startVideo', 'startLyric', 'startName', 'btnStartUpload', 'startStatus', 'startList'
     ];
     for (var i = 0; i < ids.length; i++) el[ids[i]] = $(ids[i]);
   }
@@ -1421,6 +1481,14 @@
     onSelectWord: function (line, word) { setCurrent(line, word, { seek: false }); },
     onEditText: function (line, word, rect) { openWordEditor(line, word, rect); }
   };
+
+  function applyRate() {
+    var r = parseFloat(el.speedSel.value);
+    if (!isFinite(r) || r <= 0) return;
+    el.player.defaultPlaybackRate = r;
+    el.player.playbackRate = r;
+    el.video.playbackRate = r;
+  }
 
   function bindToolbar() {
     el.projSel.addEventListener('change', function () { selectProject(el.projSel.value); });
@@ -1467,10 +1535,9 @@
     el.zoomFit.addEventListener('click', function () { if (view) view.fit(); });
     el.btnZoomLine.addEventListener('click', zoomToLine);
     el.btnPlay.addEventListener('click', togglePlay);
-    el.speedSel.addEventListener('change', function () {
-      var r = parseFloat(el.speedSel.value);
-      if (isFinite(r) && r > 0) el.player.playbackRate = r;
-    });
+    /* 倍速必须同时写 defaultPlaybackRate：切轨/换项目会 load()，
+     * 媒体加载算法会把 playbackRate 重置回 defaultPlaybackRate，只改 playbackRate 切轨后就丢 */
+    el.speedSel.addEventListener('change', applyRate);
     el.btnLoopClear.addEventListener('click', function () {
       S.selection = null;
       S.playRange = null;
@@ -1581,6 +1648,8 @@
     a.addEventListener('play', function () {
       el.btnPlay.textContent = '暂停';
       if (v.getAttribute('src')) {
+        /* 小窗与音轨同速，否则 0.5 倍时画面会跑在声音前面 */
+        v.playbackRate = a.playbackRate;
         var pr = v.play();
         if (pr && pr.catch) pr.catch(function () { /* ignore */ });
       }
@@ -1675,6 +1744,7 @@
     bindScroll();
     bindPanel();
     bindMedia();
+    el.btnStartUpload.addEventListener('click', startUpload);
     document.addEventListener('keydown', onKeyDown);
     updateScroll();
     requestAnimationFrame(loop);

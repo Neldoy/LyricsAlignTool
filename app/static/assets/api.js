@@ -46,8 +46,23 @@
     projects: function () {
       return getJSON('/api/projects');
     },
-    upload: function (formData) {
-      return fetch('/api/projects/upload', { method: 'POST', body: formData }).then(readJson);
+    /* 带上传进度（大视频要等很久，需要百分比反馈）；onProgress(0..100 或 null) */
+    uploadWithProgress: function (formData, onProgress) {
+      return new Promise(function (resolve, reject) {
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/projects/upload');
+        xhr.upload.onprogress = function (e) {
+          if (onProgress) onProgress(e.lengthComputable ? Math.round(e.loaded / e.total * 100) : null);
+        };
+        xhr.onerror = function () { reject(new Error('网络错误')); };
+        xhr.onload = function () {
+          var data = null;
+          try { data = JSON.parse(xhr.responseText); } catch (e) { /* 非 JSON 响应 */ }
+          if (xhr.status >= 200 && xhr.status < 300 && data && data.id) { resolve(data); return; }
+          reject(new Error((data && data.error) || ('HTTP ' + xhr.status)));
+        };
+        xhr.send(formData);
+      });
     },
     lyrics: function (id) {
       return getJSON(base(id) + '/lyrics');

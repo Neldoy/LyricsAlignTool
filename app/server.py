@@ -151,6 +151,9 @@ def create_app(data_dir: str) -> Flask:
             lname = store.display_name(os.path.basename(lyric.filename)) or "lyrics_qrc_0.txt"
             if not lname.lower().endswith(".txt"):
                 lname += ".txt"
+            if lname in (store.EXPORT_NAME, store.RAW_NAME):
+                # 与工具产物同名的初稿会被 find_lyric_draft 排除，改名保留
+                lname = "draft_" + lname
             lyric.save(os.path.join(proj, lname))
 
         return jsonify({"id": final})

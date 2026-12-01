@@ -541,3 +541,77 @@ canvas.fill {
 .props::-webkit-scrollbar-thumb { background: #d9dce3; border-radius: 4px; }
 .line-list::-webkit-scrollbar-track,
 .props::-webkit-scrollbar-track { background: transparent; }
+
+/* ------------------------------ 启动输入页 ------------------------------ */
+
+.start-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+}
+.start-mask.hidden { display: none; }
+
+.start-card {
+  width: 560px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 60px);
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 26px 28px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, .08);
+}
+.start-card h1 { margin: 0 0 6px; font-size: 20px; }
+.start-sub { margin: 0 0 18px; color: var(--sub); }
+
+.start-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.start-lbl { flex: 0 0 64px; color: var(--sub); }
+.start-row input[type="file"] { flex: 1 1 auto; min-width: 0; }
+.start-row input[type="text"] {
+  flex: 1 1 auto;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.start-row input[type="text"]:focus { outline: none; border-color: var(--primary); }
+
+.start-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+.btn.big { height: 32px; padding: 0 16px; font-size: 13.5px; }
+
+.start-existing {
+  margin-top: 22px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.start-existing-head { color: var(--muted); margin-bottom: 8px; }
+.start-list { display: flex; flex-direction: column; gap: 6px; }
+.start-item {
+  text-align: left;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.start-item:hover { border-color: var(--primary); color: var(--primary); }

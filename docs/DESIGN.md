@@ -53,7 +53,7 @@ data/<项目名>/
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/projects` | 列表：`[{id,name,video,tracks:[{index,label}],lyric_file,has_json,line_count,duration_ms}]`，`duration_ms` 可为 null（未探测，不阻塞列表） |
-| POST | `/api/projects/upload` | multipart：`video`(必填) `lyric`(选) `name`(选)。落盘 `data/<name>/`，返回 `{id}` |
+| POST | `/api/projects/upload` | multipart：`video`(必填) `lyric`(选) `name`(选)。落盘 `data/<name>/`，返回 `{id}`；lyric 文件与工具产物同名（`lyrics.txt`/`lyrics_raw.txt`）时自动加 `draft_` 前缀，保持可被初稿扫描 |
 | GET | `/api/projects/<id>/video` | Range 流式返回原 mp4（小窗播放用） |
 | GET | `/api/projects/<id>/audio?track=<n>` | 抽第 n 条音轨，缓存为 `.cache/a<n>.m4a`，Range 流式 |
 | GET | `/api/projects/<id>/peaks?track=<n>` | `{duration_ms, points:[0..1 × ≤8000]}`（分桶取峰值） |
@@ -67,7 +67,10 @@ data/<项目名>/
 
 ## 3. 页面结构（单页，`/` 直接返回 index.html）
 
+页面加载后先显示**启动输入页**（`#startMask` 覆盖层）：选择「视频 + 歌词 txt（+可选项目名）」→ `POST /api/projects/upload` → 直接进入该项目校对界面；或点「已有项目」列表进入。顶栏 `#projSel` 切换项目不受影响。
+
 ```
+启动页  覆盖层   视频/歌词/项目名 + 「导入并开始校对」 + 已有项目列表
 header  48px   项目下拉 | 音轨下拉 | 波形/频谱 | 缩放 -/适配/+ | 保存 | 导出 QRC | 状态
 main    grid: 220px  | 1fr
   左栏 行列表（行号/文本/时长；异常行标红；点击选中并跳到该行起点）
@@ -84,7 +87,8 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 #video #waveWrap #waveCanvas #wordCanvas #lineList #lineCount
 #wChar #wStart #wEnd #wDur #ws-50 #ws-10 #ws10 #ws50 #we-50 #we-10 #we10 #we50 #wsHead #weHead
 #lineText #btnApplyText #lineTimeInfo #offsetInput #btnApplyOffset
-#btnPlay #timeCur #timeTotal #speedSel #loopChip #btnLoopClear`
+#btnPlay #timeCur #timeTotal #speedSel #loopChip #btnLoopClear
+#startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
 
 ## 4. 交互规格（照 Aegisub）
 
@@ -152,6 +156,12 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 - 滚轮：以光标为锚点缩放（**向上滚放大**），范围 `[适配全曲, 最小 8 汉字/屏]`；Shift+滚轮横向平移。
 - 双击波形 = 适配全曲。
 - **`Z` 键 / 工具栏「缩放到本行」= 把可见区间设成当前行 ±0.3s**（校对长素材时最常用的跳转+放大二合一）。
+
+### 4.7 播放与倍速
+
+- 音轨 `<audio #player>` 出声，视频小窗 `<video #video>` 静音跟随；两者 `playbackRate` 保持一致。
+- 倍速（footer `#speedSel`，0.5/0.75/1.0）必须同时写 `defaultPlaybackRate`：切轨/换项目会 `load()`，
+  媒体加载算法会把 `playbackRate` 重置回 `defaultPlaybackRate`，只改 `playbackRate` 的话切轨后倍速就丢了。
 
 ## 5. 视觉规格
 
