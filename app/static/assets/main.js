@@ -1489,7 +1489,6 @@
     getSpectrum: function () { return S.spectrum; },
     beginEdit: function () { pushUndo(); },
     endEdit: function () { /* 拖动结束，快照已在 beginEdit 压栈 */ },
-    hasWordSelected: function () { return S.curWord >= 0; },
     onSelectWord: function (word) { setCurrent(S.curLine, word, { seek: false }); },
     onSeek: function (ms, seekAudio) { seekTo(ms, seekAudio !== false); },
     onSetWordBoundary: function (kind, ms, opts) { return editWordAt(S.curWord, kind, ms, opts); },

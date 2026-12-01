@@ -608,12 +608,8 @@
     var x = this.localX(e);
     if (x < 0 || x > this.w) return;
     if (e.button === 2) {
+      /* 点击（含右键）永不改字：end 用 O 键 / 输入框 / 拖边界 */
       e.preventDefault();
-      /* 只有选中了字才打 end 点；导航态右键不改任何字 */
-      if (this.host.hasWordSelected && this.host.hasWordSelected()) {
-        var t2 = Math.round(this.xToTime(x));
-        this.host.onSetWordBoundary('end', t2, {});
-      }
       this.draw();
       return;
     }
@@ -700,10 +696,7 @@
       else this.draw();
     } else if (d.mode === 'click' && !d.moved) {
       var t = Math.round(d.startT);
-      /* 选中字时点击 = 打 start 点；未选中（导航态）只移播放轴，不碰任何字 */
-      if (this.host.hasWordSelected && this.host.hasWordSelected()) {
-        this.host.onSetWordBoundary('start', t, {});
-      }
+      /* 点击波形永不改字：只移动播放轴（起止用拖边界/右栏/I·O 键调） */
       this.host.onSeek(t, true);
     }
     this.cv.style.cursor = 'crosshair';
