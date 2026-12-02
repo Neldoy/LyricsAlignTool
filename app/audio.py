@@ -178,7 +178,7 @@ def extract_track(video: str, out_path: str, index: int) -> str:
 
 
 def read_pcm(path: str, sample_rate: int = 8000, timeout: int = 600) -> np.ndarray:
-    """解码成单声道 s16le PCM（默认 8kHz，够画波形/频谱且体积小）。"""
+    """解码成单声道 s16le PCM（默认 8kHz，画波形足够且体积小）。"""
     res = _run(
         [
             "-v", "error", "-nostdin",

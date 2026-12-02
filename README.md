@@ -42,5 +42,5 @@ data\                  素材（不进 git）
 ## 自检
 
 ```powershell
-workenv\python.exe app\tests_backend.py     # 52 项断言
+workenv\python.exe app\tests_backend.py     # 89 项断言
 ```

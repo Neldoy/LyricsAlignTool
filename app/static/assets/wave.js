@@ -200,10 +200,6 @@
     this.notify();
   };
 
-  WaveView.prototype.zoomBy = function (factor) {
-    this.zoomAt(factor, this.w / 2);
-  };
-
   WaveView.prototype.panBy = function (dxPx) {
     this.setViewStart(this.viewStart - dxPx / this.pxPerMs);
   };

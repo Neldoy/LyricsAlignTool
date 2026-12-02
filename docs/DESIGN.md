@@ -73,6 +73,11 @@ data/<项目名>/
 
 音轨标签固定：`["原音","伴奏","人声","左伴右唱"]`（与流水线产物轨道顺序一致），索引即 `0..3`（不足 4 条按实际数量给）。
 
+**前端取数护栏（12-02 起为硬性约定）**：任何按工程/音轨拉的接口（`peaks` / `lyrics` / `draft`）响应回来时，
+必须校验"当前工程 id 与请求时一致、当前音轨与请求时一致"再写状态。只校验音轨是不够的——
+两个工程默认音轨都是"人声"时，切工程后上一工程的在途响应会直接画到新工程上。
+默认音轨（人声）的 peaks 加载失败要自动退回第 0 轨，不能让人打开工程就空着。
+
 ## 3. 页面结构（单页，`/` 直接返回 index.html）
 
 页面加载后先显示**启动输入页**（`#startMask` 覆盖层）：选择「视频 + 歌词 txt（+可选项目名）」→ `POST /api/projects/upload` → 直接进入该项目校对界面；或点「已有项目」列表进入。顶栏 `#projSel` 切换项目不受影响。
@@ -103,7 +108,8 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 #btnZoomLine #btnFillGaps #video #stage #btnFold
 #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
 #wordWrap #wordCanvas #wordEdit #lineList #lineCount
-#editorPanel #editorFileName #editorState #btnEditorSync #draftWrap #draftHl #draftEditor
+#editorPanel #editorFileName #editorState #btnEditorSync #draftWrap #draftHl
+#draftMirror #draftCaret #draftEditor
 #btnPlay #timeCur #timeTotal #speedSel #loopChip #btnLoopClear
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
 

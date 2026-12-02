@@ -1405,11 +1405,49 @@
     return 0;
   }
 
+  /* 上一个切轨遗留的 loadedmetadata 监听清理器：连切两次时旧监听必须作废，
+   * 否则第二次的 seek 会被第一个 once 抢走（播放头跳到上一次的 resumeAt） */
+  var trackPendingSeek = null;
+
+  /* 切轨（12-02 D14）：只换音频与波形数据，保留 pxPerMs/viewStart/选区/循环/播放头/播放状态。
+   * #trackSel change 与"默认轨加载失败回退"共用此入口。 */
+  function switchTrack(t) {
+    t = parseInt(t, 10);
+    if (!isFinite(t)) t = 0;
+    if (t === S.track) return;
+    if (trackPendingSeek) { trackPendingSeek(); trackPendingSeek = null; }
+    var resumeAt = S.playhead;
+    var wasPlaying = !el.player.paused && !el.player.ended;
+    S.track = t;
+    el.trackSel.value = String(t);
+    S.peaks = null; /* 新波形到位前按空态画，免得旧轨波形配新轨声音 */
+    if (view) view.draw();
+    if (!S.project) return;
+    var onMeta = function () {
+      var voice = el.player;
+      voice.removeEventListener('loadedmetadata', onMeta);
+      if (trackPendingSeek === cleanup) trackPendingSeek = null;
+      try { voice.currentTime = Math.max(0, resumeAt) / 1000; } catch (e) { /* ignore */ }
+      if (wasPlaying) {
+        var pr = voice.play();
+        if (pr && pr.catch) pr.catch(function () { /* 自动播放被拒就静默 */ });
+      }
+    };
+    var cleanup = function () { el.player.removeEventListener('loadedmetadata', onMeta); };
+    trackPendingSeek = cleanup;
+    el.player.addEventListener('loadedmetadata', onMeta);
+    el.player.src = Api.audioUrl(S.project.id, t);
+    el.player.load();
+    loadPeaks(t, true);
+  }
+
   function loadPeaks(track, keepView) {
     if (!S.project) return Promise.resolve();
     var id = S.project.id;
+    /* 护栏：切工程后旧工程的在途响应必须丢掉，否则 A 轨的波形会画到 B 工程上 */
+    var stale = function () { return !S.project || S.project.id !== id || S.track !== track; };
     return Api.peaks(id, track).then(function (pk) {
-      if (!pk || S.track !== track) return;
+      if (!pk || stale()) return;
       S.peaks = { points: pk.points || [], duration_ms: pk.duration_ms || 0 };
       if (!S.durationMs && pk.duration_ms) {
         S.durationMs = pk.duration_ms;
@@ -1419,7 +1457,13 @@
       /* 切轨走 keepView：保住当前缩放和视口，别把人弹回全曲（12-02 D14） */
       if (keepView) view.draw(); else view.fit();
     }).catch(function (e) {
+      if (stale()) return;
       setStatus('波形加载失败：' + e.message, true);
+      /* 默认轨（人声）抽不出来时退回原音，别让人开工程就空着无波形 */
+      if (!keepView && track !== 0) {
+        el.trackSel.value = '0';
+        switchTrack(0);
+      }
     });
   }
 
@@ -1474,6 +1518,7 @@
     if (!S.project) return Promise.resolve();
     var id = S.project.id;
     return Api.lyrics(id).then(function (res) {
+      if (!S.project || S.project.id !== id) return null; /* 切工程丢旧响应 */
       if ((!res.lines || !res.lines.length) && res.raw_text) {
         return importRawText(res.raw_text);
       }
@@ -1481,6 +1526,7 @@
       setStatus('就绪');
       return null;
     }).catch(function (e) {
+      if (!S.project || S.project.id !== id) return;
       setStatus('歌词加载失败：' + e.message, true);
     });
   }
@@ -1581,8 +1627,16 @@
     return c.offsetTop;
   }
 
-  /* 量出来的行位置缓存：滚动只改 translateY，不必每次把上万字重新灌进镜像层 */
-  var draftHlCache = { key: '', topA: 0, h: 0 };
+  /* 量出来的行位置缓存：滚动只改 translateY，不必每次把上万字重新灌进镜像层。
+   * 缓存有效性按"整串文本 + 光标位 + 内容宽 + 行高"判：只比长度会漏掉等长替换/粘贴。 */
+  var draftHlCache = { val: null, pos: -1, cw: -1, lh: 0, topA: 0, h: 0 };
+  var draftHlRaf = 0;
+
+  /* 同一帧内的多次触发（滚动会连发）只量一次 */
+  function scheduleDraftHl() {
+    if (draftHlRaf) return;
+    draftHlRaf = requestAnimationFrame(function () { draftHlRaf = 0; syncDraftHl(); });
+  }
 
   function syncDraftHl() {
     var ta = el.draftEditor;
@@ -1599,9 +1653,9 @@
     var lh = parseFloat(cs.lineHeight);
     if (!isFinite(lh) || lh <= 0) lh = (parseFloat(cs.fontSize) || 13.5) * 1.8;
 
-    /* 缓存键：光标位置 + 文本长度 + 内容宽（窗口变宽/行数变化都会让折行点变） */
-    var key = pos + '|' + val.length + '|' + cw + '|' + lh;
-    if (draftHlCache.key !== key) {
+    var fresh = draftHlCache.val === val && draftHlCache.pos === pos &&
+      draftHlCache.cw === cw && draftHlCache.lh === lh;
+    if (!fresh) {
       /* 镜像层宽度取 textarea 的内容宽（clientWidth 已扣掉滚动条），折行点才一致 */
       el.draftMirror.style.width = cw + 'px';
       var lineStart = pos > 0 ? val.lastIndexOf('\n', pos - 1) + 1 : 0;
@@ -1612,7 +1666,7 @@
       /* 逻辑行被折成多行时整段高亮（与编辑器的"当前行"语义一致）。
        * 行数按行高归一化再乘回去，避免 offsetTop 取整误差逐行累积（3 行以上会看出偏）。 */
       var rows = Math.max(1, Math.round((topB - topA) / lh) + 1);
-      draftHlCache = { key: key, topA: topA, h: rows * lh };
+      draftHlCache = { val: val, pos: pos, cw: cw, lh: lh, topA: topA, h: rows * lh };
     }
 
     var top = draftHlCache.topA - (ta.scrollTop || 0);
@@ -1631,6 +1685,7 @@
     S.lastKnownHash = '';
     S.externalNotice = false;
     S.externalNoticeHash = '';
+    draftHlCache = { val: null, pos: -1, cw: -1, lh: 0, topA: 0, h: 0 };
     setEditorFileLabel('');
     if (el.draftEditor) {
       el.draftEditor.readOnly = true;
@@ -1766,7 +1821,10 @@
       S.externalNotice = false;
       S.externalNoticeHash = '';
     }
-    if (el.draftEditor) el.draftEditor.value = editorNorm(text); /* 编辑框此时是干净的，直接回显 */
+    if (el.draftEditor) {
+      el.draftEditor.value = editorNorm(text); /* 编辑框此时是干净的，直接回显 */
+      scheduleDraftHl(); /* 文本换了，折行点跟着变，缓存必须作废重算 */
+    }
     updateDirtyUI(); /* 行列表/波形已由合并提交的 refresh 刷过；这里刷新角标/按钮 */
     if (!mergeRes.same) toast('检测到外部修改，已合并');
     return 'merged';
@@ -1821,6 +1879,7 @@
     if (el.draftEditor && takeEditor &&
       (editorAtRequest == null || editorValue() === editorAtRequest)) {
       el.draftEditor.value = S.lastDiskText; /* 回显写回文本（含规范化结果） */
+      scheduleDraftHl();
     }
     S.dirty = false;
     if (!S.lines.length) {
@@ -2303,7 +2362,7 @@
       'stage', 'btnFold', 'waveWrap', 'waveCanvas', 'wordWrap', 'wordCanvas',
       'lineList', 'lineCount',
       'waveScroll', 'waveScrollThumb',
-      'waveTools', 'btnSync', 'btnAddWord', 'btnDelWord',
+      'btnSync', 'btnAddWord', 'btnDelWord',
       'editorPanel', 'editorFileName', 'editorState', 'btnEditorSync', 'draftEditor',
       'draftWrap', 'draftHl', 'draftMirror', 'draftCaret',
       'wordEdit', 'btnZoomLine',
@@ -2355,28 +2414,7 @@
   function bindToolbar() {
     el.projSel.addEventListener('change', function () { selectProject(el.projSel.value); });
     el.trackSel.addEventListener('change', function () {
-      var t = parseInt(el.trackSel.value, 10);
-      if (!isFinite(t)) t = 0;
-      if (t === S.track) return;
-      /* 切轨保留视图与选区（12-02 D14）：只换音频与波形数据，
-       * 不动 pxPerMs / viewStart / 选区 / 循环区间，播放头也不回零 */
-      var resumeAt = S.playhead;
-      var wasPlaying = !el.player.paused && !el.player.ended;
-      S.track = t;
-      S.peaks = null; /* 新波形到位前按空态画，免得旧轨波形配新轨声音 */
-      if (view) view.draw();
-      if (!S.project) return;
-      el.player.addEventListener('loadedmetadata', function once() {
-        el.player.removeEventListener('loadedmetadata', once);
-        try { el.player.currentTime = Math.max(0, resumeAt) / 1000; } catch (e) { /* ignore */ }
-        if (wasPlaying) {
-          var pr = el.player.play();
-          if (pr && pr.catch) pr.catch(function () { /* 自动播放被拒就静默 */ });
-        }
-      });
-      el.player.src = Api.audioUrl(S.project.id, t);
-      el.player.load();
-      loadPeaks(t, true);
+      switchTrack(parseInt(el.trackSel.value, 10));
     });
     el.btnImport.addEventListener('click', function () { el.importFile.click(); });
     el.importFile.addEventListener('change', function (e) {
@@ -2442,16 +2480,21 @@
     if (el.editorPanel) el.editorPanel.addEventListener('mousedown', toEditor, true);
     if (el.draftEditor) {
       el.draftEditor.addEventListener('focus', toEditor);
-      /* 编辑框内容变化 → 文本区脏位/角标/按钮 */
-      el.draftEditor.addEventListener('input', function () { updateDirtyUI(); syncDraftHl(); });
-      /* 光标行高亮：点、敲、选、滚 都要重算（补 document 级 selectionchange 兜住方向键） */
+      /* 编辑框内容变化 → 文本区脏位/角标/按钮，并重算高亮（走节流） */
+      el.draftEditor.addEventListener('input', function () { updateDirtyUI(); scheduleDraftHl(); });
+      /* 光标行高亮：点、敲、选、滚 都要重算（补 document 级 selectionchange 兜住方向键）。
+       * 全部走 rAF 节流：滚动一行会连发几次事件，每帧只量一次就够。 */
       ['keyup', 'mouseup', 'click', 'select', 'scroll'].forEach(function (ev) {
-        el.draftEditor.addEventListener(ev, syncDraftHl);
+        el.draftEditor.addEventListener(ev, scheduleDraftHl);
       });
-      el.draftEditor.addEventListener('focus', syncDraftHl);
+      el.draftEditor.addEventListener('focus', scheduleDraftHl);
       document.addEventListener('selectionchange', function () {
-        if (document.activeElement === el.draftEditor) syncDraftHl();
+        if (document.activeElement === el.draftEditor) scheduleDraftHl();
       });
+      /* 宽度一变折行点就全变（窗口缩放、折叠视频小窗）——必须重算 */
+      if (typeof ResizeObserver !== 'undefined' && el.draftWrap) {
+        new ResizeObserver(function () { scheduleDraftHl(); }).observe(el.draftWrap);
+      }
     }
     var waveEls = [el.waveWrap, el.wordWrap, el.lineList, el.waveScroll];
     for (var i = 0; i < waveEls.length; i++) {

@@ -92,7 +92,6 @@ button, input, select, textarea {
 .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
 .btn.primary:hover { background: #1a6bb8; border-color: #1a6bb8; }
 .btn.ghost { background: transparent; }
-.btn.icon { width: 26px; padding: 0; font-size: 15px; line-height: 1; }
 
 .sel {
   flex: 0 0 auto;

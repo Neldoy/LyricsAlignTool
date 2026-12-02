@@ -137,6 +137,8 @@ run.bat                                                          # 浏览器自�
 | 切轨后倍速失效 | 选了 0.5 倍，切人声轨又变回 1 倍 | `player.load()` 触发媒体加载算法，`playbackRate` 被重置回 `defaultPlaybackRate`。设倍速必须同时写两者 |
 | 频谱错位（该功能 12-02 已删除，留作历史） | 颜色带上下颠倒 | 后端是**帧优先** `data[frame*rows+bin]`，bin0=低频；绘制时翻转 |
 | **切轨把人弹回全曲**（12-02 前） | 校到一半切人声/伴奏，缩放丢失、选区被清、音频回 0 秒 | `loadPeaks()` 无条件 `view.fit()` + 切轨时清 `selection/playRange`。现改 `loadPeaks(track, keepView)`，切轨只换数据，播放头靠 `loadedmetadata` 回 seek |
+| **切工程后波形串台**（12-02 审查发现，潜伏已久） | 从 A 工程切到 B，波形却像 A 的 | `loadPeaks` 只校验 `S.track`、没校验 project id；两个工程都默认"人声"时 track 相同，A 的在途响应就写进了 B。现加 `stale()` 护栏（peaks / lyrics 同款），切工程先让旧响应作废 |
+| **高亮缓存等长替换不失效**（12-02 审查发现） | 外部改稿后文本被等长替换，高亮还停在旧位置 | 缓存键原本只有"长度+光标位+宽度"，改成**整串文本 + 光标位 + 内容宽 + 行高**；程序化回显文本处也补了重算 |
 | **高亮行错位**（12-02 实测报障） | 光标下移 2 行，高亮还停在上方正 2 行 | 两个坑叠加：① 只按 `\n` 数行——初稿一行上百字会**软折行**（实测 34 逻辑行排成 39.01 视觉行），折一次高亮就整行上移；② 用普通 inline span 量 `offsetTop` 会被基线推下 4px（24.3px 行高里）。解法：`#draftMirror` 同字同宽同步折行量视觉行，标记 `#draftCaret` 用 `inline-block;width:0;height:0;vertical-align:top`，高度按 `行数×行高` 归一化（别用 topB−topA+lh，offsetTop 取整会累积） |
 | **磁盘回灌吞编辑**（12-01）| 加"保存前补行"后，添字/拆行/改字保存即被磁盘旧文本倒回 | 绝不能拿整份磁盘文本做"全量合并"；只能补"真裸行"（`start==end==0` 且无字且模型缺失），带字行以模型为准，且仅波形区直存路径执行 |
 | **待对齐行被连带删除**（12-01） | 编辑器加行后随便删个别的字，保存后该行从 txt 永久消失 | `commitEdit` 的清理只准删"无字无文本"的真空行；拆/并在任一端是待对齐行时拒绝 |
@@ -182,7 +184,7 @@ run.bat                                                          # 浏览器自�
 ## 10. 怎么验证（这套流程是踩坑换来的）
 
 **后端**：`workenv\python.exe app\tests_backend.py` → 期望 `89 项通过，0 项失败`（个别用例需 `data/e2e` 素材，缺失时 SKIP）。
-接口手测清单见 `DESIGN.md §2`，重点看 `audio?track=N` 是否 **206 + Content-Range**、`spectrum` 的 base64 解码长度是否 `= cols*rows`；**升级后务必重启后端再测 draft/sync 端点**。
+接口手测清单见 `DESIGN.md §2`，重点看 `audio?track=N` 是否 **206 + Content-Range**、`peaks` 点数是否 ≤8000、以及 `spectrum` **应当 404**（该端点 12-02 已删，有断言守着）；**升级后务必重启后端再测 draft/sync 端点**。
 
 **前端**：无头 Chrome + CDP（Node 22 自带 WebSocket，无需 puppeteer）：
 
