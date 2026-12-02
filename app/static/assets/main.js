@@ -2441,7 +2441,9 @@
     /* 音频加载失败以前完全静默：波形能画出来却没声音，用户只会以为"这轨是空的" */
     el.player.addEventListener('error', function () {
       if (!S.project) return;
-      /* 旧 src 的错误事件可能切轨后才派发：只认当前音轨那条，否则会报错误号 */
+      /* 旧 src 的错误事件可能切轨后才派发：① 当前媒体真的出错时 player.error 才非空
+       * （换 src 走的是 abort/emptied，error 为空）；② 再核对 src 是否就是当前音轨。两道都过才报。 */
+      if (!el.player.error) return;
       if ((el.player.getAttribute('src') || '') !== Api.audioUrl(S.project.id, S.track)) return;
       setStatus('音频加载失败（音轨 ' + (S.track + 1) + '）', true);
       toast('音频加载失败，换条音轨或稍后重试');
