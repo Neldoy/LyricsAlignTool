@@ -1,0 +1,113 @@
+/* debug.js — 职责：只读调试钩子（window.__*，供手工/自动化断言）。
+ * 依赖：全部业务模块。 */
+'use strict';
+
+/* ---------------------------- 只读调试钩子 ---------------------------- */
+
+window.__lyricsState = function () { return JSON.parse(JSON.stringify(S.lines)); };
+window.__waveState = function () {
+  if (!view) return null;
+  return {
+    pxPerMs: view.pxPerMs,
+    viewStartMs: view.viewStart,
+    viewEndMs: view.viewEnd(),
+    spanMs: view.w / view.pxPerMs,
+    width: view.w
+  };
+};
+window.__curState = function () { return { line: S.curLine, word: S.curWord }; };
+/* 字块条上第 k 个字块的矩形（CSS px，相对 #wordCanvas），供测试点选/双击定位 */
+window.__wordBarRect = function (k) { return bar ? bar.wordRect(S.curLine, k) : null; };
+window.__wordBarRectOf = function (line, k) { return bar ? bar.wordRect(line, k) : null; };
+/* 时间轴一致性探针：字块条与波形对同一个 ms 的 x，必须逐像素一致 */
+window.__alignProbe = function (line, word) {
+  if (!bar || !view) return null;
+  var li = line == null ? S.curLine : line;
+  var wi = word == null ? 1 : word;
+  var l = S.lines[li];
+  if (!l || !l.words || !l.words[wi]) return null;
+  var ms = l.words[wi].start_ms;
+  var wx = bar.timeToX(ms);
+  var vx = view.timeToX(ms);
+  return {
+    line: li,
+    word: wi,
+    char: l.words[wi].char,
+    ms: ms,
+    endMs: l.words[wi].end_ms,
+    wordX: wx,
+    waveX: vx,
+    diff: Math.abs(wx - vx),
+    blockW: (l.words[wi].end_ms - ms) * view.pxPerMs,
+    pxPerMs: view.pxPerMs,
+    viewStartMs: view.viewStart,
+    barW: bar.w,
+    waveW: view.w
+  };
+};
+window.__editState = function () {
+  var l = curLine();
+  return {
+    line: S.curLine,
+    word: S.curWord,
+    lines: S.lines.length,
+    words: l && l.words ? l.words.length : 0,
+    undo: S.undo.length,
+    redo: S.redo.length
+  };
+};
+/* 预处理 raw 编辑器状态（只读调试钩子）：供手工/自动化断言 */
+window.__preEditorState = function () {
+  return {
+    dirty: !!S.dirty,
+    textDirty: preTextDirty(),
+    editorState: el.editorState ? el.editorState.textContent : '',
+    btnSyncDisabled: el.btnSync ? !!el.btnSync.disabled : null,
+    btnEditorSyncDisabled: el.btnEditorSync ? !!el.btnEditorSync.disabled : null,
+    draftVisible: !!(el.draftWrap && !el.draftWrap.hidden),
+    rawPre: !!(el.draftWrap && el.draftWrap.classList.contains('raw-pre')),
+    readOnly: !!(el.draftEditor && el.draftEditor.readOnly),
+    curLine: S.curLine,
+    curWord: S.curWord,
+    activeZone: S.activeZone,
+    lastPreBlock: S.lastPreBlock,
+    selectionStart: el.draftEditor && el.draftEditor.selectionStart != null ? el.draftEditor.selectionStart : null,
+    value: editorValue()
+  };
+};
+/* 行号槽状态（只读调试钩子）：供手工/自动化断言号列、分隔线与窄模式 */
+window.__gutterState = function () {
+  syncDraftGutter();
+  var gi = el.draftGutterInner;
+  var gri = el.draftGridInner;
+  var wrap = el.draftWrap;
+  var nums = gi ? Array.prototype.slice.call(gi.children) : [];
+  var seps = gri ? Array.prototype.slice.call(gri.children) : [];
+  var active = gi ? gi.querySelector('.draft-gutter-no.on') : null;
+  return {
+    hidden: el.draftGutter ? !!el.draftGutter.hidden : null,
+    noGutter: !!(wrap && wrap.classList.contains('no-gutter')),
+    numbers: nums.map(function (n) {
+      return { text: n.textContent, top: parseFloat(n.style.top) };
+    }),
+    separators: seps.map(function (n) { return parseFloat(n.style.top); }),
+    active: active ? active.textContent : '',
+    markTops: el.draftMirror
+      ? Array.prototype.slice.call(el.draftMirror.querySelectorAll('.ln-mark')).map(function (m) { return m.offsetTop; })
+      : []
+  };
+};
+window.__saveAll = function () { return saveAll(); };
+/* 三方导航调试钩子：手动跑一帧编辑器同步 / 模拟波形时间与字块点击 */
+window.__syncPreNav = function () {
+  syncDraftHl();
+  return { curLine: S.curLine, curWord: S.curWord, lastPreBlock: S.lastPreBlock };
+};
+window.__preNavFromTime = function (ms) {
+  followPlayhead(ms);
+  return { curLine: S.curLine, curWord: S.curWord, lastPreBlock: S.lastPreBlock };
+};
+window.__barClickWord = function (line, word) {
+  barHost.onClickWord(line, word);
+  return { curLine: S.curLine, curWord: S.curWord, lastPreBlock: S.lastPreBlock };
+};

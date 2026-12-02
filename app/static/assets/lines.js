@@ -1,0 +1,243 @@
+/* lines.js — 职责：行列表渲染、当前行 / 选字状态、列表-波形-编辑器三向联动。
+ * 依赖：state.js（S/el）、util.js（$）、model.js、status.js、playback.js。 */
+'use strict';
+
+var rafId = 0;
+var pendingRebuild = false;
+
+/* ------------------------------ 渲染 ------------------------------ */
+
+function refresh(rebuild) {
+  if (rebuild) renderList();
+  /* 预处理模式：模型变了（波形拖时间等）且 textarea 未聚焦时重生成内容；
+   * 聚焦时不覆盖用户正在编辑的文本（方案：聚焦优先）。 */
+  if (S.rev !== S.preGenRev) renderPreText(false);
+  renderPanel();
+  if (view) view.draw();
+  if (bar) bar.draw();
+}
+
+function scheduleRefresh(rebuild) {
+  pendingRebuild = pendingRebuild || !!rebuild;
+  if (rafId) return;
+  rafId = requestAnimationFrame(function () {
+    rafId = 0;
+    var rb = pendingRebuild;
+    pendingRebuild = false;
+    refresh(rb);
+  });
+}
+
+function renderList() {
+  var n = S.lines.length;
+  var i;
+  if (!n) {
+    var empty = document.createElement('div');
+    empty.className = 'line-empty';
+    empty.textContent = '暂无歌词行';
+    el.lineList.replaceChildren(empty);
+    el.lineCount.textContent = '0 行';
+    return;
+  }
+  /* 行数不变时原地更新，不重建节点：避免选中/拖动刷新时整列 DOM 重建（闪烁、滚动位置丢失） */
+  var rows = el.lineList.querySelectorAll('.line-item');
+  if (rows.length !== n) {
+    var frag = document.createDocumentFragment();
+    for (i = 0; i < n; i++) {
+      var row = document.createElement('div');
+      row.className = 'line-item';
+      row.setAttribute('data-i', String(i));
+      var no = document.createElement('span');
+      no.className = 'li-no';
+      var tx = document.createElement('span');
+      tx.className = 'li-text';
+      var du = document.createElement('span');
+      du.className = 'li-dur';
+      row.appendChild(no);
+      row.appendChild(tx);
+      row.appendChild(du);
+      frag.appendChild(row);
+    }
+    el.lineList.replaceChildren(frag);
+    rows = el.lineList.querySelectorAll('.line-item');
+  }
+  for (i = 0; i < n; i++) {
+    var l = S.lines[i];
+    var q = lineQuality(l);
+    var elRow = rows[i];
+    var cls = 'line-item';
+    if (i === S.curLine) cls += ' active';
+    /* 质量告警只留在 title 里，不再给行加 bad/warn 配色（列表保持黑字灰号） */
+    if (elRow.className !== cls) elRow.className = cls;
+    if (q.reasons.length) elRow.title = q.reasons.join('；');
+    else if (elRow.title) elRow.title = '';
+    elRow.children[0].textContent = String(i + 1);
+    elRow.children[1].textContent = l.text || '';
+    elRow.children[2].textContent = fmtDur(l.end_ms - l.start_ms);
+  }
+  el.lineCount.textContent = n + ' 行';
+  /* 当前行是唯一状态（选中与播放同一行），滚动只跟它 */
+  var focusRow = el.lineList.querySelector('.line-item.active');
+  if (focusRow && focusRow.scrollIntoView) focusRow.scrollIntoView({ block: 'nearest' });
+}
+
+function scrollListToLine(i) {
+  if (!el.lineList) return;
+  var row = el.lineList.querySelector('.line-item[data-i="' + i + '"]');
+  if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+}
+
+/* 与 zoomToLine 同口径，但按行索引（不需要先选中字；不 seek、不播放）。 */
+function zoomToLineIndex(i) {
+  var l = S.lines[i];
+  if (!view || !l) return;
+  view.zoomToRange(l.start_ms - 300, l.end_ms + 300);
+}
+
+/* 列表/波形 → 文本框：把光标放到该块 [字幕] 行首（不 focus），滚入可视，
+ * 并刷新 #draftHl；同时记录块号，让下一帧 editor 同步不反过来触发导航。 */
+function highlightPreBlock(i) {
+  if (!S.lines[i] || !el.draftEditor) return;
+  var meta = preBlockMeta();
+  var b = meta[i];
+  if (!b) return;
+  var ta = el.draftEditor;
+  S.navGuard++;
+  try {
+    S.lastPreBlock = b.block;
+    S.curLine = i;
+    ta.selectionStart = b.charStart;
+    ta.selectionEnd = b.charStart;
+    scrollListToLine(i);
+    var top = draftRowTop(ta.value.slice(0, b.charStart));
+    var cs = window.getComputedStyle(ta);
+    var lh = parseFloat(cs.lineHeight);
+    if (!isFinite(lh) || lh <= 0) lh = 28.5;
+    if (top < ta.scrollTop) ta.scrollTop = Math.max(0, top - 4);
+    else if (top + lh > ta.scrollTop + ta.clientHeight) {
+      ta.scrollTop = Math.max(0, top + lh - ta.clientHeight + 4);
+    }
+    scheduleDraftHl();
+  } finally {
+    S.navGuard--;
+  }
+}
+
+/* 合并后的唯一状态：当前行 = 播放头所在行（选中与播放同一行）。
+ * 播放推进/拖动播放头跨行时，左列表、本行波形、文本框高亮、波形展开一起换到新行；
+ * 行没变就什么都不做。编辑器聚焦时不抢光标（用户正在输入）。 */
+function followPlayhead(ms) {
+  if (!S.lines.length) return false;
+  var idx = findPlayingLine(Math.max(0, Math.round(ms || 0)));
+  if (idx < 0 || idx === S.curLine) return false;
+  S.curLine = idx;
+  S.curWord = -1;
+  renderList();               /* 只刷左列表 active/滚动，不重建文本框 */
+  renderPanel();
+  if (bar) bar.draw();        /* 清掉字块条上的旧当前字 */
+  zoomToLineIndex(idx);       /* 波形展开到当前句（播放推进只在换行时动一次） */
+  scrollListToLine(idx);
+  if (document.activeElement !== el.draftEditor) highlightPreBlock(idx);
+  return true;
+}
+
+/* 编辑时把当前行拉回光标所在块：播放跟随可能把当前行带走，
+ * 动手编辑（编辑即暂停）后以光标块为准，并把它 seek 到播放头。 */
+function adoptCaretLine() {
+  if (!el.draftEditor || !S.lines.length) return;
+  var pos = el.draftEditor.selectionStart == null ? 0 : el.draftEditor.selectionStart;
+  var b = preBlockAtCaret(pos);
+  if (b <= 0 || b > S.lines.length) return;
+  S.lastPreBlock = b;
+  if (b - 1 !== S.curLine) selectLine(b - 1, { seek: true });
+}
+
+/* 右侧面板是字幕/语音文本框（#editorPanel / #draftEditor）。
+ * 这里只刷新随选中状态联动的东西：竖条"添字/删字"可用性、脏位/角标/按钮。 */
+function renderPanel() {
+  var w = curWord();
+  var hasWord = !!w;
+  if (el.btnAddWord) el.btnAddWord.disabled = !hasWord;
+  if (el.btnDelWord) el.btnDelWord.disabled = !hasWord;
+  /* 本行波形：按当前句（S.curLine）展开，不要求选中字。 */
+  if (el.btnZoomLine) {
+    var hasLine = !!(S.lines.length && S.curLine >= 0 && S.curLine < S.lines.length);
+    el.btnZoomLine.disabled = !hasLine;
+    el.btnZoomLine.title = '本行波形：展开到当前句';
+  }
+  updateDirtyUI(); /* 含 #editorState 角标 */
+}
+
+/* 显式选择某行：合并后“当前行”同时是编辑对象和播放位置，
+ * 选择即把播放头带到该行，让左列表/本行波形/波形展开/文本框高亮一致。
+ * opts.word：要选中的字（缺省不选字）；opts.seek=false 只用于同一行内选字。 */
+function selectLine(idx, opts) {
+  opts = opts || {};
+  if (!S.lines.length) return;
+  idx = clamp(idx, 0, S.lines.length - 1);
+  var l = S.lines[idx];
+  S.curLine = idx;
+  if (opts.word != null) {
+    var maxW = l.words && l.words.length ? l.words.length - 1 : 0;
+    S.curWord = clamp(opts.word, 0, maxW);
+  } else {
+    S.curWord = -1;
+  }
+  if (opts.seek) {
+    var w = (S.curWord >= 0 && l.words) ? l.words[S.curWord] : null;
+    seekTo(w ? w.start_ms : l.start_ms, true, { follow: false });
+  }
+  renderList();
+  renderPanel();
+  if (bar) bar.draw();
+  zoomToLineIndex(idx);
+  scrollListToLine(idx);
+}
+
+function setCurrent(line, word, opts) {
+  selectLine(line, { word: word == null ? 0 : word, seek: !!(opts && opts.seek) });
+}
+
+function stepWord(dir) {
+  if (!S.lines.length) return;
+  var l = S.lines[S.curLine];
+  var n = l.words ? l.words.length : 0;
+  var line = S.curLine;
+  var word = S.curWord;
+  if (word < 0) word = 0; /* 未选中时走字从本行首字开始 */
+  if (dir > 0) {
+    if (word < n - 1) word++;
+    else if (line < S.lines.length - 1) { line++; word = 0; }
+  } else {
+    if (word > 0) word--;
+    else if (line > 0) {
+      line--;
+      var prev = S.lines[line].words || [];
+      word = Math.max(0, prev.length - 1);
+    }
+  }
+  setCurrent(line, word, { seek: true });
+}
+
+function gotoLine(line) {
+  if (!S.lines.length) return;
+  setCurrent(clamp(line, 0, S.lines.length - 1), 0, { seek: true });
+}
+
+/* ------------------------------ 缩放 ------------------------------ */
+
+/* 按当前句（行）展开，不要求选中字。 */
+function zoomToLine() {
+  if (S.curLine >= 0 && S.curLine < S.lines.length) zoomToLineIndex(S.curLine);
+}
+
+function bindLineList() {
+  el.lineList.addEventListener('click', function (e) {
+    var row = e.target && e.target.closest ? e.target.closest('.line-item') : null;
+    if (!row) return;
+    var idx = parseInt(row.getAttribute('data-i'), 10);
+    if (!isFinite(idx)) return;
+    setCurrent(idx, 0, { seek: true });
+    highlightPreBlock(idx);   /* 光标落到该块 [字幕] 行首（不 focus）；波形由 selectLine 展开 */
+  });
+}
