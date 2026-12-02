@@ -733,8 +733,7 @@ canvas.fill {
   padding: 26px 28px;
   box-shadow: 0 10px 40px rgba(0, 0, 0, .08);
 }
-.start-card h1 { margin: 0 0 6px; font-size: 20px; }
-.start-sub { margin: 0 0 18px; color: var(--sub); }
+.start-card h1 { margin: 0 0 18px; font-size: 20px; }
 
 .start-row {
   display: flex;
@@ -743,9 +742,6 @@ canvas.fill {
   margin-bottom: 10px;
 }
 .start-lbl { flex: 0 0 64px; color: var(--sub); }
-/* OCR 对比文件标签较长：第二行给它更宽的一列，避免换行挤压输入框 */
-.start-row:nth-child(2) .start-lbl { flex: 0 0 150px; }
-.start-row input[type="file"] { flex: 1 1 auto; min-width: 0; }
 .start-row input[type="text"] {
   flex: 1 1 auto;
   height: 28px;
@@ -759,10 +755,13 @@ canvas.fill {
 .start-actions {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
   margin-top: 16px;
 }
 .btn.big { height: 32px; padding: 0 16px; font-size: 13.5px; }
+.start-status { margin-top: 8px; text-align: center; font-size: 12px; }
+.start-status:empty { display: none; }
 
 .start-existing {
   margin-top: 22px;
@@ -771,7 +770,10 @@ canvas.fill {
 }
 .start-existing-head { color: var(--muted); margin-bottom: 8px; }
 .start-list { display: flex; flex-direction: column; gap: 6px; }
+.start-item-row { display: flex; align-items: center; gap: 6px; }
 .start-item {
+  flex: 1 1 auto;
+  min-width: 0;
   text-align: left;
   height: 30px;
   padding: 0 10px;
@@ -785,24 +787,16 @@ canvas.fill {
 }
 .start-item:hover { border-color: var(--primary); color: var(--primary); }
 
-/* 已有项目的模式角标（方案 §5.1）：预处理 / 旧工程 */
-.start-item-badge {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 0 6px;
-  border-radius: 8px;
-  font-size: 10.5px;
-  line-height: 16px;
-  vertical-align: 1px;
+/* 已有项目行右侧的删除按钮 */
+.start-item-del {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--sub);
+  font-size: 12px;
+  cursor: pointer;
 }
-.start-item-badge.b-pre { background: #e8f4e4; color: #3b6d11; }
-.start-item-badge.b-legacy { background: #f2f3f5; color: #6b7280; }
-
-.start-hint { margin: 10px 0 0; color: var(--muted); font-size: 11.5px; }
-.start-hint code {
-  padding: 0 3px;
-  border-radius: 3px;
-  background: #f2f3f5;
-  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
-  font-size: 11px;
-}
+.start-item-del:hover { border-color: #d9534f; color: #d9534f; }

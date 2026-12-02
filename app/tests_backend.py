@@ -280,7 +280,35 @@ def test_http(tmp: str) -> None:
     check("内容变化时生成 .bak", os.path.isfile(os.path.join(proj, "lyrics.txt.bak")))
 
 
-# ---------------------------------------------------------------- 7. 初稿读写
+# ---------------------------------------------------------------- 6b. 删除项目
+
+
+def test_delete_project(tmp: str) -> None:
+    case("6b. 删除项目（DELETE /api/projects/<id>）")
+    proj = os.path.join(tmp, "待删项目")
+    os.makedirs(proj, exist_ok=True)
+    with open(os.path.join(proj, "lyrics_qrc_5000.txt"), "w", encoding="utf-8") as fh:
+        fh.write("[ti:待删]\n[5000,1000]你(5000,400)好(5400,600)\n")
+
+    client = server.create_app(tmp).test_client()
+    check("删除前目录存在", os.path.isdir(proj))
+
+    resp = client.delete("/api/projects/待删项目")
+    check("DELETE 200", resp.status_code == 200, str(resp.status_code))
+    check("DELETE 返回 ok", (resp.get_json() or {}).get("ok") is True, resp.get_data(as_text=True))
+    check("删除后目录消失", not os.path.isdir(proj))
+
+    items = client.get("/api/projects").get_json() or []
+    check("删除后列表不再包含", not any(i.get("id") == "待删项目" for i in items),
+          json.dumps(items, ensure_ascii=False))
+
+    resp = client.delete("/api/projects/待删项目")
+    check("重复删除 -> 404", resp.status_code == 404, str(resp.status_code))
+    resp = client.delete("/api/projects/%2E%2E")
+    check("删除 .. -> 404/400", resp.status_code in (400, 404), str(resp.status_code))
+
+
+# ---------------------------------------------------------------- 8. 初稿读写
 
 _BOM = b"\xef\xbb\xbf"
 
@@ -405,6 +433,60 @@ def test_draft_sync(tmp: str) -> None:
     check("LF 源写回保持 LF", b"\r\n" not in disk3)
     check("LF 源写回文本与 lyrics_to_qrc 一致",
           snap3.get("text") == lyrics_format.lyrics_to_qrc(store.normalize(doc_lf)))
+
+
+# ---------------------------------------------------------------- 6c. 按路径导入
+
+
+def test_path_import(tmp: str) -> None:
+    case("6c. 按路径导入（POST /api/projects/import）")
+    src = os.path.join(tmp, ".src")
+    os.makedirs(src, exist_ok=True)
+    video = os.path.join(src, "ep01.mp4")
+    with open(video, "wb") as fh:
+        fh.write(_FAKE_MP4)
+    text = "[字幕] [5000,1000]你好\n[语音] [5000,1000]你(5000,400)好(5400,600)\n"
+    lyric = os.path.join(src, "ep01_ocr.txt")
+    with open(lyric, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+    client = server.create_app(tmp).test_client()
+
+    # 路径带 Windows 复制时自带的包裹引号
+    resp = client.post("/api/projects/import", json={
+        "video": f'"{video}"', "lyric": lyric, "name": "路径导入样例",
+    })
+    body = resp.get_json() or {}
+    check("路径导入 200", resp.status_code == 200, f"{resp.status_code} {body}")
+    check("路径导入回 id", body.get("id") == "路径导入样例", str(body.get("id")))
+    proj = os.path.join(tmp, "路径导入样例")
+    check("路径导入复制视频", os.path.isfile(os.path.join(proj, "video.mp4")))
+    check("路径导入歌词原样落盘", os.path.isfile(os.path.join(proj, "lyrics_ocr.txt")))
+    check("路径导入走预处理", body.get("mode") == "preprocessed", str(body.get("mode")))
+    check("路径导入生成 QRC", bool(body.get("qrc_name")), str(body.get("qrc_name")))
+
+    # .ts 也能导入；歌词为空 = 只导入视频
+    ts = os.path.join(src, "clip.ts")
+    with open(ts, "wb") as fh:
+        fh.write(_FAKE_MP4)
+    resp = client.post("/api/projects/import", json={"video": ts, "name": "TS样例"})
+    body = resp.get_json() or {}
+    check(".ts 导入 200", resp.status_code == 200, f"{resp.status_code} {body}")
+    check(".ts 落盘 video.ts", os.path.isfile(os.path.join(tmp, "TS样例", "video.ts")))
+    check("只导入视频 = legacy", body.get("mode") == "legacy", str(body.get("mode")))
+
+    # 失败路径：文件不存在 / 扩展名不支持 → 不建项目目录
+    resp = client.post("/api/projects/import", json={"video": os.path.join(src, "nope.mp4")})
+    check("路径不存在 404", resp.status_code == 404, str(resp.status_code))
+    check("路径不存在有中文错误", isinstance((resp.get_json() or {}).get("error"), str))
+    check("路径不存在不建目录", not os.path.isdir(os.path.join(tmp, "nope")))
+
+    avi = os.path.join(src, "clip.avi")
+    with open(avi, "wb") as fh:
+        fh.write(_FAKE_MP4)
+    resp = client.post("/api/projects/import", json={"video": avi, "name": "AVI样例"})
+    check("不支持扩展名 400", resp.status_code == 400, str(resp.status_code))
+    check("不支持扩展名不建目录", not os.path.isdir(os.path.join(tmp, "AVI样例")))
 
 
 # ---------------------------------------------------------------- 8. 预处理 v2
@@ -782,6 +864,8 @@ def main() -> int:
         test_traversal(tmp)
         test_track()
         test_http(tmp)
+        test_delete_project(tmp)
+        test_path_import(tmp)
         test_draft_sync(tmp)
         test_preprocessed_upload(tmp)
         test_preprocessed_save(tmp)

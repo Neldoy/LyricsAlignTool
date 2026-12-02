@@ -174,6 +174,48 @@ def extract_track(video: str, out_path: str, index: int) -> str:
     return out_path
 
 
+def remux_preview(video: str, out_path: str) -> str:
+    """把浏览器不能直接播的容器（.ts/.mkv）流复制成 mp4，供 <video> 小窗预览。
+
+    只取第一条视频轨、不重编码；已存在则复用缓存。源视频没有视频轨或编码
+    塞不进 mp4 时抛 RuntimeError（波形/校对不受影响）。
+    """
+    parent = os.path.dirname(out_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with _lock_for(out_path):
+        if os.path.isfile(out_path) and os.path.getsize(out_path) > 1024:
+            return out_path
+
+        tmp = out_path + ".part"
+        if os.path.isfile(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+        res = _run(
+            [
+                "-y", "-v", "error", "-nostdin",
+                "-i", video,
+                "-map", "0:v:0", "-c", "copy", "-an",
+                "-movflags", "+faststart", "-f", "mp4", tmp,
+            ],
+            timeout=900,
+        )
+        ok = res.returncode == 0 and os.path.isfile(tmp) and os.path.getsize(tmp) > 1024
+        if not ok:
+            if os.path.isfile(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            msg = res.stderr.decode("utf-8", "replace").strip()
+            raise RuntimeError(f"预览转封装失败：{msg or '未知错误'}")
+        os.replace(tmp, out_path)
+    return out_path
+
+
 # ---------------------------------------------------------------- PCM / 波形
 
 

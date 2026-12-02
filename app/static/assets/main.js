@@ -26,7 +26,8 @@
     mode: 'legacy',          // 'preprocessed' | 'legacy'（默认 legacy，老工程行为不变）
     modeResolved: false,     // 模式是否已由项目列表 / 上传响应确定（缺省时回退看 /lyrics version）
     docVersion: 1,           // 当前歌词文档 version（v2 = 预处理工程）
-    pendingMode: null,       // 上传响应带回来的 mode（列表还没刷新时先记住）
+    pendingMode: null,       // 导入响应带回来的 mode（列表还没刷新时先记住）
+    startAutoLyric: '',      // 启动页上次自动带出的歌词路径（判断用户是否手动改过）
     playingLine: -1,         // 当前播放行下标（-1 = 无）；只在变化时更新 DOM
     rev: 0,                  // 模型修订号：每次置脏自增（保存在途期间的新编辑据此避免被回灌覆盖）
     savingAll: null,         // saveAll 在途 promise（防重入）
@@ -2915,40 +2916,87 @@
     }
     for (var i = 0; i < S.projects.length; i++) {
       (function (p) {
+        var row = document.createElement('div');
+        row.className = 'start-item-row';
+
         var b = document.createElement('button');
         b.className = 'start-item';
-        b.appendChild(document.createTextNode((p.name || p.id) + (p.duration_ms ? '  ·  ' + fmtDur(p.duration_ms) : '')));
-        /* 模式角标（方案 §5.1）：预处理 / 旧工程 */
-        if (p.mode) {
-          var tag = document.createElement('span');
-          var pre = p.mode === 'preprocessed';
-          tag.className = 'start-item-badge ' + (pre ? 'b-pre' : 'b-legacy');
-          tag.textContent = pre ? '预处理' : '旧工程';
-          b.appendChild(tag);
-        }
+        b.textContent = (p.name || p.id) + (p.duration_ms ? '  ·  ' + fmtDur(p.duration_ms) : '');
         b.addEventListener('click', function () { enterProject(p.id); });
-        el.startList.appendChild(b);
+
+        var del = document.createElement('button');
+        del.className = 'start-item-del';
+        del.textContent = '删除';
+        del.title = '删除该项目';
+        del.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          deleteProject(p);
+        });
+
+        row.appendChild(b);
+        row.appendChild(del);
+        el.startList.appendChild(row);
       })(S.projects[i]);
     }
+  }
+
+  /* 删除历史项目：确认后连同目录里的视频/歌词一起删掉，不转移到回收站。 */
+  function deleteProject(p) {
+    var name = p.name || p.id;
+    if (!window.confirm('删除项目「' + name + '」？\n该项目的视频和歌词文件会一起删掉，不能恢复。')) return;
+    Api.deleteProject(p.id).then(function () {
+      toast('已删除项目 ' + name);
+      if (S.project && S.project.id === p.id) { location.reload(); return; }
+      return Api.projects().then(function (list) { fillProjects(list); });
+    }).catch(function (e) {
+      toast('删除失败：' + e.message);
+    });
   }
 
   function enterProject(id) {
     el.startMask.classList.add('hidden');
     return selectProject(id);
   }
-  function startUpload() {
-    var vf = el.startVideo.files && el.startVideo.files[0];
-    var lf = el.startLyric.files && el.startLyric.files[0];
-    if (!vf) { el.startStatus.textContent = '先选择视频文件'; return; }
-    if (!lf) { el.startStatus.textContent = '先选择 OCR 对比文件（[字幕]+[语音]）'; return; }
-    /* 文件字段名 ocr（旧后端仍兼容 lyric，但新前端只发 ocr） */
-    var fd = Api.buildUploadForm(vf, lf, el.startName.value);
+
+  /* Windows「复制文件地址」会带包裹引号，去掉首尾引号和空白（后端也会再清一次）。 */
+  function cleanLocalPath(raw) {
+    return String(raw == null ? '' : raw).trim().replace(/^["']+|["']+$/g, '').trim();
+  }
+
+  /* 视频路径 → 同名歌词：去掉最后一个后缀，拼 _ocr.txt。
+   * ep01.mp4 / ep01.ts / ep01_v2.mkv → ep01_ocr.txt / ep01_ocr.txt / ep01_v2_ocr.txt */
+  function deriveOcrPath(raw) {
+    var p = cleanLocalPath(raw);
+    if (!p) return '';
+    var sep = Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/'));
+    var dir = p.slice(0, sep + 1);
+    var name = p.slice(sep + 1);
+    var dot = name.lastIndexOf('.');
+    if (dot > 0) name = name.slice(0, dot);
+    return dir + name + '_ocr.txt';
+  }
+
+  /* 输入视频路径时自动带出歌词路径；用户手动改过歌词框后不再覆盖
+   * （只有当前歌词为空、或仍等于上次自动值时才跟随）。 */
+  function onStartVideoInput() {
+    var derived = deriveOcrPath(el.startVideo.value);
+    var cur = el.startLyric.value.trim();
+    if (derived && (!cur || cur === S.startAutoLyric)) {
+      el.startLyric.value = derived;
+      S.startAutoLyric = derived;
+    }
+  }
+
+  function startImport() {
+    var vpath = cleanLocalPath(el.startVideo.value);
+    var lpath = cleanLocalPath(el.startLyric.value);
+    if (!vpath) { el.startStatus.textContent = '先填写视频文件路径'; return; }
+    el.startVideo.value = vpath;
+    el.startLyric.value = lpath;
     el.btnStartUpload.disabled = true;
-    el.startStatus.textContent = '上传中…';
-    Api.uploadWithProgress(fd, function (pct) {
-      el.startStatus.textContent = pct == null ? '上传中…' : ('上传中 ' + pct + '%');
-    }).then(function (res) {
-      /* 上传响应带了 mode：列表尚未刷新时也按它进入对应模式 */
+    el.startStatus.textContent = '导入中…';
+    Api.importProject(vpath, lpath, el.startName.value).then(function (res) {
+      /* 导入响应带了 mode：列表尚未刷新时也按它进入对应模式 */
       S.pendingMode = res && res.mode ? res.mode : null;
       return Api.projects().then(function (list) {
         fillProjects(list);
@@ -2958,7 +3006,7 @@
         return enterProject(res.id);
       });
     }).catch(function (e) {
-      el.startStatus.textContent = '上传失败：' + e.message;
+      el.startStatus.textContent = '导入失败：' + e.message;
     }).then(function () {
       el.btnStartUpload.disabled = false;
     });
@@ -3585,7 +3633,11 @@
     bindMedia();
     applyRate(); /* 启动即应用 footer 的默认倍速（0.5） */
     renderPanel(); /* 初始态：无工程 → 编辑器"未载入"、添字/删字禁用 */
-    el.btnStartUpload.addEventListener('click', startUpload);
+    el.btnStartUpload.addEventListener('click', startImport);
+    el.startVideo.addEventListener('input', onStartVideoInput);
+    el.startVideo.addEventListener('blur', function () {
+      el.startVideo.value = cleanLocalPath(el.startVideo.value);
+    });
     document.addEventListener('keydown', onKeyDown);
     updateScroll();
     requestAnimationFrame(loop);

@@ -21,6 +21,7 @@
 ```
 data/<项目名>/
   <任意>.mp4            # 1 视频 + N 音轨（本项目固定 4 轨，顺序=流水线产物：原音/伴奏/人声/左伴右唱）
+                        # 也支持 .ts/.mkv/.mov/.webm/.m4v；.ts/.mkv 预览时另存 .cache/preview.mp4
   lyrics_qrc_<ms>.txt   # 初稿（QRC 兼容变体，带 XML 壳）；校对台编辑器的绑定文件
   lyrics_qrc_<ms>.txt.backup  # 初稿首次写回前的原文备份（只建一次，已存在永不覆盖）
   lyrics.json           # 校对中间态（本工具写）
@@ -69,7 +70,9 @@ legacy 工程仍按原规则兜底任意 txt。
 |---|---|---|
 | GET | `/api/projects` | 列表：`[{id,name,video,tracks:[{index,label}],lyric_file,has_json,line_count,duration_ms,mode,has_ocr}]`；`mode` = `preprocessed`/`legacy`，`has_ocr` = 工程内有无 `lyrics_ocr.txt`；`duration_ms` 可为 null（未探测，不阻塞列表） |
 | POST | `/api/projects/upload` | multipart：`video`(必填) `ocr`(选，旧 `lyric` 兼容) `name`(选)。`ocr` 含 `[字幕]`+`[语音]` → 预处理工程，返回 `{id, mode:"preprocessed", preprocess:{...}, qrc_name, first_ms}`（无 `[语音]` 时附 `warning`）；含 `<QrcInfos>`/纯文本 → legacy，返回 `{id, mode:"legacy"}`。预处理失败 400 且不建目录；落盘视频与 `lyrics_ocr.txt`（原始字节）。legacy 初稿名以 `_qrc.txt` 结尾时落盘加 `draft_` 前缀（历史行为，保留） |
-| GET | `/api/projects/<id>/video` | Range 流式返回原 mp4（小窗播放用） |
+| DELETE | `/api/projects/<id>` | 删除整个项目目录（视频/歌词/`.cache`），不可恢复；只允许 data 根下的直接子目录，目录不存在 → 404。Windows 下文件被占用（正在播放）→ 500 `{error}`。返回 `{ok:true, id}` |
+| POST | `/api/projects/import` | 启动页按**本机路径**导入：`{video, lyric, name}`（JSON）。`video` 必填，扩展名须在 `VIDEO_EXTS`（`.mp4/.mkv/.mov/.webm/.m4v/.ts`）；`lyric` 可空（只导入视频）。路径先去掉首尾空白与包裹引号（Windows 复制地址），再转绝对路径；读源文件复制进项目目录，其余落盘/预处理/返回结构与 upload 一致。视频复制失败会删掉半截目录 |
+| GET | `/api/projects/<id>/video` | Range 流式返回原视频（小窗播放用）；`.ts/.mkv` 浏览器播不了，先用 ffmpeg 流复制（`-map 0:v:0 -c copy`）成 `.cache/preview.mp4` 再返回 |
 | GET | `/api/projects/<id>/audio?track=<n>` | 抽第 n 条音轨，缓存为 `.cache/a<n>.m4a`，Range 流式 |
 | GET | `/api/projects/<id>/peaks?track=<n>` | `{duration_ms, points:[0..1 × ≤8000]}`（分桶取峰值） |
 | GET | `/api/projects/<id>/lyrics` | 返回 lyrics.json；不存在则从 txt 解析（不落盘）；纯文本时带 `raw_text` |
@@ -92,10 +95,10 @@ legacy 工程仍按原规则兜底任意 txt。
 
 ## 3. 页面结构（单页，`/` 直接返回 index.html）
 
-页面加载后先显示**启动输入页**（`#startMask` 覆盖层）：选择「视频 + OCR 对比文件（`[字幕]`+`[语音]`，可选项目名）」→ `POST /api/projects/upload` → 直接进入该项目校对界面；或点「已有项目」列表进入。旧 QRC 初稿/纯文本仍可导入，走 legacy。顶栏 `#projSel` 切换项目不受影响。
+页面加载后先显示**启动输入页**（`#startMask` 覆盖层）：粘贴/输入「视频路径 + 歌词路径」（`[字幕]`+`[语音]` 对比文件，可选项目名）→ 点「导入」→ `POST /api/projects/import` → 直接进入该项目校对界面；或点「已有项目」列表进入（每行右侧「删除」可删掉整个项目目录，弹窗确认）。输入视频路径时，歌词路径按"去掉最后一个后缀 + `_ocr.txt`"自动带出（`ep01.mp4` / `ep01.ts` → `ep01_ocr.txt`）；歌词框被手动改过后不再覆盖。旧 QRC 初稿/纯文本仍可导入，走 legacy。顶栏 `#projSel` 切换项目不受影响。
 
 ```
-启动页  覆盖层   视频/OCR 对比文件/项目名 + 「导入并开始校对」 + 已有项目列表
+启动页  覆盖层   视频路径/歌词路径/项目名（文本框）+ 「导入」 + 已有项目列表（含删除）
 header  48px   项目下拉 | 导入初稿 | 导出 QRC | 状态
                （「一键匹配时间」按钮 2026-12-02 删除：一键匹配已并入导入预处理）
                （12-02 起音轨/缩放/频谱全部移出顶栏，见下面的波形区工具条）

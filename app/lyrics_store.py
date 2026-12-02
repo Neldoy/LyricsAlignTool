@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import unicodedata
 from datetime import datetime
 
@@ -21,7 +22,9 @@ import lyrics_format
 # 音轨标签固定（索引即 0..3）
 TRACK_LABELS = ["原音", "伴奏", "人声", "左伴右唱"]
 
-VIDEO_EXTS = (".mp4", ".mkv", ".mov", ".webm", ".m4v")
+VIDEO_EXTS = (".mp4", ".mkv", ".mov", ".webm", ".m4v", ".ts")
+# 浏览器 <video> 不能直接播的容器：预览时用 ffmpeg 转封装一份 mp4（不重编码）
+REMUX_EXTS = (".ts", ".mkv")
 DRAFT_PREFIX = lyrics_format.LYRICS_PREFIX          # "lyrics_qrc_"
 JSON_NAME = "lyrics.json"
 EXPORT_NAME = "lyrics.txt"
@@ -109,6 +112,35 @@ def project_dir(data_dir: str, pid: str) -> str:
 def project_id(data_dir: str, pid: str) -> str:
     """只校验 id 合法性（不要求存在），用于上传等场景。"""
     return check_name(pid)
+
+
+def clean_local_path(raw) -> str:
+    """规整启动页粘贴的本机路径：去首尾空白与包裹引号（Windows 复制地址会带 ""），
+    展开 ~ 后转绝对路径，必须指向已存在的文件。"""
+    if not isinstance(raw, str):
+        raise ValueError("路径必须是字符串")
+    path = raw.strip()
+    while len(path) >= 2 and path[0] in "\"'" and path[-1] == path[0]:
+        path = path[1:-1].strip()
+    if not path:
+        raise ValueError("路径为空")
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"找不到文件：{path}")
+    return path
+
+
+def delete_project(data_dir: str, pid: str) -> None:
+    """删除整个项目目录（视频、歌词、缓存一起删，不进回收站）。
+
+    只允许 data_dir 的直接子目录；路径已由 project_dir 做 realpath 越界校验。
+    Windows 下文件被占用（例如正在播放）时 rmtree 会失败，翻成 500 交前端提示。
+    """
+    path = project_dir(data_dir, pid)
+    try:
+        shutil.rmtree(path)
+    except OSError as exc:
+        raise RuntimeError(f"删除失败（文件可能正在使用）：{exc}")
 
 
 # ---------------------------------------------------------------- 文件查找

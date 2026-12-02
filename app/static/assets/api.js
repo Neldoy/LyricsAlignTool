@@ -46,33 +46,16 @@
     projects: function () {
       return getJSON('/api/projects');
     },
-    /* 启动页上传表单：文件字段名用 `ocr`（后端新契约，见方案 §4.2）；
-     * 旧字段 `lyric` 后端仍兼容，但新前端统一发 `ocr`，避免后端把 *_ocr.txt 当纯文本均分。 */
-    buildUploadForm: function (videoFile, textFile, name) {
-      var fd = new FormData();
-      fd.append('video', videoFile);
-      fd.append('ocr', textFile);
-      var n = String(name == null ? '' : name).trim();
-      if (n) fd.append('name', n);
-      return fd;
+    /* 删除项目：后端会连同目录里的视频/歌词一起删掉（不可恢复）。 */
+    deleteProject: function (id) {
+      return sendJSON('DELETE', base(id), {});
     },
-    /* 带上传进度（大视频要等很久，需要百分比反馈）；onProgress(0..100 或 null) */
-    uploadWithProgress: function (formData, onProgress) {
-      return new Promise(function (resolve, reject) {
-        var xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/projects/upload');
-        xhr.upload.onprogress = function (e) {
-          if (onProgress) onProgress(e.lengthComputable ? Math.round(e.loaded / e.total * 100) : null);
-        };
-        xhr.onerror = function () { reject(new Error('网络错误')); };
-        xhr.onload = function () {
-          var data = null;
-          try { data = JSON.parse(xhr.responseText); } catch (e) { /* 非 JSON 响应 */ }
-          if (xhr.status >= 200 && xhr.status < 300 && data && data.id) { resolve(data); return; }
-          reject(new Error((data && data.error) || ('HTTP ' + xhr.status)));
-        };
-        xhr.send(formData);
-      });
+    /* 启动页按本机路径导入：后端直接读源文件复制进项目目录（不再走浏览器上传）。 */
+    importProject: function (videoPath, lyricPath, name) {
+      var body = { video: String(videoPath || ''), lyric: String(lyricPath || '') };
+      var n = String(name == null ? '' : name).trim();
+      if (n) body.name = n;
+      return sendJSON('POST', '/api/projects/import', body);
     },
     lyrics: function (id) {
       return getJSON(base(id) + '/lyrics');

@@ -13,8 +13,9 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
 run.bat        # 或 workenv\python.exe launch.py
 ```
 
-浏览器会自动打开 <http://127.0.0.1:5002/>。启动页直接导入**视频 + `*_ocr.txt`（`[字幕]`+`[语音]` 对比文件）**，
-后端自动做 OCR 分句/ASR 落位/一键匹配，进入单文本框校对界面（`[字幕]` + 带逐字时间的 `[语音]`）；旧 QRC 初稿仍按 legacy 模式打开。
+浏览器会自动打开 <http://127.0.0.1:5002/>。启动页粘贴**视频路径 + 歌词路径**（`*_ocr.txt`，`[字幕]`+`[语音]` 对比文件）：
+输入视频路径时会按“去后缀 + `_ocr.txt`”自动带出歌词路径（如 `ep01.mp4` / `ep01.ts` → `ep01_ocr.txt`），不用选两次。
+后端按路径读取（不经浏览器上传），自动做 OCR 分句/ASR 落位/一键匹配，进入单文本框校对界面；旧 QRC 初稿仍按 legacy 模式打开。
 
 ## 目录
 
