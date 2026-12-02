@@ -104,13 +104,13 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 
 ### 3.1 DOM id（B 必须用这些 id，A 不关心）
 
-`#projSel #btnImport #btnExport #saveState #trackSel #zoomFit
+`#projSel #btnImport #importFile #btnExport #saveState #trackSel #zoomFit
 #btnZoomLine #btnFillGaps #video #stage #btnFold
 #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
 #wordWrap #wordCanvas #wordEdit #lineList #lineCount
 #editorPanel #editorFileName #editorState #btnEditorSync #draftWrap #draftHl
 #draftMirror #draftCaret #draftEditor
-#btnPlay #timeCur #timeTotal #speedSel #loopChip #btnLoopClear
+#btnPlay #player #timeCur #timeTotal #speedSel #loopChip #btnLoopClear #toast(动态创建)
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
 
 批 1/2 已删除的 id（不得再引用）：`#btnSave #wChar #wStart #wEnd #wDur #ws-50 #ws-10 #ws10 #ws50
