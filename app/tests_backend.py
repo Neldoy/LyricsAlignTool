@@ -2,7 +2,7 @@
 """后端自测：直接 `python app/tests_backend.py` 跑，不依赖 pytest。
 
 覆盖：QRC 解析、纯文本均分、lyrics.json 往返、路径穿越拒绝、track 越界拒绝，
-外加 HTTP 层冒烟（ping / projects / Range 206 / export 头部 / 已删端点 404）。
+外加 HTTP 层冒烟（ping / projects / Range 206 / export 头部），并断言已删的 spectrum 路由确实不在路由表里。
 真实素材缺失时相关用例自动跳过。
 """
 

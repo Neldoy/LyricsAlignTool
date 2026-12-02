@@ -1458,12 +1458,17 @@
       if (keepView) view.draw(); else view.fit();
     }).catch(function (e) {
       if (stale()) return;
-      setStatus('波形加载失败：' + e.message, true);
-      /* 默认轨（人声）抽不出来时退回原音，别让人开工程就空着无波形 */
+      /* 默认轨（人声）抽不出来时退回原音，别让人开工程就空着无波形。
+       * 回退是"已自救"而不是"失败"，状态别留成红字（回退那条若也失败会走到下面报错）。 */
       if (!keepView && track !== 0) {
+        /* 状态条随后会被 lyrics 的"就绪"覆盖，所以把原因同时钉在下拉框 title 上 */
+        toast('人声轨不可用，已切到原音');
+        el.trackSel.title = '音轨（人声轨不可用，已自动切到原音）';
         el.trackSel.value = '0';
         switchTrack(0);
+        return;
       }
+      setStatus('波形加载失败：' + e.message, true);
     });
   }
 
@@ -1492,23 +1497,31 @@
 
   function importRawText(text) {
     if (!S.project) return Promise.resolve();
+    var id = S.project.id;
+    /* 这条链要等 waitDuration（时长未知最长 10s），期间完全可能切工程：
+     * 每一步都要拿请求时的工程 id 复核，否则 A 的初稿会被均分导入到 B */
+    var stale = function () { return !S.project || S.project.id !== id; };
     /* 时长拿不到就传 0，后端会自己读视频头兜底（契约 §2 import） */
     return waitDuration().then(function (dur) {
+      if (stale()) return null;
       setStatus('按音轨时长均分初稿…');
-      return Api.importLyrics(S.project.id, text, dur || 0);
+      return Api.importLyrics(id, text, dur || 0);
     }).then(function (res) {
-      if (res && Array.isArray(res.lines) && res.lines.length) {
+      if (stale() || !res) return null;
+      if (Array.isArray(res.lines) && res.lines.length) {
         applyLyrics(res); /* import 直接回已落盘 doc，省一次 GET */
         setStatus('就绪');
         toast('初稿已按音轨时长均分');
         return null;
       }
-      return Api.lyrics(S.project.id).then(function (doc) {
+      return Api.lyrics(id).then(function (doc) {
+        if (stale()) return null;
         applyLyrics(doc);
         setStatus('就绪');
         toast('初稿已按音轨时长均分');
       });
     }).catch(function (e) {
+      if (stale()) return;
       setStatus('导入初稿失败：' + e.message, true);
       toast('导入初稿失败：' + e.message);
     });
@@ -2078,6 +2091,9 @@
 
   function doSelectProject(p) {
     closeWordEditor();
+    /* 上一工程还在等 metadata 的 seek 必须先作废：<audio> 是同一个元素，
+     * 否则 A 的 resumeAt 会在 B 的 metadata 上执行，甚至自动 play() 起来 */
+    if (trackPendingSeek) { trackPendingSeek(); trackPendingSeek = null; }
     S.project = p;
     S.track = 0;
     S.durationMs = p.duration_ms || 0;
