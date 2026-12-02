@@ -365,7 +365,7 @@ button, input, select, textarea {
 .draft-mirror {
   font-family: var(--font);
   font-size: 15px;
-  line-height: 1.75;
+  line-height: 1.9;  /* 行距：1.75 时中文连排偏挤，1.9 留出呼吸感（15px × 1.9 = 28.5px 行高） */
   tab-size: 4;
 }
 
