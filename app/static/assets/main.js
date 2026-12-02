@@ -22,6 +22,14 @@
     redo: [],
     offsetApplied: 0,
     dirty: false,
+    /* ---- 预处理 v2：模式与结构化编辑器（方案 §5） ---- */
+    mode: 'legacy',          // 'preprocessed' | 'legacy'（默认 legacy，老工程行为不变）
+    modeResolved: false,     // 模式是否已由项目列表 / 上传响应确定（缺省时回退看 /lyrics version）
+    docVersion: 1,           // 当前歌词文档 version（v2 = 预处理工程）
+    pendingMode: null,       // 上传响应带回来的 mode（列表还没刷新时先记住）
+    playingLine: -1,         // 当前播放行下标（-1 = 无）；只在变化时更新 DOM
+    rev: 0,                  // 模型修订号：每次置脏自增（保存在途期间的新编辑据此避免被回灌覆盖）
+    savingAll: null,         // saveAll 在途 promise（防重入）
     /* ---- 批 2：双区同步模型（方案 §4） ---- */
     activeZone: 'wave',      // 'wave' | 'editor'
     lastDiskText: null,      // 打开 / 上次同步时的磁盘初稿文本（基线，可能含 CRLF）
@@ -96,6 +104,26 @@
    * 两个同步按钮都只在本区脏时启用，脏时描橙圈；激活区区边框高亮，
    * 冻结区有未提交内容时 #editorState 显示黄色"待同步"角标。 */
   function updateDirtyUI() {
+    /* 新模式（预处理 v2）：只有一个脏状态，两个保存按钮都走 saveAll；
+     * 不做双区 active/freeze，不碰初稿编辑器角标（方案 §5.5）。 */
+    if (S.mode === 'preprocessed') {
+      var pd = !!S.dirty;
+      if (el.btnSync) {
+        el.btnSync.disabled = !pd || !S.project;
+        el.btnSync.classList.toggle('dirty', pd);
+        el.btnSync.title = pd ? '保存 (Ctrl+S) · 有未保存的修改' : '保存 (Ctrl+S)';
+      }
+      if (el.btnEditorSync) {
+        el.btnEditorSync.disabled = !pd || !S.project;
+        el.btnEditorSync.classList.toggle('dirty', pd);
+        el.btnEditorSync.title = pd ? '保存修改 · 有未保存的修改' : '保存修改';
+      }
+      if (el.draftWrap) el.draftWrap.classList.remove('dirty-gutter');
+      if (el.editorPanel) el.editorPanel.classList.remove('active-zone');
+      if (el.waveWrap) el.waveWrap.classList.remove('active-zone');
+      syncStructuredState();
+      return;
+    }
     var waveDirty = !!S.dirty;
     var edDirty = editorIsDirty();
     if (el.btnSync) {
@@ -116,10 +144,36 @@
 
   function markDirty() {
     S.dirty = true;
+    S.rev++;
     updateDirtyUI();
   }
 
   /* ---------------------------- 模型工具 ---------------------------- */
+
+  /* v2 行扩展字段（方案 §3.2）：加载 / 编辑 / 保存全程保留。
+   * 只在源对象确实带该字段时复制——v1/legacy 行没有这些键，序列化结果与旧版逐字节一致。 */
+  var LINE_EXTRA_KEYS = ['ocr_text', 'asr_raw_text', 'ocr_start_ms', 'ocr_end_ms', 'kind', 'aligned', 'flags'];
+  function copyLineExtras(dst, raw) {
+    if (!raw) return dst;
+    for (var i = 0; i < LINE_EXTRA_KEYS.length; i++) {
+      var k = LINE_EXTRA_KEYS[i];
+      if (!(k in raw)) continue;
+      var v = raw[k];
+      if (k === 'flags') dst.flags = Array.isArray(v) ? v.slice() : [];
+      else dst[k] = v;
+    }
+    return dst;
+  }
+
+  function hasFlag(l, name) {
+    return !!(l && Array.isArray(l.flags) && l.flags.indexOf(name) >= 0);
+  }
+
+  function setFlag(l, name) {
+    if (!l) return;
+    if (!Array.isArray(l.flags)) l.flags = [];
+    if (l.flags.indexOf(name) < 0) l.flags.push(name);
+  }
 
   function normLine(raw) {
     var words = [];
@@ -167,7 +221,7 @@
         end = words[words.length - 1].end_ms;
       }
     }
-    return { start_ms: start, end_ms: end, text: text, words: words };
+    return copyLineExtras({ start_ms: start, end_ms: end, text: text, words: words }, raw);
   }
 
   function recomputeLine(l) {
@@ -239,6 +293,7 @@
 
   function refresh(rebuild) {
     if (rebuild) renderList();
+    if (S.mode === 'preprocessed') renderStructured();
     renderPanel();
     if (view) view.draw();
     if (bar) bar.draw();
@@ -278,10 +333,13 @@
         no.className = 'li-no';
         var tx = document.createElement('span');
         tx.className = 'li-text';
+        var bd = document.createElement('span');
+        bd.className = 'li-badges';
         var du = document.createElement('span');
         du.className = 'li-dur';
         row.appendChild(no);
         row.appendChild(tx);
+        row.appendChild(bd);
         row.appendChild(du);
         frag.appendChild(row);
       }
@@ -294,6 +352,7 @@
       var elRow = rows[i];
       var cls = 'line-item';
       if (i === S.curLine) cls += ' active';
+      if (S.mode === 'preprocessed' && i === S.playingLine) cls += ' playing';
       if (q.level === 'error') cls += ' bad';
       else if (q.level === 'warn') cls += ' warn';
       if (elRow.className !== cls) elRow.className = cls;
@@ -301,11 +360,496 @@
       else if (elRow.title) elRow.title = '';
       elRow.children[0].textContent = String(i + 1);
       elRow.children[1].textContent = l.text || '';
-      elRow.children[2].textContent = fmtDur(l.end_ms - l.start_ms);
+      renderListBadges(elRow.children[2], l);
+      elRow.children[3].textContent = fmtDur(l.end_ms - l.start_ms);
     }
     el.lineCount.textContent = n + ' 行';
-    var active = el.lineList.querySelector('.line-item.active');
-    if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
+    /* 新模式跟随播放行；legacy 保持原行为（跟随选中行） */
+    var focusRow = null;
+    if (S.mode === 'preprocessed' && S.playingLine >= 0) {
+      focusRow = el.lineList.querySelector('.line-item[data-i="' + S.playingLine + '"]');
+    }
+    if (!focusRow) focusRow = el.lineList.querySelector('.line-item.active');
+    if (focusRow && focusRow.scrollIntoView) focusRow.scrollIntoView({ block: 'nearest' });
+  }
+
+  /* 左列表角标（方案 §5.3）：换 / 无 / 孤 / 差。
+   * 行数不变时原地更新，避免播放/选中刷新重建节点。 */
+  function renderListBadges(host, l) {
+    if (!host) return;
+    var items = [];
+    if (hasFlag(l, 'replaced')) items.push(['replaced', '换']);
+    if (l.kind === 'placeholder' || hasFlag(l, 'no_voice')) items.push(['no-voice', '无']);
+    if (l.kind === 'orphan' || hasFlag(l, 'no_ocr')) items.push(['no-ocr', '孤']);
+    if (hasFlag(l, 'text_diff')) items.push(['text-diff', '差']);
+    var key = items.length ? items.map(function (x) { return x[1]; }).join('') : '';
+    if (host.getAttribute('data-key') !== key) {
+      host.setAttribute('data-key', key);
+      host.replaceChildren();
+      for (var i = 0; i < items.length; i++) {
+        var s = document.createElement('span');
+        s.className = 'li-badge b-' + items[i][0];
+        s.textContent = items[i][1];
+        host.appendChild(s);
+      }
+    }
+  }
+
+  /* ==================== 预处理 v2：两行对照编辑器（方案 §5） ====================
+   * 每行一个 .ly-block：行头（行号/时间/角标）+ OCR（只读）+ ASR（可编辑输入框）。
+   * 只渲染，不改模型；文本提交统一走 commitEdit + keepModelTiming 保留逐字时间。
+   * legacy 工程不进入这里（#lyricEditor 隐藏、#draftWrap 显示）。 */
+
+  var lyBlocks = []; /* 每个 .ly-block 的节点引用（重建时一起换） */
+  var CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+
+  function isCjkChar(ch) {
+    return typeof ch === 'string' && ch.length === 1 && CJK_RE.test(ch);
+  }
+
+  function cjkChars(text) {
+    var out = [];
+    var arr = Array.from(String(text == null ? '' : text));
+    for (var i = 0; i < arr.length; i++) if (isCjkChar(arr[i])) out.push(arr[i]);
+    return out;
+  }
+
+  function fmtRange(a, b) {
+    return fmtTime(a) + '–' + fmtTime(b);
+  }
+
+  /* "用 OCR" 可用条件（方案 §5.2）：OCR 的 CJK 字数 == 当前 words 数，
+   * 且每个 word 都是单个 CJK 字（才能逐字换字、时间完全不动）。 */
+  function canUseOcr(l) {
+    var ocr = l && l.ocr_text != null ? String(l.ocr_text) : '';
+    var words = (l && l.words) || [];
+    if (!ocr) return { ok: false, reason: '该行没有 OCR 文本' };
+    if (!words.length) return { ok: false, reason: '该行没有逐字时间，无法保留时间替换' };
+    var cs = cjkChars(ocr);
+    if (cs.length !== words.length) {
+      return { ok: false, reason: 'OCR 汉字数（' + cs.length + '）与逐字数（' + words.length + '）不一致' };
+    }
+    for (var i = 0; i < words.length; i++) {
+      var arr = Array.from(String((words[i] && words[i].char) || ''));
+      if (arr.length !== 1 || !isCjkChar(arr[0])) {
+        return { ok: false, reason: '当前逐字里含非单个汉字，无法逐字替换' };
+      }
+    }
+    return { ok: true, reason: '' };
+  }
+
+  function editorBadgeItems(l) {
+    var items = [];
+    if (hasFlag(l, 'replaced')) items.push(['replaced', '已替换']);
+    if (l.kind === 'placeholder' || hasFlag(l, 'no_voice')) items.push(['no-voice', '无语音']);
+    if (l.kind === 'orphan' || hasFlag(l, 'no_ocr')) items.push(['no-ocr', '无字幕']);
+    if (hasFlag(l, 'text_diff')) items.push(['text-diff', '文本差']);
+    return items;
+  }
+
+  function renderEditorBadges(host, l) {
+    if (!host) return;
+    var items = editorBadgeItems(l);
+    var key = items.length ? items.map(function (x) { return x[1]; }).join('') : '';
+    if (host.getAttribute('data-key') === key) return;
+    host.setAttribute('data-key', key);
+    host.replaceChildren();
+    for (var i = 0; i < items.length; i++) {
+      var s = document.createElement('span');
+      s.className = 'ly-badge b-' + items[i][0];
+      s.textContent = items[i][1];
+      host.appendChild(s);
+    }
+  }
+
+  function copyToClipboard(text) {
+    var t = String(text == null ? '' : text);
+    if (!t) { toast('没有可复制的内容'); return; }
+    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { toast('已复制'); }, function () { fallbackCopy(t); });
+      return;
+    }
+    fallbackCopy(t);
+  }
+
+  function fallbackCopy(t) {
+    var ta = document.createElement('textarea');
+    ta.value = t;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    toast(ok ? '已复制' : '复制失败');
+  }
+
+  function lyButton(cls, label) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = label;
+    return b;
+  }
+
+  function buildBlock(i) {
+    var root = document.createElement('div');
+    root.className = 'ly-block';
+    root.setAttribute('data-i', String(i));
+
+    var head = document.createElement('div');
+    head.className = 'ly-head';
+    var no = document.createElement('span');
+    no.className = 'ly-no';
+    var time = document.createElement('span');
+    time.className = 'ly-time';
+    var badges = document.createElement('span');
+    badges.className = 'ly-badges';
+    head.appendChild(no);
+    head.appendChild(time);
+    head.appendChild(badges);
+
+    var ocrRow = document.createElement('div');
+    ocrRow.className = 'ly-ocr';
+    var ocrText = document.createElement('span');
+    ocrText.className = 'ly-ocr-text';
+    ocrText.setAttribute('contenteditable', 'false');
+    var ocrCopy = lyButton('ly-copy', '复制');
+    ocrCopy.title = '复制 OCR 文本';
+    ocrRow.appendChild(ocrText);
+    ocrRow.appendChild(ocrCopy);
+
+    var asrRow = document.createElement('div');
+    asrRow.className = 'ly-asr';
+    var input = document.createElement('input');
+    input.className = 'ly-input';
+    input.type = 'text';
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    input.setAttribute('data-i', String(i));
+    var asrCopy = lyButton('ly-copy', '复制');
+    asrCopy.title = '复制 ASR（最终）文本';
+    var origBtn = lyButton('ly-orig', '原文');
+    origBtn.title = '查看 ASR 原文（只读，不改变模型）';
+    var useOcr = lyButton('ly-use-ocr', '用 OCR');
+    asrRow.appendChild(input);
+    asrRow.appendChild(asrCopy);
+    asrRow.appendChild(origBtn);
+    asrRow.appendChild(useOcr);
+
+    var origBox = document.createElement('div');
+    origBox.className = 'ly-orig-box';
+    origBox.hidden = true;
+    var origText = document.createElement('span');
+    origText.className = 'ly-orig-text';
+    var origCopy = lyButton('ly-copy', '复制原文');
+    origBox.appendChild(origText);
+    origBox.appendChild(origCopy);
+
+    root.appendChild(head);
+    root.appendChild(ocrRow);
+    root.appendChild(asrRow);
+    root.appendChild(origBox);
+
+    /* 点行头：选中该行（S.curLine）+ 播放头 seek 到行首 */
+    head.addEventListener('click', function () {
+      if (!S.lines[i]) return;
+      S.curLine = i;
+      S.curWord = -1;
+      seekTo(S.lines[i].start_ms, true);
+      refresh(true);
+    });
+    /* ASR 提交：Enter 或失焦（不要每次按键重建 DOM） */
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        commitAsrInput(input);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        input.value = (S.lines[i] && S.lines[i].text) || '';
+        input.blur();
+      }
+    });
+    input.addEventListener('blur', function () { commitAsrInput(input); });
+    ocrCopy.addEventListener('click', function () { copyToClipboard(ocrText.textContent); });
+    asrCopy.addEventListener('click', function () {
+      var l = S.lines[i];
+      copyToClipboard(l ? l.text : '');
+    });
+    origBtn.addEventListener('click', function () {
+      origBox.hidden = !origBox.hidden;
+    });
+    origCopy.addEventListener('click', function () { copyToClipboard(origText.textContent); });
+    useOcr.addEventListener('click', function () { applyOcrToLine(i); });
+
+    return {
+      root: root, no: no, time: time, badges: badges,
+      ocrText: ocrText, input: input, origBtn: origBtn, origBox: origBox,
+      origText: origText, useOcr: useOcr
+    };
+  }
+
+  function updateBlock(ref, i) {
+    var l = S.lines[i] || {};
+    if (ref.root.className !== 'ly-block' + (i === S.curLine ? ' active' : '') +
+      (i === S.playingLine ? ' playing' : '')) {
+      ref.root.className = 'ly-block' + (i === S.curLine ? ' active' : '') +
+        (i === S.playingLine ? ' playing' : '');
+    }
+    ref.no.textContent = String(i + 1);
+    ref.time.textContent = fmtRange(l.start_ms, l.end_ms);
+    renderEditorBadges(ref.badges, l);
+
+    var ocr = l.ocr_text == null ? '' : String(l.ocr_text);
+    ref.ocrText.textContent = ocr || '（无 OCR 文本）';
+    ref.ocrText.title = ocr;
+    var finalText = l.text == null ? '' : String(l.text);
+    /* 用户正在这一行打字时不要覆盖输入框 */
+    if (document.activeElement !== ref.input && ref.input.value !== finalText) {
+      ref.input.value = finalText;
+    }
+
+    var raw = l.asr_raw_text == null ? '' : String(l.asr_raw_text);
+    var showOrig = !!raw && raw !== finalText;
+    ref.origBtn.hidden = !showOrig;
+    if (!showOrig) ref.origBox.hidden = true;
+    ref.origBtn.title = 'ASR 原文：' + raw;
+    ref.origText.textContent = raw;
+
+    var chk = canUseOcr(l);
+    ref.useOcr.disabled = !chk.ok;
+    ref.useOcr.title = chk.ok ? '把 ASR 行文本换成 OCR 文本（保留逐字时间）' : ('不可用：' + chk.reason);
+  }
+
+  function renderStructured() {
+    if (!el.lyricEditor || S.mode !== 'preprocessed') return;
+    var n = S.lines.length;
+    if (lyBlocks.length !== n || el.lyricEditor.children.length !== n) {
+      lyBlocks = [];
+      var frag = document.createDocumentFragment();
+      for (var i = 0; i < n; i++) {
+        var ref = buildBlock(i);
+        lyBlocks.push(ref);
+        frag.appendChild(ref.root);
+      }
+      el.lyricEditor.replaceChildren(frag);
+    }
+    for (var k = 0; k < n; k++) updateBlock(lyBlocks[k], k);
+  }
+
+  function resetStructured() {
+    lyBlocks = [];
+    S.playingLine = -1;
+    if (el.lyricEditor) el.lyricEditor.replaceChildren();
+  }
+
+  /* 新模式的 #editorState：只有 已保存 / 有修改 两个态 */
+  function syncStructuredState() {
+    if (!el.editorState) return;
+    var text = !S.project ? '未载入' : (S.dirty ? '有修改' : '已保存');
+    if (el.editorState.textContent !== text) el.editorState.textContent = text;
+    el.editorState.classList.toggle('warn', text === '有修改');
+    el.editorState.classList.remove('notice');
+    el.editorState.title = text === '有修改'
+      ? '模型有未保存的修改（Ctrl+S 保存）'
+      : (text === '已保存' ? '模型与上次保存一致' : '结构化编辑器');
+  }
+
+  /* 模式切换：新工程显示 #lyricEditor / 隐藏 #draftWrap；legacy 反之。
+   * 新工程不启初稿轮询、不做双区 active/freeze（方案 §5.5/§5.6）。 */
+  function applyModeUI() {
+    var pre = S.mode === 'preprocessed';
+    if (el.draftWrap) el.draftWrap.hidden = pre;
+    if (el.lyricEditor) el.lyricEditor.hidden = !pre;
+    if (el.btnImport) {
+      el.btnImport.disabled = pre;
+      el.btnImport.title = pre
+        ? '新工程以 OCR 对比文件为准，不支持均分导入初稿'
+        : '导入初稿 txt（按音轨时长均分）';
+    }
+    if (pre) {
+      stopDraftPolling();
+      S.draftReady = false;
+      S.draftName = '';
+      S.lastDiskText = null;
+      S.lastKnownHash = '';
+      S.externalNotice = false;
+      S.externalNoticeHash = '';
+      if (el.editorPanel) el.editorPanel.classList.remove('active-zone');
+      if (el.waveWrap) el.waveWrap.classList.remove('active-zone');
+      if (el.editorFileName) {
+        var pn = S.project ? (S.project.name || S.project.id) : '';
+        el.editorFileName.textContent = pn || '—';
+        el.editorFileName.title = '工程：' + (pn || '—') + ' · 两行对照（OCR / ASR）';
+      }
+    } else {
+      resetStructured();
+    }
+    updateDirtyUI();
+  }
+
+  /* ASR 行提交：把输入文本并进模型，逐字时间按 keepModelTiming 保留。
+   * 内容与当前行文本一致时不压撤销栈、不置脏。 */
+  function commitAsrInput(input) {
+    if (!input) return;
+    var i = parseInt(input.getAttribute('data-i'), 10);
+    var l = isFinite(i) ? S.lines[i] : null;
+    if (!l) return;
+    var txt = String(input.value == null ? '' : input.value).replace(/\s+/g, '');
+    var cur = String(l.text == null ? '' : l.text);
+    if (txt === cur) {
+      if (input.value !== cur) input.value = cur;
+      return;
+    }
+    commitEdit(function () {
+      var merged = keepModelTiming(l, txt); /* 扩展字段随 copyLineExtras 保留 */
+      S.lines[i] = merged;
+      return { line: i, word: S.curWord >= 0 ? S.curWord : 0 };
+    });
+  }
+
+  /* 用 OCR 替换：只把 OCR 里的 CJK 字逐个赋给现有 words（char 改、时间原样），
+   * 与后端 _try_replace_aligned 口径一致；OCR 里的非 CJK 字符不参与替换。
+   * flags.replaced 置位；asr_raw_text 不变。 */
+  function applyOcrToLine(i) {
+    var l = S.lines[i];
+    if (!l) return;
+    var chk = canUseOcr(l);
+    if (!chk.ok) { toast('无法用 OCR 替换：' + chk.reason); return; }
+    var cjk = cjkChars(l.ocr_text); /* 长度 == words.length（canUseOcr 已校验） */
+    if (cjk.join('') === String(l.text || '')) {
+      toast('当前文本已经与 OCR 相同');
+      return;
+    }
+    commitEdit(function () {
+      for (var k = 0; k < l.words.length; k++) l.words[k].char = cjk[k];
+      setFlag(l, 'replaced'); /* 只换字，不重排时间 */
+      return { line: i, word: S.curWord >= 0 ? S.curWord : 0 };
+    });
+    toast('已用 OCR 替换本行文本（时间不变）');
+  }
+
+  /* ------------------------- 播放行（方案 §5.3/§5.4） ------------------------- */
+
+  function findPlayingLine(ms) {
+    var best = -1;
+    var bestD = Infinity;
+    for (var i = 0; i < S.lines.length; i++) {
+      var l = S.lines[i];
+      var s = Number(l.start_ms) || 0;
+      var e = Number(l.end_ms) || 0;
+      if (e < s) e = s;
+      if (ms >= s && ms <= e) return i;
+      var d = ms < s ? (s - ms) : (ms - e);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+
+  function setPlayingClassOn(container, sel, prev, next) {
+    if (!container) return;
+    if (prev >= 0) {
+      var old = container.querySelector(sel + '[data-i="' + prev + '"]');
+      if (old) old.classList.remove('playing');
+    }
+    if (next >= 0) {
+      var now = container.querySelector(sel + '[data-i="' + next + '"]');
+      if (now) now.classList.add('playing');
+    }
+  }
+
+  /* 播放行只在变化时更新 class/滚动；输入框聚焦时只更新 class，不滚动。 */
+  function updatePlayingLine(ms) {
+    if (S.mode !== 'preprocessed') return;
+    var idx = S.lines.length ? findPlayingLine(Math.max(0, Math.round(ms || 0))) : -1;
+    if (idx === S.playingLine) return;
+    var prev = S.playingLine;
+    S.playingLine = idx;
+    setPlayingClassOn(el.lineList, '.line-item', prev, idx);
+    setPlayingClassOn(el.lyricEditor, '.ly-block', prev, idx);
+    if (idx < 0) return;
+    var ae = document.activeElement;
+    var typing = !!(ae && el.lyricEditor && el.lyricEditor.contains(ae) &&
+      /^(INPUT|TEXTAREA)$/.test(ae.tagName || ''));
+    if (typing) return;
+    var block = el.lyricEditor ? el.lyricEditor.querySelector('.ly-block[data-i="' + idx + '"]') : null;
+    if (block && block.scrollIntoView) block.scrollIntoView({ block: 'nearest' });
+    var row = el.lineList ? el.lineList.querySelector('.line-item[data-i="' + idx + '"]') : null;
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  /* ------------------------------- 保存（方案 §5.5） ------------------------------- */
+
+  /* 保存响应回灌：doc = v2 文档（normalize 后的权威版本）。 */
+  function applySavedDoc(doc) {
+    if (!doc) { S.dirty = false; updateDirtyUI(); return; }
+    if (doc.version != null) S.docVersion = Number(doc.version) || S.docVersion;
+    S.meta = Object.assign({ title: '', artist: '', offset_ms: 0 }, doc.meta || {});
+    S.offsetApplied = Number(S.meta.offset_ms) || 0;
+    var list = doc.lines || [];
+    var model = [];
+    for (var i = 0; i < list.length; i++) model.push(normLine(list[i]));
+    S.lines = model;
+    S.dirty = false;
+    if (!S.lines.length) {
+      S.curLine = -1;
+      S.curWord = -1;
+      S.playingLine = -1;
+    } else {
+      S.curLine = clamp(S.curLine, 0, S.lines.length - 1);
+      var l = S.lines[S.curLine];
+      var maxW = l.words && l.words.length ? l.words.length - 1 : 0;
+      S.curWord = S.curWord < 0 ? -1 : clamp(S.curWord, 0, maxW);
+    }
+    S.playingLine = -1;
+    refresh(true);
+    updatePlayingLine(S.playhead);
+    updateDirtyUI();
+  }
+
+  /* 新工程唯一保存入口：#btnSync / #btnEditorSync / Ctrl+S 都走这里。
+   * 1) 先提交当前聚焦的 ASR 输入框（blur 触发 commitAsrInput）；
+   * 2) 记下修订号（S.rev）后 POST /lyrics/save；
+   * 3) 响应回来时若期间又改过（rev 变了），不回灌、不清脏，保留内存模型。 */
+  function saveAll() {
+    if (!S.project) return Promise.resolve(false);
+    if (S.mode !== 'preprocessed') return syncWave(true);
+    if (S.savingAll) return S.savingAll;
+    var ae = document.activeElement;
+    if (ae && el.lyricEditor && el.lyricEditor.contains(ae) &&
+      ae.classList && ae.classList.contains('ly-input')) {
+      try { ae.blur(); } catch (e) { /* ignore */ }
+    }
+    var id = S.project.id;
+    var rev = S.rev; /* 本次请求对应的模型版本 */
+    setStatus('保存中…');
+    S.savingAll = Api.savePreprocessed(id, buildDoc()).then(function (res) {
+      if (!S.project || S.project.id !== id) return false;
+      if (S.rev !== rev) {
+        /* 保存在途期间又有新修改：磁盘已是旧版本，内存模型更新。
+         * 不能整体回灌（会丢新编辑），保持脏状态让用户再保存一次。 */
+        setStatus('已保存，但保存期间有新修改，请再保存一次', true);
+        toast('保存成功，但保存期间有新修改，请再保存一次');
+        return false;
+      }
+      var doc = (res && res.doc) ? res.doc : res;
+      applySavedDoc(doc);
+      var extra = res && res.qrc_name ? ('QRC：' + res.qrc_name) : 'lyrics.json 与 QRC 已保存';
+      setStatus('已保存', false, extra);
+      toast('已保存');
+      return true;
+    }).catch(function (e) {
+      setStatus('保存失败：' + e.message, true);
+      toast('保存失败：' + e.message);
+      return false;
+    }).finally(function () {
+      S.savingAll = null;
+    });
+    return S.savingAll;
   }
 
   /* 右侧面板改为歌词文件编辑器（#editorPanel / #draftEditor，批 2 可编辑）。
@@ -318,7 +862,6 @@
     if (el.btnDelWord) el.btnDelWord.disabled = !hasWord;
     /* 本行波形：语义是"缩放到选中字所在行"，没选中字就灰着（Q6） */
     if (el.btnZoomLine) el.btnZoomLine.disabled = !hasWord;
-    if (el.btnFillGaps) el.btnFillGaps.disabled = !S.lines.length;
     updateDirtyUI(); /* 含 #editorState 角标与双区高亮 */
   }
 
@@ -767,12 +1310,12 @@
   /* 配对行 timeTouched == false：保留内存时间（含未同步的拖动），只按规则换文本。
    * 同字数 → 按位替换字、时间全保留；字数不同 → realignWords（公共前后缀保留）。 */
   function keepModelTiming(old, newText) {
-    var out = {
+    var out = copyLineExtras({
       start_ms: old.start_ms,
       end_ms: old.end_ms,
       text: old.text,
       words: copyWords(old.words)
-    };
+    }, old);
     if (!out.words.length) { /* 本就是"待对齐"行：文本换掉，仍无字 */
       out.text = newText;
       return out;
@@ -1005,12 +1548,20 @@
   }
 
   function splitLine() {
+    if (S.mode === 'preprocessed') {
+      toast('新工程暂不支持拆行（会丢失 OCR/ASR 对照字段）');
+      return;
+    }
     if (!commitEdit(function () { return opSplitLine(S.curWord); })) {
       toast(S.curWord <= 0 ? '本行首字无法拆行（会把整行拆空）' : '无法拆行');
     }
   }
 
   function mergeNextLine() {
+    if (S.mode === 'preprocessed') {
+      toast('新工程暂不支持并（会丢失 OCR/ASR 对照字段）');
+      return;
+    }
     if (!commitEdit(opMergeNext)) {
       var nx = S.lines[S.curLine + 1];
       toast(nx && (!nx.words || !nx.words.length) && nx.text
@@ -1020,6 +1571,10 @@
   }
 
   function mergePrevLine() {
+    if (S.mode === 'preprocessed') {
+      toast('新工程暂不支持并（会丢失 OCR/ASR 对照字段）');
+      return;
+    }
     if (!commitEdit(opMergePrev)) {
       var pv = S.curLine > 0 ? S.lines[S.curLine - 1] : null;
       var isPending = function (ln) { return ln && (!ln.words || !ln.words.length) && ln.text; };
@@ -1176,48 +1731,6 @@
     });
   }
 
-  /* -------------------------- 一键匹配时间（方案 §3） -------------------------- */
-
-  /* 只补"句内真空隙"：逐行逐相邻字对，cur.end < nxt.start 且 nxt.start-1 > cur.start
-   * （补完仍是正时长）时把 cur.end 拉到 nxt.start-1。
-   * 重叠 / 贴合 / 已 1ms 贴合 / 退化数据（nxt.start-1 <= cur.start）一律不动；
-   * 末字不动（行 end = 末字 end 不变），行与行之间的空隙不碰。
-   * 走 commitEdit：整次补隙 = 一个撤销步。 */
-  function fillGaps() {
-    if (!S.lines.length) { toast('未发现句内空隙'); return; }
-    var keepLine = S.curLine;
-    var keepWord = S.curWord;
-    var fixed = 0;
-    var ok = commitEdit(function () {
-      for (var i = 0; i < S.lines.length; i++) {
-        var ws = S.lines[i].words || [];
-        for (var k = 0; k < ws.length - 1; k++) {
-          var cur = ws[k];
-          var nxt = ws[k + 1];
-          if (cur.end_ms < nxt.start_ms && nxt.start_ms - 1 > cur.start_ms) {
-            /* 已 1ms 贴合（end 恰好 = next.start-1）：值不变，不计入 fixed，
-             * 避免空改动压撤销栈/报"已消除 N 处" */
-            if (cur.end_ms !== nxt.start_ms - 1) {
-              cur.end_ms = nxt.start_ms - 1;
-              fixed++;
-            }
-          }
-        }
-      }
-      if (!fixed) return null; /* 无改动：commitEdit 不压撤销栈、不置脏 */
-      return { line: Math.max(0, keepLine), word: Math.max(0, keepWord) };
-    });
-    if (!fixed || !ok) { toast('未发现句内空隙'); return; }
-    /* 补隙不改选中态与播放头：commitEdit 会把"未选中"(-1)夹到 0，这里还原；
-     * 恢复用提交前坐标，行被清理时可能错位，clamp 兜底 */
-    S.curLine = S.lines.length ? clamp(keepLine, 0, S.lines.length - 1) : -1;
-    var kl = S.curLine >= 0 ? S.lines[S.curLine] : null;
-    var maxW = kl && kl.words && kl.words.length ? kl.words.length - 1 : 0;
-    S.curWord = keepWord < 0 ? -1 : clamp(keepWord, 0, maxW);
-    refresh(true);
-    toast('已消除 ' + fixed + ' 处句内空隙');
-  }
-
   /* ---------------------------- 播放控制 ---------------------------- */
 
   function seekTo(ms, seekAudio) {
@@ -1234,6 +1747,7 @@
     el.timeCur.textContent = fmtTime(v);
     if (view) view.setPlayhead(v);
     if (bar) bar.draw();
+    updatePlayingLine(v);
     syncVideo(true);
   }
 
@@ -1256,6 +1770,7 @@
     el.timeCur.textContent = fmtTime(S.playhead);
     if (view) view.setPlayhead(S.playhead);
     if (bar) bar.draw();
+    updatePlayingLine(S.playhead);
     syncVideo(false);
   }
 
@@ -1481,6 +1996,14 @@
   function applyLyrics(res) {
     res = res || {};
     closeWordEditor();
+    /* 模式回退判定（方案 §5.6）：优先用项目列表 / 上传响应给的 mode；
+     * 缺失时看文档 version：>= 2 → 预处理，否则 legacy。 */
+    S.docVersion = Number(res.version) || 1;
+    if (!S.modeResolved) {
+      S.mode = S.docVersion >= 2 ? 'preprocessed' : 'legacy';
+      S.modeResolved = true;
+    }
+    applyModeUI();
     S.meta = Object.assign({ title: '', artist: '', offset_ms: 0 }, res.meta || {});
     S.offsetApplied = Number(S.meta.offset_ms) || 0;
     var list = res.lines || [];
@@ -1490,6 +2013,7 @@
     S.curWord = -1; /* 打开项目默认不选中字：点击波形只移播放轴 */
     S.selection = null;
     S.playRange = null;
+    S.playingLine = -1;
     S.undo = [];
     S.redo = [];
     S.dirty = false;
@@ -1503,6 +2027,11 @@
 
   function importRawText(text) {
     if (!S.project) return Promise.resolve();
+    /* 新工程以 lyrics_ocr.txt + v2 为准，不支持"均分导入初稿"（会丢 OCR/ASR 对照） */
+    if (S.mode === 'preprocessed') {
+      toast('新工程不支持导入初稿；请重新导入 OCR 对比文件');
+      return Promise.resolve(false);
+    }
     var id = S.project.id;
     /* 这条链要等 waitDuration（时长未知最长 10s），期间完全可能切工程：
      * 每一步都要拿请求时的工程 id 复核，否则 A 的初稿会被均分导入到 B */
@@ -1992,10 +2521,25 @@
   }
 
   function buildDoc() {
-    for (var i = 0; i < S.lines.length; i++) recomputeLine(S.lines[i]);
+    var i;
     var now = new Date();
     var stamp = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate()) +
       'T' + two(now.getHours()) + ':' + two(now.getMinutes()) + ':' + two(now.getSeconds());
+    /* 新工程：v2 文档。行字段（words/text/start/end + ocr/asr 扩展字段）原样带上，
+     * words 重算、text 由 words 拼接、行 end = 末字 end（方案 §5.5 / §3.2）。 */
+    if (S.mode === 'preprocessed') {
+      for (i = 0; i < S.lines.length; i++) {
+        if (S.lines[i].words && S.lines[i].words.length) reflowLine(S.lines[i]);
+      }
+      var meta = Object.assign({}, S.meta);
+      meta.title = S.meta.title || '';
+      meta.artist = S.meta.artist || '';
+      meta.offset_ms = S.offsetApplied || 0;
+      meta.updated_at = stamp;
+      return { version: 2, meta: meta, lines: S.lines };
+    }
+    /* legacy：口径与旧版完全一致（version 1、recomputeLine、固定 meta 字段） */
+    for (i = 0; i < S.lines.length; i++) recomputeLine(S.lines[i]);
     return {
       version: 1,
       meta: {
@@ -2067,6 +2611,8 @@
    * opts.textSynced：本次同步已消费文本区内容（编辑框回显 resp.text）。 */
   function syncWave(advance, auto, opts) {
     if (!S.project) return Promise.resolve(false);
+    /* 新模式不写初稿 txt：任何旧入口都收敛到 saveAll */
+    if (S.mode === 'preprocessed') return saveAll();
     if (!S.draftReady) {
       /* 无初稿工程（如纯文本导入）：回退旧 PUT /lyrics 保存（仅写 lyrics.json），
        * 保住"改完能存盘"；编辑器保持禁用，无 txt 可写回 */
@@ -2149,6 +2695,7 @@
    * 解析失败 / 落盘失败 → 明确报错、不更新基线。 */
   function syncEditor(auto) {
     if (!S.project) return Promise.resolve(false);
+    if (S.mode === 'preprocessed') return saveAll();
     if (!S.draftReady) {
       toast('工程内无初稿 txt，无法保存修改');
       return Promise.resolve(false);
@@ -2178,6 +2725,8 @@
   /* 双区激活（D5/D6）：离开区脏 → 先自动同步（toast），成功才切换；
    * 失败保持原激活区并报错。 */
   function activateZone(zone) {
+    /* 新模式没有双区概念：不切 active/freeze、不自动同步（方案 §5.5） */
+    if (S.mode === 'preprocessed') return Promise.resolve(true);
     if (zone !== 'wave' && zone !== 'editor') return Promise.resolve(false);
     if (zone === S.activeZone) {
       updateDirtyUI();
@@ -2206,6 +2755,7 @@
 
   /* 切工程前把脏区落盘（文本区优先：先合并文本再整模型写盘，避免互相覆盖） */
   function flushZones() {
+    if (S.mode === 'preprocessed') return S.dirty ? saveAll() : Promise.resolve(true);
     if (editorIsDirty()) return syncEditor(false);
     if (S.dirty) return syncWave(false);
     return Promise.resolve(true);
@@ -2264,14 +2814,39 @@
     el.video.src = Api.videoUrl(p.id);
     el.player.src = Api.audioUrl(p.id, S.track);
     el.player.load();
+    /* 模式：项目列表 / 上传响应优先；都没有则先按 legacy 打开，
+     * /lyrics 回来时若 version >= 2 再切到 preprocessed（方案 §5.6）。 */
+    var mode = p.mode || S.pendingMode || null;
+    S.pendingMode = null;
+    S.modeResolved = !!mode;
+    S.mode = mode === 'preprocessed' ? 'preprocessed' : 'legacy';
+    S.docVersion = S.mode === 'preprocessed' ? 2 : 1;
+    S.playingLine = -1;
+    resetStructured();
     resetEditor();
+    applyModeUI();
     el.saveState.classList.remove('err');
     updateDirtyUI();
     setLoopChip();
     setStatus('载入…');
     refresh(true);
     updateScroll();
-    return Promise.all([loadPeaks(S.track), loadLyrics(), loadDraft()]).then(function () {
+    var peakP = loadPeaks(S.track);
+    if (S.modeResolved) {
+      /* 模式已知：legacy 保持原来的并行加载（peaks / lyrics / draft 同时发），
+       * 新工程不碰 draft（方案 §5.6）。 */
+      var jobs = [peakP, loadLyrics()];
+      if (S.mode !== 'preprocessed') jobs.push(loadDraft());
+      return Promise.all(jobs).then(function () {
+        if (view) view.fit();
+      });
+    }
+    /* 模式未知：先看 /lyrics（version >= 2 会切到 preprocessed），再决定是否拉 draft */
+    return peakP.then(function () {
+      return loadLyrics();
+    }).then(function () {
+      if (S.mode !== 'preprocessed') return loadDraft();
+    }).then(function () {
       if (view) view.fit();
     });
   }
@@ -2291,7 +2866,15 @@
       (function (p) {
         var b = document.createElement('button');
         b.className = 'start-item';
-        b.textContent = (p.name || p.id) + (p.duration_ms ? '  ·  ' + fmtDur(p.duration_ms) : '');
+        b.appendChild(document.createTextNode((p.name || p.id) + (p.duration_ms ? '  ·  ' + fmtDur(p.duration_ms) : '')));
+        /* 模式角标（方案 §5.1）：预处理 / 旧工程 */
+        if (p.mode) {
+          var tag = document.createElement('span');
+          var pre = p.mode === 'preprocessed';
+          tag.className = 'start-item-badge ' + (pre ? 'b-pre' : 'b-legacy');
+          tag.textContent = pre ? '预处理' : '旧工程';
+          b.appendChild(tag);
+        }
         b.addEventListener('click', function () { enterProject(p.id); });
         el.startList.appendChild(b);
       })(S.projects[i]);
@@ -2302,25 +2885,25 @@
     el.startMask.classList.add('hidden');
     return selectProject(id);
   }
-
   function startUpload() {
     var vf = el.startVideo.files && el.startVideo.files[0];
     var lf = el.startLyric.files && el.startLyric.files[0];
     if (!vf) { el.startStatus.textContent = '先选择视频文件'; return; }
-    if (!lf) { el.startStatus.textContent = '先选择歌词 txt'; return; }
-    var fd = new FormData();
-    fd.append('video', vf);
-    fd.append('lyric', lf);
-    var name = (el.startName.value || '').trim();
-    if (name) fd.append('name', name);
+    if (!lf) { el.startStatus.textContent = '先选择 OCR 对比文件（[字幕]+[语音]）'; return; }
+    /* 文件字段名 ocr（旧后端仍兼容 lyric，但新前端只发 ocr） */
+    var fd = Api.buildUploadForm(vf, lf, el.startName.value);
     el.btnStartUpload.disabled = true;
     el.startStatus.textContent = '上传中…';
     Api.uploadWithProgress(fd, function (pct) {
       el.startStatus.textContent = pct == null ? '上传中…' : ('上传中 ' + pct + '%');
     }).then(function (res) {
+      /* 上传响应带了 mode：列表尚未刷新时也按它进入对应模式 */
+      S.pendingMode = res && res.mode ? res.mode : null;
       return Api.projects().then(function (list) {
         fillProjects(list);
-        toast('素材已导入');
+        var pp = res && res.preprocess;
+        toast(pp ? ('预处理完成：' + pp.ocr_lines + ' 条字幕 / ' + pp.asr_tokens + ' 个语音 token / ' +
+          pp.replaced + ' 处替换') : '素材已导入');
         return enterProject(res.id);
       });
     }).catch(function (e) {
@@ -2445,6 +3028,17 @@
 
   function exportQrc() {
     if (!S.project) return;
+    /* 新工程：/lyrics/export 读磁盘 _qrc.txt。有未保存修改时先保存，
+     * 保存成功（且期间没有新修改）才下载，避免导出旧版本；
+     * 下载名仍由 Content-Disposition 决定（方案 §3.3）。 */
+    if (S.mode === 'preprocessed') {
+      if (!S.dirty) { triggerExport(); return; }
+      saveAll().then(function (ok) {
+        if (ok) triggerExport();
+        else toast('保存未完成，已取消导出');
+      });
+      return;
+    }
     var issues = scanExportIssues();
     if (issues.message && !window.confirm(issues.message)) {
       toast('已取消导出');
@@ -2468,9 +3062,13 @@
     var k = key.length === 1 ? key.toLowerCase() : key;
     var isEnter = key === 'Enter' || code === 'NumpadEnter';
 
-    /* 输入框内也生效的三条 */
-    /* Ctrl+S = #btnSync 的等价入口（波形区同步；干净时只跳下一行开头） */
-    if (ctrl && k === 's') { e.preventDefault(); syncWave(true); return; }
+    /* Ctrl+S = 保存。新模式两个按钮与快捷键统一走 saveAll（方案 §5.5）；
+     * legacy 仍是波形区同步（干净时只跳下一行开头）。 */
+    if (ctrl && k === 's') {
+      e.preventDefault();
+      if (S.mode === 'preprocessed') saveAll(); else syncWave(true);
+      return;
+    }
     if (ctrl && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (ctrl && k === 'y') { e.preventDefault(); redo(); return; }
 
@@ -2521,7 +3119,7 @@
 
   function cacheEls() {
     var ids = [
-      'projSel', 'btnImport', 'importFile', 'btnFillGaps', 'btnExport', 'saveState',
+      'projSel', 'btnImport', 'importFile', 'btnExport', 'saveState',
       'trackSel', 'zoomFit', 'video', 'player',
       'waveWrap', 'waveCanvas', 'wordWrap', 'wordCanvas',
       'lineList', 'lineCount',
@@ -2530,6 +3128,7 @@
       'editorPanel', 'editorFileName', 'editorState', 'btnEditorSync', 'draftEditor',
       'draftWrap', 'draftHl', 'draftMirror', 'draftCaret',
       'draftGutter', 'draftGutterInner', 'draftGrid', 'draftGridInner',
+      'lyricEditor',
       'wordEdit', 'btnZoomLine',
       'btnPlay', 'timeCur', 'timeTotal', 'speedSel', 'loopChip', 'btnLoopClear',
       'startMask', 'startVideo', 'startLyric', 'startName', 'btnStartUpload', 'startStatus', 'startList'
@@ -2592,7 +3191,13 @@
       setStatus('音频加载失败（音轨 ' + (S.track + 1) + '）', true);
       toast('音频加载失败，换条音轨或稍后重试');
     });
-    el.btnImport.addEventListener('click', function () { el.importFile.click(); });
+    el.btnImport.addEventListener('click', function () {
+      if (S.mode === 'preprocessed') {
+        toast('新工程不支持导入初稿；请重新导入 OCR 对比文件');
+        return;
+      }
+      el.importFile.click();
+    });
     el.importFile.addEventListener('change', function (e) {
       var f = e.target.files && e.target.files[0];
       e.target.value = '';
@@ -2606,7 +3211,6 @@
       };
       reader.readAsText(f, 'utf-8');
     });
-    el.btnFillGaps.addEventListener('click', fillGaps);
     el.btnExport.addEventListener('click', exportQrc);
     el.zoomFit.addEventListener('click', function () { if (view) view.fit(); });
     el.btnZoomLine.addEventListener('click', zoomToLine);
@@ -2626,9 +3230,12 @@
    * #btnAddWord/#btnDelWord = 现有 opInsertWord/opDeleteWord，作用于当前选中字，无选中时禁用。
    * 编辑器面板的 #btnEditorSync = 文本区同步（先合并编辑框文本再落盘）。 */
   function bindWaveTools() {
-    el.btnSync.addEventListener('click', function () { syncWave(true); });
+    el.btnSync.addEventListener('click', function () {
+      if (S.mode === 'preprocessed') saveAll(); else syncWave(true);
+    });
     if (el.btnEditorSync) {
       el.btnEditorSync.addEventListener('click', function () {
+        if (S.mode === 'preprocessed') { saveAll(); return; }
         /* D11：外部已修改提示态下手工保存先确认（保存将以此处内容为准）。
          * 切区/切工程的自动同步不弹确认（DESIGN §4.8.2「静默取舍」）。 */
         if (S.externalNotice &&
@@ -2820,6 +3427,40 @@
     else if (S.draftReady) startDraftPolling();
     return S.pollEnabled;
   };
+  /* 结构化编辑器状态（新模式）：供手工/自动化断言（只读） */
+  window.__structuredState = function () {
+    var blocks = el.lyricEditor ? Array.prototype.slice.call(el.lyricEditor.querySelectorAll('.ly-block')) : [];
+    return {
+      mode: S.mode,
+      docVersion: S.docVersion,
+      modeResolved: !!S.modeResolved,
+      dirty: !!S.dirty,
+      playingLine: S.playingLine,
+      editorState: el.editorState ? el.editorState.textContent : '',
+      btnSyncDisabled: el.btnSync ? !!el.btnSync.disabled : null,
+      btnEditorSyncDisabled: el.btnEditorSync ? !!el.btnEditorSync.disabled : null,
+      blocks: blocks.length,
+      rows: blocks.map(function (b) {
+        var input = b.querySelector('.ly-input');
+        var ocr = b.querySelector('.ly-ocr-text');
+        var use = b.querySelector('.ly-use-ocr');
+        var badges = Array.prototype.slice.call(b.querySelectorAll('.ly-badge')).map(function (x) {
+          return x.textContent;
+        });
+        return {
+          no: (b.querySelector('.ly-no') || {}).textContent || '',
+          time: (b.querySelector('.ly-time') || {}).textContent || '',
+          ocr: ocr ? ocr.textContent : '',
+          input: input ? input.value : '',
+          badges: badges,
+          useOcrDisabled: use ? !!use.disabled : null,
+          className: b.className
+        };
+      })
+    };
+  };
+  window.__saveAll = function () { return saveAll(); };
+
   /* 合并引擎纯函数出口（批 2）：用 Node 沙箱可直接断言 §5 全边界。 */
   window.__mergeTest = {
     parseDraftText: parseDraftText,
@@ -2848,7 +3489,7 @@
     bindZoneSwitch();
     bindMedia();
     applyRate(); /* 启动即应用 footer 的默认倍速（0.5） */
-    renderPanel(); /* 初始态：无工程 → 编辑器"未载入"、添字/删字/一键匹配禁用 */
+    renderPanel(); /* 初始态：无工程 → 编辑器"未载入"、添字/删字禁用 */
     el.btnStartUpload.addEventListener('click', startUpload);
     document.addEventListener('keydown', onKeyDown);
     updateScroll();

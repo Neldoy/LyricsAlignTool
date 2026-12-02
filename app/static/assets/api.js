@@ -46,6 +46,16 @@
     projects: function () {
       return getJSON('/api/projects');
     },
+    /* 启动页上传表单：文件字段名用 `ocr`（后端新契约，见方案 §4.2）；
+     * 旧字段 `lyric` 后端仍兼容，但新前端统一发 `ocr`，避免后端把 *_ocr.txt 当纯文本均分。 */
+    buildUploadForm: function (videoFile, textFile, name) {
+      var fd = new FormData();
+      fd.append('video', videoFile);
+      fd.append('ocr', textFile);
+      var n = String(name == null ? '' : name).trim();
+      if (n) fd.append('name', n);
+      return fd;
+    },
     /* 带上传进度（大视频要等很久，需要百分比反馈）；onProgress(0..100 或 null) */
     uploadWithProgress: function (formData, onProgress) {
       return new Promise(function (resolve, reject) {
@@ -69,6 +79,12 @@
     },
     saveLyrics: function (id, payload) {
       return sendJSON('PUT', base(id) + '/lyrics', payload);
+    },
+    /* 新工程（v2 预处理）统一保存入口：body = v2 文档，
+     * 后端 normalize → 写 lyrics.json → 重生成 _qrc.txt，回 {doc, qrc_name, first_ms}。
+     * legacy 工程仍走 saveLyrics / syncLyrics，行为不变。 */
+    savePreprocessed: function (id, doc) {
+      return sendJSON('POST', base(id) + '/lyrics/save', doc);
     },
     /* 初稿快照 {name, text, hash, mtime_ns}；工程无初稿时 404 */
     draft: function (id) {

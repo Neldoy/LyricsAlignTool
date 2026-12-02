@@ -26,8 +26,10 @@ DRAFT_PREFIX = lyrics_format.LYRICS_PREFIX          # "lyrics_qrc_"
 JSON_NAME = "lyrics.json"
 EXPORT_NAME = "lyrics.txt"
 RAW_NAME = "lyrics_raw.txt"
+OCR_NAME = "lyrics_ocr.txt"                           # 预处理工程原始对比文件（只读输入）
 CACHE_DIR = ".cache"
 BACKUP_SUFFIX = ".backup"                             # 初稿写回前的备份后缀（只建一次）
+PLACEHOLDER_CHAR = "？"                                # 预处理合成的占位字（不是 ASR 文本）
 
 # 行：[起,长]...   字：文本(起,长) —— 与 lyrics_format 口径一致
 _LINE_RE = re.compile(r"^\[(\d+),(\d+)\](.*)$")
@@ -136,19 +138,28 @@ def find_video(proj: str) -> str | None:
 
 
 def find_lyric_draft(proj: str) -> str | None:
-    """初稿：优先 lyrics_qrc_<ms>.txt，其次任意 txt（排除本工具产物）。"""
+    """初稿：优先 lyrics_qrc_<ms>.txt，其次任意 txt（排除本工具产物）。
+
+    只有确认是 preprocessed 工程时才排除 `<输入名>_<首字ms>_qrc.txt`；
+    legacy 工程允许任意 txt 兜底（现网初稿可能就叫 `<x>_14560_qrc.txt`）。
+    `lyrics_ocr.txt` 在任何模式下都排除。
+    """
+    pre = is_preprocessed(proj)
     qrc = []
     other = []
     for name in _list_files(proj):
         full = os.path.join(proj, name)
         if not os.path.isfile(full) or not name.lower().endswith(".txt"):
             continue
-        if name in (EXPORT_NAME, RAW_NAME):
+        if name in (EXPORT_NAME, RAW_NAME, OCR_NAME) or name.endswith(BACKUP_SUFFIX):
             continue
         if name.startswith(DRAFT_PREFIX) and lyrics_format.parse_lyrics_ms(name) is not None:
             qrc.append(name)
-        else:
-            other.append(name)
+            continue
+        # 预处理工程的交付文件不是初稿；legacy 工程仍按普通 txt 兜底
+        if pre and name.endswith("_qrc.txt"):
+            continue
+        other.append(name)
     if qrc:
         # 名字里带首字毫秒，按毫秒排序更接近时间顺序
         qrc.sort(key=lambda n: lyrics_format.parse_lyrics_ms(n) or 0)
@@ -235,9 +246,56 @@ def parse_lyrics_text(text: str, title_fallback: str = "") -> dict:
 # ---------------------------------------------------------------- 规范化 / 读写
 
 
+_EXT_KEYS = ("ocr_text", "asr_raw_text", "ocr_start_ms", "ocr_end_ms",
+             "kind", "aligned", "flags")
+
+
+def _doc_version(doc: dict) -> int:
+    """读 version：>=2 视为 v2，其余（含缺失/坏值）一律 1，不悄悄升级 legacy。"""
+    try:
+        value = int((doc or {}).get("version") or 1)
+    except (TypeError, ValueError):
+        value = 1
+    return 2 if value >= 2 else 1
+
+
+def _opt_ms(value):
+    """可空毫秒：None 保持 None，其余取整并 clamp 到 >=0。"""
+    if value is None:
+        return None
+    return max(0, _as_int(value))
+
+
+def _norm_flags(value) -> list:
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value if str(item)]
+    return []
+
+
+def _line_ext(ln: dict) -> dict:
+    """行级 v2 扩展字段（normalize 用）。"""
+    return {
+        "ocr_text": str(ln.get("ocr_text") or ""),
+        "asr_raw_text": str(ln.get("asr_raw_text") or ""),
+        "ocr_start_ms": _opt_ms(ln.get("ocr_start_ms")),
+        "ocr_end_ms": _opt_ms(ln.get("ocr_end_ms")),
+        "kind": str(ln.get("kind") or ""),
+        "aligned": bool(ln.get("aligned")),
+        "flags": _norm_flags(ln.get("flags")),
+    }
+
+
 def normalize(doc: dict) -> dict:
-    """规范化：毫秒取整、行 end 重算为末字 end、补齐 text，写 updated_at。"""
-    meta_in = (doc or {}).get("meta") or {}
+    """规范化：毫秒取整、行 end 重算为末字 end、补齐 text，写 updated_at。
+
+    `version` 原样保留（v1 输出 1、v2 输出 2，不把 legacy 悄悄升级）；
+    v2 额外保留 meta.source / meta.ocr_filename 与行级扩展字段。
+    """
+    doc = doc or {}
+    version = _doc_version(doc)
+    meta_in = doc.get("meta") or {}
     meta = {
         "title": str(meta_in.get("title") or ""),
         "artist": str(meta_in.get("artist") or ""),
@@ -247,9 +305,16 @@ def normalize(doc: dict) -> dict:
     album = meta_in.get("album")
     if album not in (None, ""):
         meta["album"] = str(album)
+    if version >= 2:
+        meta["source"] = str(meta_in.get("source") or "ocr+asr")
+        if not meta.get("album"):
+            meta["album"] = "未知专辑"
+        ocr_filename = meta_in.get("ocr_filename")
+        if ocr_filename not in (None, ""):
+            meta["ocr_filename"] = str(ocr_filename)
 
     out_lines = []
-    for ln in (doc or {}).get("lines") or []:
+    for ln in doc.get("lines") or []:
         if not isinstance(ln, dict):
             continue
         words = []
@@ -268,13 +333,17 @@ def normalize(doc: dict) -> dict:
         text_line = str(ln.get("text") or "")
         if words:
             end = words[-1]["end_ms"]           # 行 end = 末字 end（契约）
-            if not text_line:
+            if version >= 2:
+                text_line = "".join(w["char"] for w in words)  # v2：text 恒由 words 重算
+            elif not text_line:
                 text_line = "".join(w["char"] for w in words)
-        out_lines.append(
-            {"start_ms": start, "end_ms": end, "text": text_line, "words": words}
-        )
+        out = {"start_ms": start, "end_ms": end, "text": text_line, "words": words}
+        # v2 行必带扩展字段；v1 行仅当本来就带才保留（legacy 字节口径不变）
+        if version >= 2 or any(key in ln for key in _EXT_KEYS):
+            out.update(_line_ext(ln))
+        out_lines.append(out)
 
-    return {"version": 1, "meta": meta, "lines": out_lines}
+    return {"version": version, "meta": meta, "lines": out_lines}
 
 
 def read_json_doc(path: str) -> dict:
@@ -437,6 +506,120 @@ def write_export(proj: str, text: str) -> tuple:
     return target, backup
 
 
+# ---------------------------------------------------------------- 预处理工程（v2）
+
+
+def is_placeholder_line(line: dict) -> bool:
+    """无语音占位行：kind=placeholder 且 words 仍是单个合成 `？`。"""
+    if not isinstance(line, dict) or line.get("kind") != "placeholder":
+        return False
+    words = line.get("words") or []
+    return (
+        len(words) == 1
+        and isinstance(words[0], dict)
+        and str(words[0].get("char") or "") == PLACEHOLDER_CHAR
+    )
+
+
+def first_token_ms(doc: dict) -> int:
+    """最终模型里第一个非 `？` token 的 start_ms；没有真实 token 时 0。"""
+    for line in doc.get("lines") or []:
+        for word in line.get("words") or []:
+            if isinstance(word, dict) and str(word.get("char") or "") != PLACEHOLDER_CHAR:
+                return max(0, _as_int(word.get("start_ms")))
+    return 0
+
+
+def _qrc_base(ocr_filename) -> str:
+    """输入名 -> 交付文件名 base：去扩展名，再去掉最后一个 `_ocr`。"""
+    name = os.path.basename(str(ocr_filename or ""))
+    stem = os.path.splitext(name)[0]
+    if stem.endswith("_ocr"):
+        stem = stem[:-4]
+    elif "_ocr" in stem:
+        idx = stem.rfind("_ocr")
+        stem = stem[:idx] + stem[idx + 4:]
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", stem).strip(" .")
+    return stem[:120] or "lyrics"
+
+
+def qrc_filename(doc: dict) -> str:
+    """预处理工程交付文件名：`<base>_<首字ms>_qrc.txt`。"""
+    meta = doc.get("meta") or {}
+    return f"{_qrc_base(meta.get('ocr_filename'))}_{first_token_ms(doc)}_qrc.txt"
+
+
+def _qrc_copy(doc: dict) -> dict:
+    """导出用副本：过滤占位行，标题固定“未知”，不改动入参。"""
+    meta = dict(doc.get("meta") or {})
+    meta["title"] = "未知"
+    meta["artist"] = ""
+    if not meta.get("album"):
+        meta["album"] = "未知专辑"
+    lines = [ln for ln in (doc.get("lines") or []) if not is_placeholder_line(ln)]
+    return {"version": doc.get("version", 1), "meta": meta, "lines": lines}
+
+
+def qrc_text(doc: dict) -> str:
+    """生成/导出共用的 QRC 序列化入口（过滤占位行 + `[ti:未知]`）。"""
+    return lyrics_format.lyrics_to_qrc(_qrc_copy(doc))
+
+
+def _remove_old_generated_qrc(proj: str, base: str, keep: str) -> None:
+    """只删本工具生成的 `^<base>_\\d+_qrc\\.txt$`，绝不碰 legacy 初稿。"""
+    pattern = re.compile("^" + re.escape(base) + r"_\d+_qrc\.txt$")
+    for name in _list_files(proj):
+        if name == keep or not pattern.match(name):
+            continue
+        full = os.path.join(proj, name)
+        if not os.path.isfile(full):
+            continue
+        try:
+            os.remove(full)
+        except OSError:
+            pass
+
+
+def save_preprocessed(proj: str, doc: dict) -> dict:
+    """v2 文档落盘：写 lyrics.json -> 重写交付 QRC -> 清理旧交付文件。"""
+    norm = write_json_doc(os.path.join(proj, JSON_NAME), doc)
+    base = _qrc_base((norm.get("meta") or {}).get("ocr_filename"))
+    name = qrc_filename(norm)
+    path = safe_join(proj, name)
+    _atomic_write(path, qrc_text(norm).encode("utf-8"))
+    _remove_old_generated_qrc(proj, base, name)
+    return {"doc": norm, "qrc_name": name, "first_ms": first_token_ms(norm)}
+
+
+def read_or_write_qrc(proj: str, doc: dict) -> tuple:
+    """导出用：优先读磁盘当前交付 QRC，不存在则用 json 现场生成并写盘。"""
+    name = qrc_filename(doc)
+    path = safe_join(proj, name)
+    if os.path.isfile(path):
+        with open(path, "rb") as fh:
+            return name, fh.read().decode("utf-8-sig")
+    text = qrc_text(normalize(doc))             # 与 §3.3 一致：始终先 normalize
+    _atomic_write(path, text.encode("utf-8"))
+    return name, text
+
+
+def has_ocr(proj: str) -> bool:
+    return os.path.isfile(os.path.join(proj, OCR_NAME))
+
+
+def is_preprocessed(proj: str) -> bool:
+    """新工程判定：有 lyrics_ocr.txt 或 lyrics.json 的 version >= 2。"""
+    if has_ocr(proj):
+        return True
+    jp = os.path.join(proj, JSON_NAME)
+    if not os.path.isfile(jp):
+        return False
+    try:
+        return _doc_version(read_json_doc(jp)) >= 2
+    except (OSError, ValueError):
+        return False
+
+
 # ---------------------------------------------------------------- 项目扫描
 
 
@@ -483,6 +666,8 @@ def list_projects(data_dir: str) -> list:
                 "has_json": has_json,
                 "line_count": line_count,
                 "duration_ms": info.get("duration_ms"),
+                "mode": "preprocessed" if is_preprocessed(proj) else "legacy",
+                "has_ocr": os.path.isfile(os.path.join(proj, OCR_NAME)),
             }
         )
     return out

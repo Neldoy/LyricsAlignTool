@@ -13,15 +13,19 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
 run.bat        # 或 workenv\python.exe launch.py
 ```
 
-浏览器会自动打开 <http://127.0.0.1:5002/>。素材放在 `data\<项目名>\` 下（一个 mp4 + 一个 `.txt`）。
+浏览器会自动打开 <http://127.0.0.1:5002/>。启动页直接导入**视频 + `*_ocr.txt`（`[字幕]`+`[语音]` 对比文件）**，
+后端自动做 OCR 分句/ASR 落位/一键匹配，进入两行（OCR 只读 / ASR 可编辑）校对界面；旧 QRC 初稿仍按 legacy 模式打开。
 
 ## 目录
 
 ```
-app\server.py          Flask 路由（项目/音轨/peaks/歌词读写/导出）
+app\server.py          Flask 路由（项目/音轨/peaks/歌词读写/导出/预处理上传）
 app\audio.py           抽轨、时长、峰值（numpy）
-app\lyrics_store.py    项目扫描、QRC 解析、lyrics.json 读写、导出
+app\lyrics_store.py    项目扫描、QRC 解析、lyrics.json v1/v2 读写、交付 QRC 生成、导出
+app\lyrics_preprocess.py  OCR 分句 + ASR token 落位 + 一键匹配（纯函数，无 I/O）
 app\lyrics_format.py   导出格式（与 OperaTool-Lab 复用，保字节口径）
+app\tests_preprocess.py  预处理单测（11 项）
+app\tests_backend.py     后端自测（196 项）
 app\static\            前端（原生 JS + canvas 自绘，无第三方库）
 docs\DESIGN.md         接口契约与交互规格 —— 改功能前先读
 docs\预处理-OCR分句与ASR落位.md  歌词预处理算法（OCR 分句锚点 + ASR token 落位 + 一键匹配口径）
@@ -44,5 +48,6 @@ data\                  素材（不进 git）
 ## 自检
 
 ```powershell
-workenv\python.exe app\tests_backend.py     # 89 项断言
+workenv\python.exe app\tests_preprocess.py  # 11 项断言
+workenv\python.exe app\tests_backend.py     # 196 项断言
 ```

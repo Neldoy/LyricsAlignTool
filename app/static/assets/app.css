@@ -190,7 +190,7 @@ button, input, select, textarea {
 
 .line-item {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 46px;
+  grid-template-columns: 24px minmax(0, 1fr) auto 46px;
   align-items: center;
   gap: 5px;
   padding: 3px 8px 3px 7px;
@@ -222,6 +222,28 @@ button, input, select, textarea {
 .line-item.bad .li-text { color: var(--warn); }
 .line-item.warn { border-left-color: #f0a020; }
 .line-item.warn .li-text { color: #c76a00; }
+/* 播放行（新模式 §5.3/§5.4）：红底 + 红左边框；与 .active 蓝色、.bad/.warn 同存时红色优先。
+ * 必须声明在 .bad/.warn 之后——同特异性下后声明的胜出。 */
+.line-item.playing { background: #fdecea; border-left-color: #d93025; }
+.line-item.playing .li-text { color: #d93025; }
+
+/* 左列表状态角标（方案 §5.3）：换 / 无 / 孤 / 差 */
+.li-badges { display: flex; gap: 2px; flex: 0 0 auto; }
+.li-badges:empty { display: none; }
+.li-badge {
+  display: inline-block;
+  min-width: 14px;
+  padding: 0 2px;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  white-space: nowrap;
+}
+.li-badge.b-replaced { background: #e8f4e4; color: #3b6d11; }
+.li-badge.b-no-voice { background: #f2f3f5; color: #6b7280; }
+.li-badge.b-no-ocr { background: #fff4e5; color: #c76a00; }
+.li-badge.b-text-diff { background: #fdecea; color: #d4380d; }
 
 /* --------------------------- 舞台行 / 波形行 --------------------------- */
 
@@ -505,6 +527,156 @@ button, input, select, textarea {
 /* 无初稿 / 载入中：只读态灰显（底色走容器 .disabled） */
 .draft-editor.disabled { color: var(--muted); cursor: default; }
 
+/* -------------------- 新工程：两行对照结构化编辑器（方案 §5.2） --------------------
+ * 每行一个 .ly-block：行头 + OCR（只读）+ ASR（可编辑）。两行紧贴、无卡片间隔，
+ * 便于逐行对照；整块行高自适应，容器 #lyricEditor 自身滚动。
+ * legacy 工程隐藏此容器（HTML hidden），#draftWrap 行为完全不变。 */
+.ly-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: #fbfcfd;
+}
+.ly-editor[hidden] { display: none; }
+.draft-wrap[hidden] { display: none; }
+
+.ly-block {
+  padding: 3px 10px 5px 8px;
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid #eef0f4;
+}
+.ly-block.active { background: #e8f1fb; border-left-color: var(--primary); }
+/* 播放行红色（与选中蓝色可同时存在；红边框后声明，优先显示） */
+.ly-block.playing { background: #fdecea; border-left-color: #d93025; }
+.ly-block.playing.active { border-left-color: #d93025; }
+/* 两条内容行自带底色，选中/播放时跟着整块一起变色（否则只看到左右内边距一条边） */
+.ly-block.active .ly-ocr { background: #e4eefa; }
+.ly-block.active .ly-asr { background: #eef4fb; }
+.ly-block.playing .ly-ocr,
+.ly-block.playing .ly-asr { background: #fdecea; }
+
+.ly-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--muted);
+  user-select: none;
+}
+.ly-head:hover .ly-no { color: var(--primary); }
+.ly-no {
+  flex: 0 0 auto;
+  min-width: 26px;
+  font-weight: 700;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.ly-time {
+  flex: 0 0 auto;
+  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
+}
+.ly-badges { display: flex; gap: 4px; min-width: 0; overflow: hidden; }
+.ly-badge {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+.ly-badge.b-replaced { background: #e8f4e4; color: #3b6d11; }
+.ly-badge.b-no-voice { background: #f2f3f5; color: #6b7280; }
+.ly-badge.b-no-ocr { background: #fff4e5; color: #c76a00; }
+.ly-badge.b-text-diff { background: #fdecea; color: #d4380d; }
+
+/* 两条内容行：小行距、紧贴，不同底色 */
+.ly-ocr,
+.ly-asr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 1px 0 1px 8px;
+}
+.ly-ocr { background: #f4f6f9; color: var(--sub); }
+.ly-asr { background: #fff; }
+
+.ly-ocr-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.ly-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--text);
+  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
+  font-size: 13px;
+  outline: none;
+}
+.ly-input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(24, 95, 165, .12); }
+
+.ly-copy,
+.ly-orig,
+.ly-use-ocr {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--sub);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ly-copy:hover,
+.ly-orig:hover,
+.ly-use-ocr:hover:not(:disabled) { border-color: #c9cdd4; background: #fafbfc; }
+.ly-orig[hidden] { display: none; }
+.ly-use-ocr:disabled { opacity: .45; cursor: default; }
+
+.ly-orig-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0 8px;
+  padding: 2px 6px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  background: #fbfcfd;
+  color: var(--sub);
+  font-size: 12px;
+}
+.ly-orig-box[hidden] { display: none; }
+.ly-orig-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.ly-editor::-webkit-scrollbar { width: 8px; height: 8px; }
+.ly-editor::-webkit-scrollbar-thumb { background: #d9dce3; border-radius: 4px; }
+.ly-editor::-webkit-scrollbar-track { background: transparent; }
+
 /* 波形 / 字块条：canvas 绝对定位铺满容器，尺寸由 JS 设成 容器×dpr */
 
 .wave-wrap {
@@ -739,6 +911,8 @@ canvas.fill {
   margin-bottom: 10px;
 }
 .start-lbl { flex: 0 0 64px; color: var(--sub); }
+/* OCR 对比文件标签较长：第二行给它更宽的一列，避免换行挤压输入框 */
+.start-row:nth-child(2) .start-lbl { flex: 0 0 150px; }
 .start-row input[type="file"] { flex: 1 1 auto; min-width: 0; }
 .start-row input[type="text"] {
   flex: 1 1 auto;
@@ -778,3 +952,25 @@ canvas.fill {
   text-overflow: ellipsis;
 }
 .start-item:hover { border-color: var(--primary); color: var(--primary); }
+
+/* 已有项目的模式角标（方案 §5.1）：预处理 / 旧工程 */
+.start-item-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  line-height: 16px;
+  vertical-align: 1px;
+}
+.start-item-badge.b-pre { background: #e8f4e4; color: #3b6d11; }
+.start-item-badge.b-legacy { background: #f2f3f5; color: #6b7280; }
+
+.start-hint { margin: 10px 0 0; color: var(--muted); font-size: 11.5px; }
+.start-hint code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: #f2f3f5;
+  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
+  font-size: 11px;
+}

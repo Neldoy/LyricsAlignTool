@@ -3,17 +3,20 @@
 
 覆盖：QRC 解析、纯文本均分、lyrics.json 往返、路径穿越拒绝、track 越界拒绝，
 外加 HTTP 层冒烟（ping / projects / Range 206 / export 头部），并断言已删的 spectrum 路由确实不在路由表里。
+另有预处理 v2 链路（上传/保存/导出、占位过滤、命名与失败路径）用例。
 真实素材缺失时相关用例自动跳过。
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shutil
 import sys
 import tempfile
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -25,6 +28,7 @@ import server  # noqa: E402
 
 DATA = os.path.join(ROOT, "data")
 E2E = os.path.join(DATA, "e2e")
+FIXTURES = os.path.join(HERE, "tests", "fixtures", "ocr")
 
 _ok = 0
 _bad = []
@@ -403,6 +407,368 @@ def test_draft_sync(tmp: str) -> None:
           snap3.get("text") == lyrics_format.lyrics_to_qrc(store.normalize(doc_lf)))
 
 
+# ---------------------------------------------------------------- 8. 预处理 v2
+
+_FAKE_MP4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"\x00" * 64
+_MUGUI = "MuGuiYingGuaShuaiLiuWenHuiBanDi1Ji_seg01_zbjm_ocr.txt"
+_NVFU = "NvFuMa_seg05_gzszzsg_ocr.txt"
+
+
+def _upload(client, *, video=_FAKE_MP4, video_name="clip.mp4",
+            lyric=None, lyric_name=None, field="ocr", name=None):
+    data = {"video": (io.BytesIO(video), video_name)}
+    if lyric is not None:
+        payload = lyric if isinstance(lyric, bytes) else lyric.encode("utf-8")
+        data[field] = (io.BytesIO(payload), lyric_name or "lyrics_ocr.txt")
+    if name is not None:
+        data["name"] = name
+    return client.post("/api/projects/upload", data=data,
+                       content_type="multipart/form-data")
+
+
+def _fixture_bytes(filename: str) -> bytes:
+    with open(os.path.join(FIXTURES, filename), "rb") as fh:
+        return fh.read()
+
+
+def _qrc_data_rows(text: str) -> list:
+    return [ln for ln in text.splitlines() if ln.startswith("[") and "," in ln.split("]", 1)[0]]
+
+
+def _disposition_name(resp) -> str:
+    disp = resp.headers.get("Content-Disposition") or ""
+    if "filename*=UTF-8''" not in disp:
+        return ""
+    return urllib.parse.unquote(disp.split("filename*=UTF-8''", 1)[1])
+
+
+def test_preprocessed_upload(tmp: str) -> None:
+    case("8. 上传预处理工程（模式/统计/目录/文件名/列表）")
+    if not os.path.isfile(os.path.join(FIXTURES, _MUGUI)):
+        print("  [SKIP] 素材 MuGuiYing..._ocr.txt 不存在")
+        return
+    raw = _fixture_bytes(_MUGUI)
+    app = server.create_app(tmp)
+    client = app.test_client()
+
+    resp = _upload(client, lyric=raw, lyric_name=_MUGUI, name="预处理样例")
+    body = resp.get_json() or {}
+    check("上传 200", resp.status_code == 200, f"{resp.status_code} {body}")
+    check("mode = preprocessed", body.get("mode") == "preprocessed", str(body.get("mode")))
+    check("id 存在", body.get("id") == "预处理样例", str(body.get("id")))
+    pre = body.get("preprocess") or {}
+    check("ocr_lines = 16", pre.get("ocr_lines") == 16, str(pre))
+    check("aligned = 9", pre.get("aligned") == 9, str(pre))
+    check("replaced = 9", pre.get("replaced") == 9, str(pre))
+
+    proj = os.path.join(tmp, "预处理样例")
+    check("video.mp4 落盘", os.path.isfile(os.path.join(proj, "video.mp4")))
+    with open(os.path.join(proj, "lyrics_ocr.txt"), "rb") as fh:
+        check("lyrics_ocr.txt 字节与上传一致", fh.read() == raw)
+    doc = store.read_json_doc(os.path.join(proj, "lyrics.json"))
+    check("lyrics.json version = 2", doc.get("version") == 2, str(doc.get("version")))
+    check("meta.title = 项目名", doc["meta"].get("title") == "预处理样例", str(doc["meta"]))
+    check("meta.ocr_filename = 上传文件名", doc["meta"].get("ocr_filename") == _MUGUI,
+          str(doc["meta"].get("ocr_filename")))
+    check("meta.source = ocr+asr", doc["meta"].get("source") == "ocr+asr", str(doc["meta"]))
+
+    base = "MuGuiYingGuaShuaiLiuWenHuiBanDi1Ji_seg01_zbjm"
+    expect_name = f"{base}_15160_qrc.txt"
+    check("返回 qrc_name 符合命名规则", body.get("qrc_name") == expect_name,
+          str(body.get("qrc_name")))
+    check("返回 first_ms = 15160", body.get("first_ms") == 15160, str(body.get("first_ms")))
+    qrc_path = os.path.join(proj, expect_name)
+    check("QRC 文件存在", os.path.isfile(qrc_path))
+    with open(qrc_path, "r", encoding="utf-8") as fh:
+        qrc = fh.read()
+    check("QRC 含 [ti:未知]", "[ti:未知]" in qrc)
+    check("QRC 含 [ar:]", "[ar:]" in qrc)
+    check("QRC 含 [al:未知专辑]", "[al:未知专辑]" in qrc)
+    check("QRC 含 <QrcInfos> 壳", qrc.startswith("<QrcInfos>") and "</QrcInfos>" in qrc)
+    check("QRC 不带项目名 ti", "[ti:预处理样例]" not in qrc)
+    check("QRC 数据行 16 条", len(_qrc_data_rows(qrc)) == 16,
+          str(len(_qrc_data_rows(qrc))))
+    check("预处理工程无初稿可选中", store.find_lyric_draft(proj) is None,
+          str(store.find_lyric_draft(proj)))
+
+    items = client.get("/api/projects").get_json() or []
+    got = next((it for it in items if it.get("id") == "预处理样例"), None)
+    check("列表含预处理工程", got is not None, json.dumps(items, ensure_ascii=False))
+    if got:
+        check("列表既有字段不丢",
+              set(got) >= {"id", "name", "video", "tracks", "lyric_file",
+                           "has_json", "line_count", "duration_ms"},
+              str(sorted(got)))
+        check("列表 mode = preprocessed", got.get("mode") == "preprocessed", str(got.get("mode")))
+        check("列表 has_ocr = True", got.get("has_ocr") is True, str(got.get("has_ocr")))
+
+    ly = client.get("/api/projects/预处理样例/lyrics").get_json() or {}
+    check("GET lyrics version = 2", ly.get("version") == 2, str(ly.get("version")))
+    check("GET lyrics 行数 = 16", len(ly.get("lines") or []) == 16, str(len(ly.get("lines") or [])))
+    first = (ly.get("lines") or [{}])[0]
+    check("行含 v2 扩展字段",
+          set(first) >= {"ocr_text", "asr_raw_text", "ocr_start_ms", "ocr_end_ms",
+                         "kind", "aligned", "flags"}, str(sorted(first)))
+    check("行 aligned 为 bool", isinstance(first.get("aligned"), bool), str(type(first.get("aligned"))))
+    check("行 flags 为数组", isinstance(first.get("flags"), list), str(type(first.get("flags"))))
+    check("存在 focus 行 aligned+replaced",
+          any(ln.get("aligned") and "replaced" in (ln.get("flags") or [])
+              for ln in ly.get("lines") or []))
+    check("asr_raw_text 全部保留", all("asr_raw_text" in ln for ln in ly.get("lines") or []))
+
+
+def test_preprocessed_save(tmp: str) -> None:
+    case("9. POST /lyrics/save（落盘/QRC 重写/旧文件清理）")
+    if not os.path.isfile(os.path.join(FIXTURES, _MUGUI)):
+        print("  [SKIP] 素材不存在")
+        return
+    raw = _fixture_bytes(_MUGUI)
+    app = server.create_app(tmp)
+    client = app.test_client()
+    resp = _upload(client, lyric=raw, lyric_name=_MUGUI, name="保存样例")
+    body = resp.get_json() or {}
+    old_name = body.get("qrc_name") or ""
+    proj = os.path.join(tmp, "保存样例")
+    check("准备工程上传 200", resp.status_code == 200, str(resp.status_code))
+    check("旧 QRC 存在", os.path.isfile(os.path.join(proj, old_name)), old_name)
+
+    doc = client.get("/api/projects/保存样例/lyrics").get_json() or {}
+    doc["lines"][0]["words"][0]["char"] = "测"
+    doc["lines"][0]["words"][0]["start_ms"] = 20000
+    resp = client.post("/api/projects/保存样例/lyrics/save", json=doc)
+    saved = resp.get_json() or {}
+    check("save 200", resp.status_code == 200, f"{resp.status_code} {saved}")
+    check("响应键齐全", set(saved) >= {"doc", "qrc_name", "first_ms"}, str(sorted(saved)))
+    new_name = f"MuGuiYingGuaShuaiLiuWenHuiBanDi1Ji_seg01_zbjm_20000_qrc.txt"
+    check("qrc_name 随首字变化", saved.get("qrc_name") == new_name, str(saved.get("qrc_name")))
+    check("first_ms = 20000", saved.get("first_ms") == 20000, str(saved.get("first_ms")))
+    check("新 QRC 文件存在", os.path.isfile(os.path.join(proj, new_name)))
+    check("旧 QRC 已删除", not os.path.isfile(os.path.join(proj, old_name)), old_name)
+    disk = store.read_json_doc(os.path.join(proj, "lyrics.json"))
+    check("json 落盘首字 = 测/20000",
+          (disk["lines"][0]["words"][0]["char"], disk["lines"][0]["words"][0]["start_ms"]) == ("测", 20000),
+          str(disk["lines"][0]["words"][0]))
+    with open(os.path.join(proj, new_name), "r", encoding="utf-8") as fh:
+        qrc = fh.read()
+    check("QRC 已重写含新字", "测(20000," in qrc, qrc[:400])
+    check("save 后列表 mode 仍 preprocessed",
+          next((it for it in (client.get("/api/projects").get_json() or [])
+                if it.get("id") == "保存样例"), {}).get("mode") == "preprocessed")
+
+
+def test_placeholder_filter(tmp: str) -> None:
+    case("10. 占位行过滤 + 导出（不写 lyrics.txt）")
+    if not os.path.isfile(os.path.join(FIXTURES, _NVFU)):
+        print("  [SKIP] 素材 NvFuMa_seg05_gzszzsg_ocr.txt 不存在")
+        return
+    raw = _fixture_bytes(_NVFU)
+    app = server.create_app(tmp)
+    client = app.test_client()
+    resp = _upload(client, lyric=raw, lyric_name=_NVFU, name="占位样例")
+    body = resp.get_json() or {}
+    check("占位工程上传 200", resp.status_code == 200, str(resp.status_code))
+    check("占位工程 mode", body.get("mode") == "preprocessed", str(body.get("mode")))
+    pre = body.get("preprocess") or {}
+    check("placeholders = 1", pre.get("placeholders") == 1, str(pre))
+    check("orphan_lines = 1", pre.get("orphan_lines") == 1, str(pre))
+    name = body.get("qrc_name") or ""
+    check("首字 4160 -> 文件名", name == "NvFuMa_seg05_gzszzsg_4160_qrc.txt", name)
+    proj = os.path.join(tmp, "占位样例")
+    with open(os.path.join(proj, name), "r", encoding="utf-8") as fh:
+        qrc = fh.read()
+    check("QRC 不含占位 token", "？(" not in qrc, qrc[:300])
+    check("QRC 数据行 = 54（55 行过滤 1 占位）", len(_qrc_data_rows(qrc)) == 54,
+          str(len(_qrc_data_rows(qrc))))
+    check("orphan 行照常导出", any(ln.endswith(")") and ln.startswith("[") for ln in _qrc_data_rows(qrc)))
+
+    resp = client.get("/api/projects/占位样例/lyrics/export")
+    text = resp.data.decode("utf-8")
+    check("export 200", resp.status_code == 200, str(resp.status_code))
+    check("export 内容 = 磁盘 QRC", text == qrc)
+    check("export 文件名一致", _disposition_name(resp) == name, _disposition_name(resp))
+    check("export 不含占位 token", "？(" not in text)
+    check("预处理导出不写 lyrics.txt", not os.path.isfile(os.path.join(proj, "lyrics.txt")))
+
+    # QRC 缺失时导出用 json 现场生成并写盘
+    os.remove(os.path.join(proj, name))
+    resp = client.get("/api/projects/占位样例/lyrics/export")
+    check("QRC 缺失时导出可现场生成", resp.status_code == 200, str(resp.status_code))
+    check("现场生成后写盘", os.path.isfile(os.path.join(proj, name)))
+    check("现场生成内容与原先一致", resp.data.decode("utf-8") == qrc)
+
+
+def test_upload_failures(tmp: str) -> None:
+    case("11. 上传失败路径 / 无语音 warning")
+    app = server.create_app(tmp)
+    client = app.test_client()
+
+    resp = _upload(client, lyric="[语音] [1000,500]啊(1000,500)\n",
+                   lyric_name="bad_ocr.txt", name="无字幕样例")
+    body = resp.get_json() or {}
+    check("无 [字幕] -> 400", resp.status_code == 400, f"{resp.status_code} {body}")
+    check("无 [字幕] 中文原因", "字幕" in (body.get("error") or ""), str(body))
+    check("失败不留工程目录", not os.path.isdir(os.path.join(tmp, "无字幕样例")))
+
+    resp = _upload(client, lyric=b"", lyric_name="empty_ocr.txt", name="空文件样例")
+    check("空文件 -> 400", resp.status_code == 400, str(resp.status_code))
+    check("空文件不留工程目录", not os.path.isdir(os.path.join(tmp, "空文件样例")))
+
+    resp = _upload(client, lyric="[字幕] [1000,500]你好\n",
+                   lyric_name="novoice_ocr.txt", name="无语音样例")
+    body = resp.get_json() or {}
+    check("无 [语音] -> 200", resp.status_code == 200, f"{resp.status_code} {body}")
+    check("无 [语音] mode", body.get("mode") == "preprocessed", str(body.get("mode")))
+    check("无 [语音] 带 warning", bool(body.get("warning")), str(body))
+    pre = body.get("preprocess") or {}
+    check("无 [语音] 全占位", pre.get("placeholders") == 1, str(pre))
+    check("无 [语音] qrc_name 首字 0", body.get("qrc_name") == "novoice_0_qrc.txt",
+          str(body.get("qrc_name")))
+    proj = os.path.join(tmp, "无语音样例")
+    disk = store.read_json_doc(os.path.join(proj, "lyrics.json"))
+    check("无 [语音] 行 kind = placeholder", disk["lines"][0].get("kind") == "placeholder",
+          str(disk["lines"][0].get("kind")))
+    with open(os.path.join(proj, "novoice_0_qrc.txt"), "r", encoding="utf-8") as fh:
+        qrc = fh.read()
+    check("无 [语音] QRC 过滤掉占位行", "？(" not in qrc and len(_qrc_data_rows(qrc)) == 0, qrc[:200])
+
+    resp = _upload(client, name="无歌词样例")
+    body = resp.get_json() or {}
+    check("无歌词文件 -> 200 legacy", resp.status_code == 200 and body.get("mode") == "legacy",
+          f"{resp.status_code} {body}")
+    check("无歌词文件仍返回 id", bool(body.get("id")), str(body))
+
+
+def test_legacy_upload(tmp: str) -> None:
+    case("12. legacy 上传回归（<QrcInfos> / 纯文本）")
+    legacy_text = (
+        "<QrcInfos>\n"
+        '<QrcHeadInfo SaveTime="1" Version="100"/>\n'
+        '<LyricInfo LyricCount="1">\n'
+        '<Lyric_1 LyricType="1" LyricContent="[ti:旧]\n'
+        "[5000,1000]你(5000,400)好(5400,600)\n"
+        '"/>\n'
+        "</LyricInfo>\n"
+        "</QrcInfos>"
+    )
+    app = server.create_app(tmp)
+    client = app.test_client()
+    resp = _upload(client, lyric=legacy_text, lyric_name="lyrics_qrc_5000.txt",
+                   field="lyric", name="旧工程样例")
+    body = resp.get_json() or {}
+    check("legacy 上传 200", resp.status_code == 200, f"{resp.status_code} {body}")
+    check("legacy mode", body.get("mode") == "legacy", str(body.get("mode")))
+    proj = os.path.join(tmp, "旧工程样例")
+    draft = os.path.join(proj, "lyrics_qrc_5000.txt")
+    check("legacy 初稿落盘", os.path.isfile(draft))
+    check("legacy 初稿字节一致",
+          open(draft, "rb").read() == legacy_text.encode("utf-8"))
+    check("legacy 初稿仍可被选中", store.find_lyric_draft(proj) == draft,
+          str(store.find_lyric_draft(proj)))
+    check("legacy 列表 mode", next((it for it in (client.get("/api/projects").get_json() or [])
+                                    if it.get("id") == "旧工程样例"), {}).get("mode") == "legacy")
+
+    snap = client.get("/api/projects/旧工程样例/lyrics/draft").get_json() or {}
+    check("legacy GET draft 200", snap.get("name") == "lyrics_qrc_5000.txt", str(snap.get("name")))
+    doc = client.get("/api/projects/旧工程样例/lyrics").get_json() or {}
+    check("legacy GET lyrics v1", doc.get("version") == 1 and len(doc.get("lines") or []) == 1,
+          str(doc.get("version")))
+    doc["lines"][0]["words"][0]["end_ms"] = 5200
+    resp = client.post("/api/projects/旧工程样例/lyrics/sync", json=doc)
+    check("legacy sync 200", resp.status_code == 200, str(resp.status_code))
+    check("legacy sync 不升 v2",
+          store.read_json_doc(os.path.join(proj, "lyrics.json")).get("version") == 1)
+    resp = client.get("/api/projects/旧工程样例/lyrics/export")
+    check("legacy export 200", resp.status_code == 200, str(resp.status_code))
+    check("legacy export 仍写 lyrics.txt", os.path.isfile(os.path.join(proj, "lyrics.txt")))
+
+    resp = _upload(client, lyric="第一行\n第二行", lyric_name="plain.txt",
+                   field="lyric", name="纯文本样例")
+    body = resp.get_json() or {}
+    check("纯文本上传 200 legacy",
+          resp.status_code == 200 and body.get("mode") == "legacy", f"{resp.status_code} {body}")
+    check("纯文本初稿落盘", os.path.isfile(os.path.join(tmp, "纯文本样例", "plain.txt")))
+
+
+def test_normalize_v2() -> None:
+    case("13. normalize 保留 version 与 v2 扩展字段")
+    doc = {
+        "version": 2,
+        "meta": {"title": "T", "artist": "A", "album": "AL", "offset_ms": "12.6",
+                 "source": "ocr+asr", "ocr_filename": "x_ocr.txt"},
+        "lines": [{
+            "start_ms": 100, "end_ms": 999, "text": "",
+            "words": [{"char": "你", "start_ms": 100, "end_ms": 200}],
+            "ocr_text": "泥", "asr_raw_text": "你", "ocr_start_ms": 90,
+            "ocr_end_ms": 1000, "kind": "ocr", "aligned": 1, "flags": "replaced",
+        }],
+    }
+    out = store.normalize(doc)
+    check("v2 version 保留 2", out["version"] == 2, str(out["version"]))
+    check("v2 meta.source 保留", out["meta"].get("source") == "ocr+asr", str(out["meta"]))
+    check("v2 meta.ocr_filename 保留", out["meta"].get("ocr_filename") == "x_ocr.txt",
+          str(out["meta"]))
+    check("offset 取整", out["meta"].get("offset_ms") == 13, str(out["meta"].get("offset_ms")))
+    ln = out["lines"][0]
+    check("v2 行扩展字段保留",
+          (ln.get("ocr_text"), ln.get("asr_raw_text"), ln.get("ocr_start_ms"),
+           ln.get("ocr_end_ms"), ln.get("kind")) == ("泥", "你", 90, 1000, "ocr"),
+          json.dumps(ln, ensure_ascii=False))
+    check("aligned 规范为 bool", ln.get("aligned") is True, str(ln.get("aligned")))
+    check("flags 规范为数组", ln.get("flags") == ["replaced"], str(ln.get("flags")))
+    check("行 end = 末字 end / text 拼回",
+          ln["end_ms"] == 200 and ln["text"] == "你", json.dumps(ln, ensure_ascii=False))
+
+    v1 = store.normalize({"version": 1, "meta": {"title": "x"},
+                          "lines": [{"start_ms": 0, "end_ms": 5, "text": "甲", "words": []}]})
+    check("v1 不升级", v1["version"] == 1, str(v1["version"]))
+    check("v1 行不补扩展字段", "kind" not in v1["lines"][0], str(sorted(v1["lines"][0])))
+
+    # R4：v2 有 words 时 text 恒由 words 重算；album 缺失补默认
+    out2 = store.normalize({
+        "version": 2,
+        "meta": {"title": "T"},
+        "lines": [{"start_ms": 0, "end_ms": 10, "text": "错文本",
+                   "words": [{"char": "对", "start_ms": 0, "end_ms": 10}]}],
+    })
+    check("v2 text 由 words 强制重算", out2["lines"][0]["text"] == "对",
+          out2["lines"][0]["text"])
+    check("v2 缺 album 补未知专辑", out2["meta"].get("album") == "未知专辑", str(out2["meta"]))
+    # v1 仍保留调用方给的 text（legacy 字节不变）
+    out3 = store.normalize({"version": 1, "meta": {"title": "x"},
+                            "lines": [{"start_ms": 0, "end_ms": 10, "text": "保留",
+                                       "words": [{"char": "字", "start_ms": 0, "end_ms": 10}]}]})
+    check("v1 text 不被重算", out3["lines"][0]["text"] == "保留", out3["lines"][0]["text"])
+
+
+def test_legacy_generated_name_draft(tmp: str) -> None:
+    case("14. legacy 现网初稿 <x>_14560_qrc.txt 仍可选中")
+    proj = os.path.join(tmp, "现网legacy")
+    os.makedirs(proj, exist_ok=True)
+    name = "ep01_NvFuMa_seg01_cfsndxy_14560_qrc.txt"
+    draft = os.path.join(proj, name)
+    text = "[ti:旧]\n[14560,1000]你(14560,400)好(14960,600)\n"
+    with open(draft, "wb") as fh:
+        fh.write(text.encode("utf-8"))
+    check("legacy 初稿被选中", store.find_lyric_draft(proj) == draft,
+          str(store.find_lyric_draft(proj)))
+
+    client = server.create_app(tmp).test_client()
+    doc = client.get("/api/projects/现网legacy/lyrics").get_json() or {}
+    check("legacy GET lyrics 可解析", len(doc.get("lines") or []) == 1,
+          json.dumps(doc, ensure_ascii=False))
+    check("legacy GET lyrics 文本正确",
+          (doc.get("lines") or [{}])[0].get("text") == "你好",
+          json.dumps((doc.get("lines") or [{}])[0], ensure_ascii=False))
+    got = next((it for it in (client.get("/api/projects").get_json() or [])
+                if it.get("id") == "现网legacy"), None)
+    check("legacy 列表 mode = legacy", got is not None and got.get("mode") == "legacy",
+          str(got))
+    check("legacy 列表 lyric_file 正确", got is not None and got.get("lyric_file") == name,
+          str(got.get("lyric_file") if got else None))
+    check("legacy 列表行数 = 1", got is not None and got.get("line_count") == 1,
+          str(got.get("line_count") if got else None))
+
+
 # ---------------------------------------------------------------- main
 
 
@@ -417,6 +783,13 @@ def main() -> int:
         test_track()
         test_http(tmp)
         test_draft_sync(tmp)
+        test_preprocessed_upload(tmp)
+        test_preprocessed_save(tmp)
+        test_placeholder_filter(tmp)
+        test_upload_failures(tmp)
+        test_legacy_upload(tmp)
+        test_normalize_v2()
+        test_legacy_generated_name_draft(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -32,6 +32,12 @@ data/<项目名>/
 初稿绑定 = `find_lyric_draft()` 结果（`lyrics_qrc_<ms>.txt` 优先），不允许选到
 `lyrics.txt` / `lyrics_raw.txt` / `.backup`。
 
+新（预处理）工程目录见 `预处理流程与前端展示方案.md` §3.1：另有 `lyrics_ocr.txt`
+（原始对比文件，只读）、`lyrics.json`（version 2）与
+`<输入名去 _ocr>_<首字ms>_qrc.txt`（交付 QRC，由 json 生成）；不写 `lyrics.txt`、不建 `.backup`。
+`find_lyric_draft()` 只在工程确为 preprocessed 时排除 `*_qrc.txt`（交付文件）；
+legacy 工程仍按原规则兜底任意 txt。
+
 ### 1.2 lyrics.json（与 docs/05 §1.1 完全一致）
 
 ```json
@@ -42,6 +48,11 @@ data/<项目名>/
 ```
 
 时间一律**毫秒**，一律存 start/end。行 `end_ms` = 行内最后一字 `end_ms`（保存时重算）。
+
+`version: 2`（预处理工程）在 meta 增加 `album/source/ocr_filename`，每行增加
+`ocr_text/asr_raw_text/ocr_start_ms/ocr_end_ms/kind/aligned/flags`；字段口径见
+`预处理流程与前端展示方案.md` §3.2。`meta.ocr_filename` 保存上传时的原始文件名，
+仅用于派生 QRC 交付名，不进入 QRC 内容。v1 文档按 legacy 处理，不自动升级。
 
 ### 1.3 初稿解析
 
@@ -56,15 +67,16 @@ data/<项目名>/
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/projects` | 列表：`[{id,name,video,tracks:[{index,label}],lyric_file,has_json,line_count,duration_ms}]`，`duration_ms` 可为 null（未探测，不阻塞列表） |
-| POST | `/api/projects/upload` | multipart：`video`(必填) `lyric`(选) `name`(选)。落盘 `data/<name>/`，返回 `{id}`；lyric 文件与工具产物同名（`lyrics.txt`/`lyrics_raw.txt`）时自动加 `draft_` 前缀，保持可被初稿扫描 |
+| GET | `/api/projects` | 列表：`[{id,name,video,tracks:[{index,label}],lyric_file,has_json,line_count,duration_ms,mode,has_ocr}]`；`mode` = `preprocessed`/`legacy`，`has_ocr` = 工程内有无 `lyrics_ocr.txt`；`duration_ms` 可为 null（未探测，不阻塞列表） |
+| POST | `/api/projects/upload` | multipart：`video`(必填) `ocr`(选，旧 `lyric` 兼容) `name`(选)。`ocr` 含 `[字幕]`+`[语音]` → 预处理工程，返回 `{id, mode:"preprocessed", preprocess:{...}, qrc_name, first_ms}`（无 `[语音]` 时附 `warning`）；含 `<QrcInfos>`/纯文本 → legacy，返回 `{id, mode:"legacy"}`。预处理失败 400 且不建目录；落盘视频与 `lyrics_ocr.txt`（原始字节）。legacy 初稿名以 `_qrc.txt` 结尾时落盘加 `draft_` 前缀（历史行为，保留） |
 | GET | `/api/projects/<id>/video` | Range 流式返回原 mp4（小窗播放用） |
 | GET | `/api/projects/<id>/audio?track=<n>` | 抽第 n 条音轨，缓存为 `.cache/a<n>.m4a`，Range 流式 |
 | GET | `/api/projects/<id>/peaks?track=<n>` | `{duration_ms, points:[0..1 × ≤8000]}`（分桶取峰值） |
 | GET | `/api/projects/<id>/lyrics` | 返回 lyrics.json；不存在则从 txt 解析（不落盘）；纯文本时带 `raw_text` |
-| PUT | `/api/projects/<id>/lyrics` | body = 1.2 结构；规范化后原子写 lyrics.json，回写规范化结果 |
+| PUT | `/api/projects/<id>/lyrics` | body = 1.2 结构；规范化后原子写 lyrics.json，回写规范化结果（legacy/调试用） |
+| POST | `/api/projects/<id>/lyrics/save` | body = v2 文档；normalize → 写 lyrics.json → 重写 `<输入名去_ocr>_<首字ms>_qrc.txt`（过滤无语音占位行、`[ti:未知]`）→ 返回 `{doc, qrc_name, first_ms}`。新前端统一走这个 |
 | POST | `/api/projects/<id>/lyrics/import` | `{text, duration_ms}` → 按行/字均分重建时间轴，写 lyrics.json + lyrics_raw.txt |
-| GET | `/api/projects/<id>/lyrics/export` | 生成 QRC 文本（`lyrics_format.lyrics_to_qrc`），写 `lyrics.txt`（同名先备份 `.bak`），`Content-Disposition: attachment` |
+| GET | `/api/projects/<id>/lyrics/export` | legacy：生成 QRC 文本（`lyrics_format.lyrics_to_qrc`），写 `lyrics.txt`（同名先备份 `.bak`）。preprocessed：直接返回当前 `_qrc.txt`（缺失时由 json 现场生成），不写 `lyrics.txt`；`Content-Disposition: attachment`，下载名同文件名 |
 | GET | `/api/projects/<id>/lyrics/draft` | 初稿快照 `{name, text, hash(sha1 hex, 原始字节), mtime_ns}`；text 按 utf-8-sig 解码；工程无初稿 → 404 |
 | POST | `/api/projects/<id>/lyrics/sync` | body = 1.2 结构 → normalize → 备份（`<初稿名>.backup`，仅首次）→ `lyrics_to_qrc` 序列化写回初稿 txt（**编码/换行跟随源文件**：源带 BOM 保留 BOM，源 CRLF 写 CRLF）→ 写 lyrics.json → 返回 `{name, text, hash, mtime_ns}`；无初稿 → 409 |
 
@@ -80,11 +92,12 @@ data/<项目名>/
 
 ## 3. 页面结构（单页，`/` 直接返回 index.html）
 
-页面加载后先显示**启动输入页**（`#startMask` 覆盖层）：选择「视频 + 歌词 txt（+可选项目名）」→ `POST /api/projects/upload` → 直接进入该项目校对界面；或点「已有项目」列表进入。顶栏 `#projSel` 切换项目不受影响。
+页面加载后先显示**启动输入页**（`#startMask` 覆盖层）：选择「视频 + OCR 对比文件（`[字幕]`+`[语音]`，可选项目名）」→ `POST /api/projects/upload` → 直接进入该项目校对界面；或点「已有项目」列表进入。旧 QRC 初稿/纯文本仍可导入，走 legacy。顶栏 `#projSel` 切换项目不受影响。
 
 ```
-启动页  覆盖层   视频/歌词/项目名 + 「导入并开始校对」 + 已有项目列表
-header  48px   项目下拉 | 导入初稿 | 一键匹配时间 | 导出 QRC | 状态
+启动页  覆盖层   视频/OCR 对比文件/项目名 + 「导入并开始校对」 + 已有项目列表
+header  48px   项目下拉 | 导入初稿 | 导出 QRC | 状态
+               （「一键匹配时间」按钮 2026-12-02 删除：一键匹配已并入导入预处理）
                （12-02 起音轨/缩放/频谱全部移出顶栏，见下面的波形区工具条）
 main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
         上段 .stage  flex:1 1 auto，**通栏**；视频小窗（左）与编辑器（右）stretch 等高
@@ -111,13 +124,18 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 ### 3.1 DOM id（B 必须用这些 id，A 不关心）
 
 `#projSel #btnImport #importFile #btnExport #saveState #trackSel #zoomFit
-#btnZoomLine #btnFillGaps #video #stage
+#btnZoomLine #video #stage
 #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
 #wordWrap #wordCanvas #wordEdit #lineList #lineCount
 #editorPanel #editorFileName #editorState #btnEditorSync #draftWrap #draftHl
 #draftMirror #draftCaret #draftEditor #draftGutter #draftGutterInner #draftGrid #draftGridInner
 #btnPlay #player #timeCur #timeTotal #speedSel #loopChip #btnLoopClear #toast(动态创建)
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
+
+预处理工程的结构化编辑器（legacy 仍用上面的初稿编辑器 id）：
+`#lyricEditor` `.ly-block` `.ly-head` `.ly-no` `.ly-time` `.ly-badge`
+`.ly-ocr` `.ly-asr` `.ly-input` `.ly-copy` `.ly-orig` `.ly-use-ocr`
+`.ly-block.playing` `.ly-block.active` `.line-item.playing`
 
 批 1/2 已删除的 id（不得再引用）：`#btnSave #wChar #wStart #wEnd #wDur #ws-50 #ws-10 #ws10 #ws50
 #we-50 #we-10 #we10 #we50 #wsHead #weHead #wEdit #lineText #btnApplyText #lineTimeInfo
@@ -126,6 +144,7 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 12-02 已删除的 id（不得再引用）：`#btnMode #zoomIn #zoomOut`（频谱整体下线；缩放只剩滚轮。
 "适配"改名"整曲波形"沿用 `#zoomFit`，"缩放到本行"改名"本行波形"沿用 `#btnZoomLine`）。
 12-02 三改删除的 id：`#btnFold`（视频小窗不再折叠，改按舞台高度自适应宽度）。
+12-02 晚删除的 id：`#btnFillGaps`（一键匹配并入导入预处理，界面不再提供）。
 
 ## 4. 交互规格（照 Aegisub）
 
@@ -158,7 +177,7 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 | `;` `'` | 当前字 end −10 / +10ms（Shift 为 50ms） |
 | I / O | start / end = 播放头 |
 | S | 播放当前行；Q/W/E/D = 起点前500 / 止点后500 / 行首500 / 行尾500 |
-| Ctrl+S | **波形区同步**（= 点 `#btnSync`）：写回初稿 txt + lyrics.json，保存后自动跳到下一行开头；无改动时只跳行。文本区的保存用 `#btnEditorSync` |
+| Ctrl+S | legacy：**波形区同步**（= 点 `#btnSync`）：写回初稿 txt + lyrics.json，保存后自动跳到下一行开头；无改动时只跳行。文本区的保存用 `#btnEditorSync`。preprocessed：统一调 `saveAll()`（= 点 `#btnSync` 或 `#btnEditorSync`） |
 | Ctrl+Z / Ctrl+Y | 撤销 / 重做（快照栈，≥50 步） |
 | F | 适配缩放 |
 | Esc | 取消选中当前字（回到导航态：波形点击只移播放轴） |
@@ -218,13 +237,15 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 - 倍速（播放条 `.player-bar` 内的 `#speedSel`，1.0/0.7/0.5/0.3/0.2 五档，默认 **0.5**）必须同时写 `defaultPlaybackRate`：切轨/换项目会 `load()`，
   媒体加载算法会把 `playbackRate` 重置回 `defaultPlaybackRate`，只改 `playbackRate` 的话切轨后倍速就丢了。
 
-### 4.8 双区同步（初稿编辑器，批 2）
+### 4.8 双区同步（初稿编辑器，批 2；legacy 专用）
+
+> 预处理工程（`mode = preprocessed`）不走本节：没有初稿绑定、没有双区 active/freeze、没有 2s 外部轮询，改用 §4.9 的结构化编辑器。
 
 页面分两个编辑区：**波形区**（波形 canvas + 字块条 + 左侧行列表 + 横向滚动条）与**文本区**（右侧初稿编辑器 `#editorPanel`）。
 
 - **激活区**：默认波形区。文本区 = 面板 `mousedown`/编辑框聚焦；波形区 = 波形 canvas / 字块条 / 行列表 / 滚动条 `mousedown`。
   激活区边框/标题主色高亮；冻结区无高亮。
-- **脏判定**：`waveDirty` = 模型自上次落盘有改动（`commitEdit`/拖动/一键匹配置位）；`editorDirty` = 编辑框内容 ≠ 磁盘快照（按 `\n` 归一后比较，CRLF 不影响）。
+- **脏判定**：`waveDirty` = 模型自上次落盘有改动（`commitEdit`/拖动）；`editorDirty` = 编辑框内容 ≠ 磁盘快照（按 `\n` 归一后比较，CRLF 不影响）。
 - **角标**：`#editorState` 状态为 `未载入 / 无初稿 / 已同步 / 待同步 / 外部已修改`；`待同步` 为黄色角标（文本区有未提交内容），
   `外部已修改` 为红色角标（外部轮询冲突提示，见 §4.8.2）。
   波形区脏时 `#btnSync` 描橙圈；文本区脏时 `#btnEditorSync` 描橙圈。
@@ -300,6 +321,27 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 - **测试开关**：`window.__draftPollNow()` 手动执行一轮（返回 `'skip'|'same'|'notice'|'merged'|'parse-error'|'error'`）；
   `window.__draftPollSetEnabled(false/true)` 只停/启自动定时器（手动 `__draftPollNow()` 始终执行）；`window.__zoneState()` 额外暴露
   `externalNotice / externalNoticeHash / syncing / pollTimer / pollEnabled / pollFails / pollWarned`。
+
+### 4.9 预处理工程的结构化编辑器（v2，2026-12-02）
+
+仅 `mode = preprocessed` 的工程使用；legacy 继续用 §4.8 的初稿编辑器。两者互斥显示
+（`#lyricEditor` / `#draftWrap`），同一时刻只有一个可见。
+
+- **布局**：右侧 `#lyricEditor` 可滚动，每行 `.ly-block` 内两条紧贴内容行：
+  `.ly-ocr`（只读参考，可选中/复制，不可编辑）与 `.ly-asr`（可编辑最终 QRC 文本，
+  `.ly-input`）。行头 `.ly-head` 含 `.ly-no`（行号）/`.ly-time`（起止）/
+  `.ly-badge`（已替换 / 无语音 / 无字幕 / 文本差）。
+- **数据**：行直接来自 v2 文档，`ocr_text/asr_raw_text/ocr_start_ms/ocr_end_ms/
+  kind/aligned/flags` 全程保留。ASR 行提交走 `commitEdit` + `keepModelTiming`
+  （保留逐字时间），提交后刷新波形/字块/左列表。
+- **播放行**：`S.playingLine` 按 `start_ms <= playhead <= end_ms` 判定，落在空隙取最近行；
+  `.ly-block.playing` 与 `.line-item.playing` 同时标红，输入框聚焦时只换 class 不滚动。
+- **保存**：`#btnSync` / `#btnEditorSync` / `Ctrl+S` 统一 `saveAll()` →
+  `POST /api/projects/<id>/lyrics/save` → 响应 `doc` 回灌；只有一个脏状态
+  （`#editorState` = 已保存 / 有修改）。导出前若脏，先保存再下载。
+- **一键匹配**：已在导入预处理时执行（算法文档 §3），界面不再提供「一键匹配时间」按钮。
+- **隔离**：新模式不启用初稿双区同步、2s 外部轮询、`/lyrics/draft`、`/lyrics/sync`；
+  这些仅 legacy 使用。切工程时清空结构化编辑器状态，不得串工程/串脏。
 
 ## 5. 视觉规格
 
