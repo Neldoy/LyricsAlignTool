@@ -86,11 +86,11 @@ def _audio_path(proj: str, video_path: str, idx: int) -> str:
     return audio.extract_track(video_path, out, idx)
 
 
-def _attachment(text: str, filename: str, fallback: str = "lyrics.txt") -> Response:
-    """文本下载响应（含中文文件名）；fallback 用 ASCII 兜底名。"""
+def _attachment(text: str, filename: str) -> Response:
+    """文本下载响应（含中文文件名）；ASCII 兜底名固定为 lyrics.txt。"""
     data = text.encode("utf-8")
     quoted = urllib.parse.quote(filename)
-    plain = fallback if fallback.isascii() else "lyrics.txt"
+    plain = "lyrics.txt"
     resp = Response(data, mimetype="text/plain")
     resp.headers["Content-Disposition"] = (
         f'attachment; filename="{plain}"; ' f"filename*=UTF-8''{quoted}"

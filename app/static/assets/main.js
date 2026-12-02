@@ -1,5 +1,5 @@
 /* main.js — 薄入口（拆分后的模块地图）：
- *   state.js    全局状态 S / el / view / bar
+ *   state.js    全局状态 S / el / rt.view / rt.bar
  *   util.js     $ / clamp / two / 时间格式化
  *   status.js   toast / 状态角标 / 脏位 UI
  *   model.js    歌词模型工具
@@ -24,11 +24,11 @@ import { Api } from './api.js';
 import { WaveView } from './wave-view.js';
 import { WordBar } from './word-bar.js';
 import { $ } from './util.js';
-import { setStatus, toast, preTextDirty } from './status.js';
+import { setStatus, toast } from './status.js';
 import { renderPanel, zoomToLine, bindLineList } from './lines.js';
 import { insertWord, deleteWord, bindWordEditor } from './editing.js';
 import { bindEditor } from './editor.js';
-import { togglePlay, setLoopChip, switchTrack, saveAll, applyRate, bindMedia, loop } from './playback.js';
+import { togglePlay, setLoopChip, switchTrack, saveAll, flushZones, applyRate, bindMedia, loop } from './playback.js';
 import { applyRoute, goHome, cleanLocalPath, onStartVideoInput, startImport, loadProjects, exportQrc } from './project.js';
 import { updateScroll, bindScroll } from './viewport.js';
 import { waveHost, barHost } from './hosts.js';
@@ -105,7 +105,7 @@ function activateZone(zone) {
   if (S.activeZone === zone) return;
   S.activeZone = zone;
   if (!S.project) return;
-  if (S.dirty || preTextDirty()) saveAll();
+  flushZones();
 }
 
 /* 区的判定沿用旧版（方案 §4）：文本区 = 编辑器面板 mousedown / 文本框聚焦；

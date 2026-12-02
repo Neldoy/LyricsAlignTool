@@ -39,7 +39,6 @@ function doSelectProject(p) {
    * 否则 A 的 resumeAt 会在 B 的 metadata 上执行，甚至自动 play() 起来 */
   cancelPendingTrackSeek();
   S.project = p;
-  S.track = 0;
   S.durationMs = p.duration_ms || 0;
   S.peaks = null;
   S.selection = null;
@@ -62,9 +61,6 @@ function doSelectProject(p) {
   el.player.load();
   S.activeZone = 'wave'; /* 新工程默认在波形区 */
   S.rev = 0;
-  S.preBaseline = null;
-  S.preGenRev = -1;
-  S.lastPreBlock = -1;
   S.navGuard = 0;
   resetEditor();
   applyEditorUI();

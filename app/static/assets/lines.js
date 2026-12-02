@@ -35,7 +35,7 @@ export function scheduleRefresh(rebuild) {
   });
 }
 
-export function renderList() {
+function renderList() {
   var n = S.lines.length;
   var i;
   if (!n) {
@@ -95,7 +95,7 @@ export function scrollListToLine(i) {
 }
 
 /* 与 zoomToLine 同口径，但按行索引（不需要先选中字；不 seek、不播放）。 */
-export function zoomToLineIndex(i) {
+function zoomToLineIndex(i) {
   var l = S.lines[i];
   if (!rt.view || !l) return;
   rt.view.zoomToRange(l.start_ms - 300, l.end_ms + 300);

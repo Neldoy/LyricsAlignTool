@@ -199,7 +199,7 @@ export function switchTrack(t, onOk) {
   t = parseInt(t, 10);
   if (!isFinite(t)) t = 0;
   if (t === S.track) return;
-  if (trackPendingSeek) { trackPendingSeek(); trackPendingSeek = null; }
+  cancelPendingTrackSeek();
   var resumeAt = S.playhead;
   var wasPlaying = !el.player.paused && !el.player.ended;
   S.track = t;
@@ -260,14 +260,19 @@ export function loadPeaks(track, keepView, onOk) {
   });
 }
 
+/* 逐行规范化为新数组（不改入参）。 */
+function normalizeLines(list) {
+  var out = [];
+  for (var i = 0; i < list.length; i++) out.push(normLine(list[i]));
+  return out;
+}
+
 function applyLyrics(res) {
   res = res || {};
   closeWordEditor();
   S.meta = Object.assign({ title: '', artist: '', offset_ms: 0 }, res.meta || {});
   S.offsetApplied = Number(S.meta.offset_ms) || 0;
-  var list = res.lines || [];
-  S.lines = [];
-  for (var i = 0; i < list.length; i++) S.lines.push(normLine(list[i]));
+  S.lines = normalizeLines(res.lines || []);
   S.curLine = S.lines.length ? 0 : -1;
   S.curWord = -1; /* 打开项目默认不选中字：点击波形只移播放轴 */
   S.selection = null;
@@ -305,9 +310,7 @@ function applySavedDoc(doc) {
   S.meta = Object.assign({ title: '', artist: '', offset_ms: 0 }, doc.meta || {});
   S.offsetApplied = Number(S.meta.offset_ms) || 0;
   var list = doc.lines || [];
-  var model = [];
-  for (var i = 0; i < list.length; i++) model.push(normLine(list[i]));
-  S.lines = model;
+  S.lines = normalizeLines(list);
   S.dirty = false;
   if (!S.lines.length) {
     S.curLine = -1;

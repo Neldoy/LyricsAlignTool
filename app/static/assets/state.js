@@ -1,4 +1,4 @@
-/* state.js — 职责：全局应用状态（S）与 DOM / 视图 / 字块条引用（el / view / bar）。
+/* state.js — 职责：全局应用状态（S）与 DOM / 视图 / 字块条引用（el / rt.view / rt.bar）。
  * 依赖：无（ES 模块，无 import）。 */
 'use strict';
 

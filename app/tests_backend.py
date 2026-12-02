@@ -20,7 +20,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-import common  # noqa: E402
 import lyrics_doc  # noqa: E402
 import lyrics_format  # noqa: E402
 import storage as store  # noqa: E402
