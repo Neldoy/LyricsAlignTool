@@ -2946,16 +2946,95 @@
     if (!window.confirm('删除项目「' + name + '」？\n该项目的视频和歌词文件会一起删掉，不能恢复。')) return;
     Api.deleteProject(p.id).then(function () {
       toast('已删除项目 ' + name);
-      if (S.project && S.project.id === p.id) { location.reload(); return; }
+      if (S.project && S.project.id === p.id) {
+        /* 当前工程被删：先清 hash 再刷新，否则刷新后又会尝试恢复这个已不存在的工程 */
+        setHashProject('', true);
+        location.reload();
+        return;
+      }
       return Api.projects().then(function (list) { fillProjects(list); });
     }).catch(function (e) {
       toast('删除失败：' + e.message);
     });
   }
 
-  function enterProject(id) {
+  /* ---------------------------- URL 路由（#/p/<id>） ----------------------------
+   * 进入工程时把 id 写进 hash，刷新 / 前进后退 / 直接粘贴链接都能回到同一工程。
+   * 不写 hash 时（启动页）保持当前地址不变。
+   */
+
+  var HASH_PREFIX = '#/p/';
+
+  function projectHash(id) {
+    return HASH_PREFIX + encodeURIComponent(String(id == null ? '' : id));
+  }
+
+  /* 当前地址里的工程 id；不是 #/p/ 形式时返回空串（视为启动页）。 */
+  function hashProjectId() {
+    var h = String(location.hash || '');
+    if (h.indexOf(HASH_PREFIX) !== 0) return '';
+    try {
+      return decodeURIComponent(h.slice(HASH_PREFIX.length));
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /* 用 pushState 改地址，避免 hashchange 再触发一次选工程；
+   * replace=true 走 replaceState（刷新恢复 / 失败回滚都不新增历史记录）。 */
+  function setHashProject(id, replace) {
+    var next = id ? projectHash(id) : '';
+    if (String(location.hash || '') === next) return;
+    var url = location.pathname + location.search + next;
+    if (history.pushState) {
+      if (replace) history.replaceState(null, '', url);
+      else history.pushState(null, '', url);
+    } else {
+      location.hash = next;
+    }
+  }
+
+  /* 按地址栏恢复：无 hash 显示启动页；hash 指向的工程不存在则清 hash 回启动页。 */
+  function applyRoute() {
+    var id = hashProjectId();
+    if (id && S.project && String(S.project.id) === id) {
+      /* 已经在这个工程上（例如后退到首页后再前进）：只需把启动遮罩收起来 */
+      el.startMask.classList.add('hidden');
+      return;
+    }
+    if (!id) {
+      el.startMask.classList.remove('hidden');
+      return;
+    }
+    var exists = false;
+    for (var i = 0; i < S.projects.length; i++) {
+      if (S.projects[i].id === id) exists = true;
+    }
+    if (!exists) {
+      setHashProject('', true);
+      el.startMask.classList.remove('hidden');
+      toast('项目不存在或已删除');
+      return;
+    }
+    /* 工程在地址栏里出现（刷新 / 前进后退 / 粘贴链接）：选中成功后不再 push 历史 */
+    enterProject(id, true);
+  }
+
+  /* fromRoute=true 表示地址已经是目标工程（刷新恢复 / popstate），不再 push。 */
+  function enterProject(id, fromRoute) {
     el.startMask.classList.add('hidden');
-    return selectProject(id);
+    var want = String(id == null ? '' : id);
+    return selectProject(want).then(function () {
+      var ok = !!(S.project && String(S.project.id) === want);
+      if (ok) {
+        setHashProject(want, !!fromRoute);
+        return true;
+      }
+      /* 没选上（工程不存在 / 切换前同步失败）：地址栏回到当前工程或首页 */
+      setHashProject(S.project ? S.project.id : '', true);
+      if (!S.project) el.startMask.classList.remove('hidden');
+      return false;
+    });
   }
 
   /* Windows「复制文件地址」会带包裹引号，去掉首尾引号和空白（后端也会再清一次）。 */
@@ -3288,7 +3367,7 @@
   }
 
   function bindToolbar() {
-    el.projSel.addEventListener('change', function () { selectProject(el.projSel.value); });
+    el.projSel.addEventListener('change', function () { enterProject(el.projSel.value); });
     el.trackSel.addEventListener('change', function () {
       el.trackSel.title = '音轨';
       switchTrack(parseInt(el.trackSel.value, 10));
@@ -3641,7 +3720,10 @@
     document.addEventListener('keydown', onKeyDown);
     updateScroll();
     requestAnimationFrame(loop);
-    loadProjects();
+    /* 刷新 / 前进后退 / 直接粘贴 #/p/<id> 链接时回到对应工程 */
+    window.addEventListener('popstate', applyRoute);
+    window.addEventListener('hashchange', applyRoute);
+    loadProjects().then(applyRoute);
   }
 
   if (document.readyState === 'loading') {

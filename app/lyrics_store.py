@@ -656,12 +656,24 @@ def is_preprocessed(proj: str) -> bool:
 
 
 def list_projects(data_dir: str) -> list:
-    """扫描 data_dir 下每个子目录。duration_ms 探测失败给 None，不阻塞列表。"""
+    """扫描 data_dir 下每个子目录，按目录 mtime 倒序（最新在最上面）。
+
+    duration_ms 探测失败给 None，不阻塞列表。
+    """
     root = os.path.realpath(data_dir)
     out = []
-    for ent in sorted(os.scandir(root), key=lambda e: e.name):
+    # 按项目目录的最近修改时间倒序：最新导入/改动的排最上面
+    entries = []
+    for ent in os.scandir(root):
         if not ent.is_dir() or ent.name.startswith("."):
             continue
+        try:
+            mtime = ent.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        entries.append((mtime, ent.name, ent))
+    entries.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    for _mtime, _name, ent in entries:
         proj = ent.path
         video = find_video(proj)
         info = {"duration_ms": None, "audio": 0, "video": 0}

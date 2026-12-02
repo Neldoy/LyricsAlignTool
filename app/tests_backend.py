@@ -280,11 +280,31 @@ def test_http(tmp: str) -> None:
     check("内容变化时生成 .bak", os.path.isfile(os.path.join(proj, "lyrics.txt.bak")))
 
 
+# ---------------------------------------------------------------- 6b. 列表顺序
+
+
+def test_projects_order() -> None:
+    case("6b. 项目列表按时间倒序（最新在最上面）")
+    data = tempfile.mkdtemp(prefix="lyrics_order_")
+    try:
+        for name, ts in [("旧项目", 1000000000), ("新项目", 1700000000)]:
+            proj = os.path.join(data, name)
+            os.makedirs(proj)
+            with open(os.path.join(proj, "lyrics_qrc_0.txt"), "w", encoding="utf-8") as fh:
+                fh.write("[0,1000]你好\n")
+            os.utime(proj, (ts, ts))          # 固定目录 mtime
+        client = server.create_app(data).test_client()
+        ids = [it["id"] for it in (client.get("/api/projects").get_json() or [])]
+        check("最新的项目在最上面", ids == ["新项目", "旧项目"], str(ids))
+    finally:
+        shutil.rmtree(data, ignore_errors=True)
+
+
 # ---------------------------------------------------------------- 6b. 删除项目
 
 
 def test_delete_project(tmp: str) -> None:
-    case("6b. 删除项目（DELETE /api/projects/<id>）")
+    case("6c. 删除项目（DELETE /api/projects/<id>）")
     proj = os.path.join(tmp, "待删项目")
     os.makedirs(proj, exist_ok=True)
     with open(os.path.join(proj, "lyrics_qrc_5000.txt"), "w", encoding="utf-8") as fh:
@@ -439,7 +459,7 @@ def test_draft_sync(tmp: str) -> None:
 
 
 def test_path_import(tmp: str) -> None:
-    case("6c. 按路径导入（POST /api/projects/import）")
+    case("6d. 按路径导入（POST /api/projects/import）")
     src = os.path.join(tmp, ".src")
     os.makedirs(src, exist_ok=True)
     video = os.path.join(src, "ep01.mp4")
@@ -864,6 +884,7 @@ def main() -> int:
         test_traversal(tmp)
         test_track()
         test_http(tmp)
+        test_projects_order()
         test_delete_project(tmp)
         test_path_import(tmp)
         test_draft_sync(tmp)

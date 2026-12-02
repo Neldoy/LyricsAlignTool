@@ -68,7 +68,7 @@ legacy 工程仍按原规则兜底任意 txt。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/projects` | 列表：`[{id,name,video,tracks:[{index,label}],lyric_file,has_json,line_count,duration_ms,mode,has_ocr}]`；`mode` = `preprocessed`/`legacy`，`has_ocr` = 工程内有无 `lyrics_ocr.txt`；`duration_ms` 可为 null（未探测，不阻塞列表） |
+| GET | `/api/projects` | 列表：`[{id,name,video,tracks:[{index,label}],lyric_file,has_json,line_count,duration_ms,mode,has_ocr}]`；**按项目目录 mtime 倒序（最新导入/改动的在最上面）**；`mode` = `preprocessed`/`legacy`，`has_ocr` = 工程内有无 `lyrics_ocr.txt`；`duration_ms` 可为 null（未探测，不阻塞列表） |
 | POST | `/api/projects/upload` | multipart：`video`(必填) `ocr`(选，旧 `lyric` 兼容) `name`(选)。`ocr` 含 `[字幕]`+`[语音]` → 预处理工程，返回 `{id, mode:"preprocessed", preprocess:{...}, qrc_name, first_ms}`（无 `[语音]` 时附 `warning`）；含 `<QrcInfos>`/纯文本 → legacy，返回 `{id, mode:"legacy"}`。预处理失败 400 且不建目录；落盘视频与 `lyrics_ocr.txt`（原始字节）。legacy 初稿名以 `_qrc.txt` 结尾时落盘加 `draft_` 前缀（历史行为，保留） |
 | DELETE | `/api/projects/<id>` | 删除整个项目目录（视频/歌词/`.cache`），不可恢复；只允许 data 根下的直接子目录，目录不存在 → 404。Windows 下文件被占用（正在播放）→ 500 `{error}`。返回 `{ok:true, id}` |
 | POST | `/api/projects/import` | 启动页按**本机路径**导入：`{video, lyric, name}`（JSON）。`video` 必填，扩展名须在 `VIDEO_EXTS`（`.mp4/.mkv/.mov/.webm/.m4v/.ts`）；`lyric` 可空（只导入视频）。路径先去掉首尾空白与包裹引号（Windows 复制地址），再转绝对路径；读源文件复制进项目目录，其余落盘/预处理/返回结构与 upload 一致。视频复制失败会删掉半截目录 |
@@ -96,6 +96,8 @@ legacy 工程仍按原规则兜底任意 txt。
 ## 3. 页面结构（单页，`/` 直接返回 index.html）
 
 页面加载后先显示**启动输入页**（`#startMask` 覆盖层）：粘贴/输入「视频路径 + 歌词路径」（`[字幕]`+`[语音]` 对比文件，可选项目名）→ 点「导入」→ `POST /api/projects/import` → 直接进入该项目校对界面；或点「已有项目」列表进入（每行右侧「删除」可删掉整个项目目录，弹窗确认）。输入视频路径时，歌词路径按"去掉最后一个后缀 + `_ocr.txt`"自动带出（`ep01.mp4` / `ep01.ts` → `ep01_ocr.txt`）；歌词框被手动改过后不再覆盖。旧 QRC 初稿/纯文本仍可导入，走 legacy。顶栏 `#projSel` 切换项目不受影响。
+
+**地址栏路由**（2026-12-02）：进入工程时把 id 写进 hash `#/p/<id>`（`history.pushState`，不触发额外 hashchange）；刷新 / 前进后退 / 直接粘贴链接都会按地址恢复工程，工程列表加载完成（`fillProjects`）后由 `applyRoute()` 校验 id 存在再进入。hash 为空（`/`）显示启动页；hash 指向的工程不存在或已删除 → `replaceState` 清 hash、回启动页并 toast「项目不存在或已删除」；删除当前工程先清 hash 再 `location.reload()`。切换工程失败（切换前同步失败）时地址回滚到原工程。下拉 `#projSel` 切换也走 `enterProject`，保证 hash 同步。
 
 ```
 启动页  覆盖层   视频路径/歌词路径/项目名（文本框）+ 「导入」 + 已有项目列表（含删除）
