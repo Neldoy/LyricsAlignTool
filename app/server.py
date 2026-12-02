@@ -129,6 +129,38 @@ def _new_project(root: str, base_name: str):
     return final, proj
 
 
+def _video_ext(filename, *, default=None):
+    """取文件名最后一个扩展名（小写）并校验是否受支持。
+
+    不在 `store.VIDEO_EXTS` 时：给了 `default` 就回退（上传链路沿用 .mp4），
+    否则抛与导入路径一致的不支持错误。
+    """
+    ext = os.path.splitext(os.path.basename(filename))[1].lower()
+    if ext in store.VIDEO_EXTS:
+        return ext
+    if default is not None:
+        return default
+    raise ValueError(
+        f"不支持的视频文件类型：{ext or '无扩展名'}"
+        f"（支持 {' / '.join(store.VIDEO_EXTS)}）"
+    )
+
+
+def _import_project(root, base_name, raw, lyric_name, save_video, error_prefix="保存视频失败"):
+    """导入链路共用尾段：解析歌词 → 建目录 → 落视频 → 写歌词并返回 payload。
+
+    歌词解析失败时不建目录；视频写入失败时回滚已建目录，不留半截项目。
+    """
+    pre_doc, stats, warning = _parse_lyric(raw)
+    final, proj = _new_project(root, base_name)
+    try:
+        save_video(proj)
+    except OSError as exc:
+        shutil.rmtree(proj, ignore_errors=True)
+        raise RuntimeError(f"{error_prefix}：{exc}")
+    return _finish_import(proj, final, raw, lyric_name, pre_doc, stats, warning)
+
+
 def _finish_import(proj, final, raw, lyric_filename, pre_doc, stats, warning):
     """视频已落盘后写歌词/预处理结果，返回响应 payload。"""
     # 原始字节原样落盘（含 BOM/CRLF），永不修改
@@ -200,18 +232,19 @@ def create_app(data_dir: str) -> Flask:
         if lyric is None or not lyric.filename:
             raise ValueError("缺少歌词文件（需要 [字幕]/[语音] 对比文件）")
 
+        ext = _video_ext(file.filename, default=".mp4")
         raw = lyric.read()
-        pre_doc, stats, warning = _parse_lyric(raw)
 
         base_name = request.form.get("name") or os.path.splitext(os.path.basename(file.filename))[0]
-        final, proj = _new_project(root, base_name)
+        payload = _import_project(
+            root,
+            base_name,
+            raw,
+            lyric.filename,
+            lambda proj: file.save(os.path.join(proj, f"video{ext}")),
+        )
 
-        ext = os.path.splitext(file.filename)[1].lower()
-        if ext not in store.VIDEO_EXTS:
-            ext = ".mp4"
-        file.save(os.path.join(proj, f"video{ext}"))
-
-        return jsonify(_finish_import(proj, final, raw, lyric.filename, pre_doc, stats, warning))
+        return jsonify(payload)
 
     @app.post("/api/projects/import")
     @_api
@@ -222,12 +255,7 @@ def create_app(data_dir: str) -> Flask:
             raise ValueError("请求体必须是 JSON 对象")
 
         video_src = store.clean_local_path(body.get("video"))
-        ext = os.path.splitext(video_src)[1].lower()
-        if ext not in store.VIDEO_EXTS:
-            raise ValueError(
-                f"不支持的视频文件类型：{ext or '无扩展名'}"
-                f"（支持 {' / '.join(store.VIDEO_EXTS)}）"
-            )
+        ext = _video_ext(video_src)
 
         if not str(body.get("lyric") or "").strip():
             raise ValueError("缺少歌词文件（需要 [字幕]/[语音] 对比文件）")
@@ -235,18 +263,18 @@ def create_app(data_dir: str) -> Flask:
         with open(lyric_src, "rb") as fh:
             raw = fh.read()
         lyric_name = os.path.basename(lyric_src)
-        pre_doc, stats, warning = _parse_lyric(raw)
 
         base_name = body.get("name") or os.path.splitext(os.path.basename(video_src))[0]
-        final, proj = _new_project(root, base_name)
+        payload = _import_project(
+            root,
+            base_name,
+            raw,
+            lyric_name,
+            lambda proj: shutil.copyfile(video_src, os.path.join(proj, f"video{ext}")),
+            error_prefix="复制视频失败",
+        )
 
-        try:
-            shutil.copyfile(video_src, os.path.join(proj, f"video{ext}"))
-        except OSError as exc:
-            shutil.rmtree(proj, ignore_errors=True)   # 不留半截项目
-            raise RuntimeError(f"复制视频失败：{exc}")
-
-        return jsonify(_finish_import(proj, final, raw, lyric_name, pre_doc, stats, warning))
+        return jsonify(payload)
 
     @app.get("/api/projects/<pid>/video")
     @_api
