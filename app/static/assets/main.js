@@ -108,6 +108,7 @@
       el.btnEditorSync.classList.toggle('dirty', edDirty);
       el.btnEditorSync.title = edDirty ? '保存修改 · 文本区有未保存的修改' : '保存修改（文本区）';
     }
+    if (el.draftWrap) el.draftWrap.classList.toggle('dirty-gutter', edDirty);
     if (el.editorPanel) el.editorPanel.classList.toggle('active-zone', S.activeZone === 'editor');
     if (el.waveWrap) el.waveWrap.classList.toggle('active-zone', S.activeZone === 'wave');
     syncEditorState();
@@ -1657,6 +1658,7 @@
   }
 
   function syncDraftHl() {
+    syncDraftGutter(); /* 行号槽与光标行高亮共用同一次调度（同一帧只跑一遍） */
     var ta = el.draftEditor;
     var hl = el.draftHl;
     var wrap = el.draftWrap;
@@ -1693,6 +1695,147 @@
     hl.hidden = false;
     hl.style.height = h + 'px';
     hl.style.transform = 'translateY(' + Math.round(top) + 'px)';
+  }
+
+  /* ---------------------- 歌词行号槽（12-02 批 6） ----------------------
+   * 只给"歌词行"编号 1..N，口径与左侧歌词行列表、字块条的"第 N/19 行"一致。
+   * 哪行算歌词行严格照 parseDraftText 的建行规则：非空、不是 [ti:]/[ar:]/[al:]/[offset:]/[by:]、
+   * 不是 '<' 开头的 QRC 壳行、不是半截的 '[' 破损行——其余都算（含纯文本的"待对齐行"）。
+   * 位置靠 #draftMirror 逐行插零尺寸标记后读 offsetTop（写一次 + 读 N 次 = 一次布局），
+   * 所以软折行（1 个逻辑行排成 2~3 个视觉行）不会让后面的号整体上移。
+   * 滚动只改 inner 的 translateY，和 #draftHl 完全同一套机制。 */
+  var GUTTER_MIN_W = 380;   /* 编辑区比这窄就整列藏掉（撞视频上限的窗口只剩 272px） */
+  var gutterCache = { val: null, cw: -1, spanByLine: null };
+  var gutterActive = null;
+
+  function isLyricRow(row) {
+    var s = row.trim();
+    if (!s) return false;
+    if (s.charAt(0) === '<') return false;                            /* QRC 壳行 */
+    if (/^\[(?:ti|ar|al|offset|by):/.test(s)) return false;           /* 元信息 */
+    if (s.charAt(0) === '[' && !/^\[\d+,\d+\]/.test(s)) return false; /* 半截/破损行（解析会报错，这里不编号） */
+    return true;
+  }
+
+  /* QRC 壳里的歌词正文区间：解析器只解析 LyricContent="…" 中间那一段，
+   * 行号必须同口径，否则壳的收尾行 `"/>` 会被当成"纯文本待对齐行"多编一个号
+   * （12-02 实测：女驸马示例多出第 20 号，正好落在 `"/>` 上）。 */
+  function shellContentRange(val) {
+    if (!/<QrcInfos/i.test(val) && val.indexOf('LyricContent="') < 0) return null;
+    var m = val.match(/LyricContent="/);
+    if (!m) return null;
+    var start = m.index + m[0].length;
+    var end = val.indexOf('"', start);
+    if (end < 0) end = val.length;
+    return { start: start, end: end };
+  }
+
+  /* 全文灌进镜像层、每行行首插一个零尺寸标记，读回每个逻辑行的视觉行顶 */
+  function buildGutterRows(val) {
+    var m = el.draftMirror;
+    var parts = val.split('\n');
+    var starts = [];
+    var off = 0;
+    var i;
+    for (i = 0; i < parts.length; i++) {
+      starts.push(off);
+      off += parts[i].length + 1;
+    }
+    var shell = shellContentRange(val);
+
+    var frag = document.createDocumentFragment();
+    var marks = [];
+    for (i = 0; i < parts.length; i++) {
+      var mk = document.createElement('span');
+      mk.className = 'ln-mark';
+      frag.appendChild(mk);
+      marks.push(mk);
+      if (parts[i]) frag.appendChild(document.createTextNode(parts[i]));
+      if (i < parts.length - 1) frag.appendChild(document.createTextNode('\n'));
+    }
+    m.replaceChildren(frag);
+
+    var tops = [];
+    for (i = 0; i < parts.length; i++) tops.push(marks[i].offsetTop);
+
+    var rows = [];
+    var no = 0;
+    for (i = 0; i < parts.length; i++) {
+      /* 行首落在壳内才算：闭合引号那一行（`"/>`）行首正好 == end，必须排除 */
+      if (shell && (starts[i] < shell.start || starts[i] >= shell.end)) continue;
+      if (!isLyricRow(parts[i])) continue;
+      rows.push({ line: i, no: ++no, top: tops[i] });
+    }
+    return { rows: rows, tops: tops };
+  }
+
+  function syncDraftGutter() {
+    var ta = el.draftEditor;
+    var g = el.draftGutter;
+    var gi = el.draftGutterInner;
+    var gr = el.draftGrid;
+    var gri = el.draftGridInner;
+    var wrap = el.draftWrap;
+    if (!ta || !g || !gi || !gr || !gri || !wrap) return;
+    /* 窄模式只藏号列（.no-gutter），分隔线保留——它不占宽度 */
+    wrap.classList.toggle('no-gutter', wrap.clientWidth > 0 && wrap.clientWidth < GUTTER_MIN_W);
+    if (ta.readOnly || !ta.value) { g.hidden = true; gr.hidden = true; return; }
+    g.hidden = false;
+    gr.hidden = false;
+
+    var cw = ta.clientWidth;
+    var cs = window.getComputedStyle(ta);
+    var lh = parseFloat(cs.lineHeight);
+    if (!isFinite(lh) || lh <= 0) lh = (parseFloat(cs.fontSize) || 15) * 1.9;
+
+    if (gutterCache.val !== ta.value || gutterCache.cw !== cw) {
+      /* 与高亮层同一口径：content 宽取 textarea 的 clientWidth（已扣掉自身滚动条） */
+      el.draftMirror.style.width = cw + 'px';
+      var built = buildGutterRows(ta.value);
+      var rows = built.rows;
+      var box = document.createDocumentFragment();
+      var spanByLine = {};
+      var i;
+      for (i = 0; i < rows.length; i++) {
+        var s = document.createElement('span');
+        s.className = 'draft-gutter-no';
+        s.textContent = String(rows[i].no);
+        s.style.top = rows[i].top + 'px';
+        s.style.height = lh + 'px';
+        s.style.lineHeight = lh + 'px';
+        box.appendChild(s);
+        spanByLine[rows[i].line] = s;
+      }
+      gi.replaceChildren(box);
+
+      /* 逻辑行分隔线：画在每行与下一行的交界（tops[k] = 第 k 行的视觉行顶），末行下不画 */
+      var grid = document.createDocumentFragment();
+      for (i = 1; i < built.tops.length; i++) {
+        var ln = document.createElement('div');
+        ln.className = 'draft-grid-line';
+        ln.style.top = built.tops[i] + 'px';
+        grid.appendChild(ln);
+      }
+      gri.replaceChildren(grid);
+
+      gutterCache = { val: ta.value, cw: cw, spanByLine: spanByLine };
+      gutterActive = null;
+    }
+
+    /* 光标所在逻辑行 → 它有没有号（元信息/壳行没有，就不高亮任何号） */
+    var pos = ta.selectionStart == null ? 0 : ta.selectionStart;
+    if (pos > ta.value.length) pos = ta.value.length;
+    var line = 0;
+    for (var p = ta.value.indexOf('\n'); p >= 0 && p < pos; p = ta.value.indexOf('\n', p + 1)) line++;
+    var cur = gutterCache.spanByLine ? gutterCache.spanByLine[line] : null;
+    if (cur !== gutterActive) {
+      if (gutterActive) gutterActive.classList.remove('on');
+      if (cur) cur.classList.add('on');
+      gutterActive = cur;
+    }
+    var ty = 'translateY(' + Math.round(-(ta.scrollTop || 0)) + 'px)';
+    gi.style.transform = ty;
+    gri.style.transform = ty;
   }
 
   /* 切换工程时先清空编辑器（载入完成前不可编辑） */
@@ -2386,6 +2529,7 @@
       'btnSync', 'btnAddWord', 'btnDelWord',
       'editorPanel', 'editorFileName', 'editorState', 'btnEditorSync', 'draftEditor',
       'draftWrap', 'draftHl', 'draftMirror', 'draftCaret',
+      'draftGutter', 'draftGutterInner', 'draftGrid', 'draftGridInner',
       'wordEdit', 'btnZoomLine',
       'btnPlay', 'timeCur', 'timeTotal', 'speedSel', 'loopChip', 'btnLoopClear',
       'startMask', 'startVideo', 'startLyric', 'startName', 'btnStartUpload', 'startStatus', 'startList'

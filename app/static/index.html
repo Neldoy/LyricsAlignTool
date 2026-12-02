@@ -61,7 +61,11 @@
         <button class="btn editor-sync" id="btnEditorSync" disabled title="保存修改（文本区）">保存修改</button>
       </div>
       <div class="draft-wrap" id="draftWrap">
+        <!-- 逻辑行分隔线（浅色网格线）：每行之间一条，位置同样由 main.js 按视觉行量出 -->
+        <div class="draft-grid" id="draftGrid" aria-hidden="true"><div class="draft-grid-inner" id="draftGridInner"></div></div>
         <div class="draft-hl" id="draftHl" hidden></div>
+        <!-- 歌词行号槽：只给歌词行编号 1..N（元信息行 / QRC 壳行留空），位置由 main.js 按视觉行量出 -->
+        <div class="draft-gutter" id="draftGutter" aria-hidden="true"><div class="draft-gutter-inner" id="draftGutterInner"></div></div>
         <!-- 度量层：与 textarea 同字同宽，用来量光标所在"视觉行"的 y（软折行会把 1 个逻辑行拆成多行） -->
         <div class="draft-mirror" id="draftMirror" aria-hidden="true"><span id="draftCaret"></span></div>
         <textarea class="draft-editor" id="draftEditor" spellcheck="false">载入工程后显示初稿 txt 内容，可直接编辑；点「保存修改」或切到波形区会自动合并时间并写回。</textarea>

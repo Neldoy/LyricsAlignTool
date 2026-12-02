@@ -12,6 +12,8 @@
   --muted: #86909c;
   --wave: #3d4553;
   --font: -apple-system, "Microsoft YaHei", "PingFang SC", sans-serif;
+  /* 编辑器左侧歌词行号槽宽度（12-02 批 6）；改它会同时改编辑器/镜像层的左内边距 */
+  --gutter-w: 38px;
   /* 波形区三块的高度（12-02 三改）：歌词行高度 = 这三块加起来，见 .wave-row */
   --wave-h: 280px;
   --wave-scroll-h: 14px;
@@ -365,6 +367,79 @@ button, input, select, textarea {
   pointer-events: none;
 }
 
+/* 逻辑行分隔线（12-02 批 6）：每个逻辑行之间一条浅色横线，类似网格线，帮助区分"一句到哪结束"。
+ * 软折行的行（占 2~3 个视觉行）中间不断线，线画在它最后一个视觉行下面——位置由 main.js
+ * 按 #draftMirror 量出的行边界放，滚动只 translateY。颜色比行号列的竖分隔线浅一号，不压文字。 */
+.draft-grid {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.draft-grid[hidden] { display: none; }
+
+.draft-grid-inner {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+}
+
+.draft-grid-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: #eef0f4;
+}
+
+/* 歌词行号槽（12-02 批 6）：左侧一列行号，只给歌词行编号（元信息 / QRC 壳行留空）。
+ * 每个号是绝对定位的 span，top 由 main.js 从 #draftMirror 逐行量出（按视觉行，软折行不会错位），
+ * 滚动只改 inner 的 translateY——和 #draftHl 同一套机制，两者必须一起动。 */
+.draft-gutter {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--gutter-w);
+  overflow: hidden;
+  border-right: 1px solid #e7eaf0; /* 比 #eef0f4 深一档：1x 下要能看出这是一列 */
+  pointer-events: none; /* 点在号上等于点在 textarea 的内边距里，别抢事件 */
+  user-select: none;
+}
+.draft-gutter[hidden] { display: none; }
+
+.draft-gutter-inner {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+}
+
+.draft-gutter-no {
+  position: absolute;
+  right: 8px;
+  color: var(--muted);
+  font: 11.5px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 光标所在歌词行：号变主色加粗（整行底纹由 #draftHl 铺，号也落在底纹上） */
+.draft-gutter-no.on { color: var(--primary); font-weight: 700; }
+
+/* 编辑框有未保存内容：号淡化——这套号是从编辑框文本算的，还没跟模型/左列表同步 */
+.draft-wrap.dirty-gutter .draft-gutter-no { opacity: .45; }
+.draft-wrap.dirty-gutter .draft-gutter-no.on { opacity: 1; }
+
+/* 编辑器太窄（撞视频上限的窗口只剩 ~272px）：整列藏掉，文字用回原内边距 */
+.draft-wrap.no-gutter .draft-gutter { display: none; }
+.draft-wrap.no-gutter .draft-editor,
+.draft-wrap.no-gutter .draft-mirror { padding-left: 10px; }
+
 /* 编辑器字体：等宽（对齐时间戳更整齐；12-02 试过系统黑体，实用后观感更差，已还原）；
  * textarea 与度量层 #draftMirror 必须**完全相同**，所以只在这里声明一次——
  * 分两处写，改字号时漏改一处，高亮就会整行错位（12-02 踩过）。 */
@@ -384,7 +459,8 @@ button, input, select, textarea {
   left: 0;
   width: 100%;
   margin: 0;
-  padding: 8px 10px;
+  /* 左内边距 = 行号槽 + 视觉留白；与 .draft-editor 必须逐项一致（改一处漏一处，行号/高亮就整体错位） */
+  padding: 8px 10px 8px calc(10px + var(--gutter-w));
   border: 0;
   overflow: hidden;
   visibility: hidden;
@@ -396,8 +472,10 @@ button, input, select, textarea {
 }
 
 /* 光标标记：零尺寸 inline-block + vertical-align:top，offsetTop 才落在"行盒顶"。
- * 普通 inline 元素会被基线推下去 4px（实测 24.3px 行高里偏 4px），整行高亮就会矮一截。 */
-#draftCaret {
+ * 普通 inline 元素会被基线推下去 4px（实测 24.3px 行高里偏 4px），整行高亮就会矮一截。
+ * .ln-mark 是行号槽用的同款标记：每行行首一个，量 offsetTop 得到该逻辑行的视觉行顶。 */
+#draftCaret,
+.ln-mark {
   display: inline-block;
   width: 0;
   height: 0;
@@ -410,7 +488,8 @@ button, input, select, textarea {
   width: 100%;
   height: 100%;
   margin: 0;
-  padding: 8px 10px;
+  /* 必须与 .draft-mirror 的 padding 完全一致（含左侧行号槽宽度） */
+  padding: 8px 10px 8px calc(10px + var(--gutter-w));
   border: 0;
   resize: none;
   background: transparent;
