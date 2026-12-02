@@ -1,4 +1,4 @@
-/* wave.js — 波形 / 频谱 / 字边界 / 播放头的 canvas 渲染与鼠标交互
+/* wave.js — 波形 / 字边界 / 播放头的 canvas 渲染与鼠标交互
  * 原生 canvas，无任何第三方依赖。视图模型：pxPerMs + viewStartMs，
  * 所有命中测试都走 timeToX / xToTime，不散落硬编码。 */
 (function () {
@@ -7,12 +7,6 @@
   var RULER_H = 18;
   /* 缩放上限对应的最小可见区间：再放大就看不见上下文了（DESIGN §4.6） */
   var MIN_SPAN_MS = 200;
-  /* 后端 audio.spectrum 返回 mat.tobytes(order="C")，mat 形状 (cols, rows)，
-   * 即 data[frame*rows + bin]：帧优先、每帧内 bin 0 是低频。
-   * 绘制时翻转到“高频在上”。若后端改成 DESIGN §2 字面的 rows×cols 行优先，
-   * 把 SPECTRUM_FRAME_MAJOR 改成 false 即可。 */
-  var SPECTRUM_FRAME_MAJOR = true;
-  var SPECTRUM_FLIP_Y = true;
 
   var C = {
     bg: '#ffffff',
@@ -49,72 +43,6 @@
     ctx.arcTo(x, y + h, x, y, r);
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
-  }
-
-  function b64ToU8(s) {
-    if (!s) return new Uint8Array(0);
-    var bin = atob(s);
-    var n = bin.length;
-    var out = new Uint8Array(n);
-    for (var i = 0; i < n; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  }
-
-  /* 能量 0..255 -> 颜色查找表：深蓝(低) → 蓝 → 青 → 黄 → 亮白(高) */
-  var LUT = (function () {
-    var stops = [
-      [0.00, 8, 16, 48],
-      [0.22, 16, 44, 110],
-      [0.45, 32, 108, 190],
-      [0.65, 90, 180, 220],
-      [0.82, 240, 208, 70],
-      [1.00, 255, 252, 230]
-    ];
-    var t = new Uint8Array(256 * 3);
-    for (var v = 0; v < 256; v++) {
-      var x = v / 255;
-      var done = false;
-      for (var i = 1; i < stops.length && !done; i++) {
-        if (x <= stops[i][0] || i === stops.length - 1) {
-          var a = stops[i - 1];
-          var b = stops[i];
-          var span = (b[0] - a[0]) || 1;
-          var k = clamp((x - a[0]) / span, 0, 1);
-          t[v * 3] = Math.round(a[1] + (b[1] - a[1]) * k);
-          t[v * 3 + 1] = Math.round(a[2] + (b[2] - a[2]) * k);
-          t[v * 3 + 2] = Math.round(a[3] + (b[3] - a[3]) * k);
-          done = true;
-        }
-      }
-    }
-    return t;
-  })();
-
-  /* base64 uint8 频谱 -> 离屏 canvas（逐像素着色，高频在上） */
-  function buildSpectrumImage(sp) {
-    var cols = Math.max(1, sp.cols | 0);
-    var rows = Math.max(1, sp.rows | 0);
-    var data = b64ToU8(sp.data || '');
-    var cv = document.createElement('canvas');
-    cv.width = cols;
-    cv.height = rows;
-    var g = cv.getContext('2d');
-    var img = g.createImageData(cols, rows);
-    var d = img.data;
-    for (var y = 0; y < rows; y++) {
-      var bin = SPECTRUM_FLIP_Y ? (rows - 1 - y) : y;
-      var dstBase = y * cols;
-      for (var x = 0; x < cols; x++) {
-        var v = SPECTRUM_FRAME_MAJOR ? (data[x * rows + bin] || 0) : (data[bin * cols + x] || 0);
-        var o = (dstBase + x) * 4;
-        d[o] = LUT[v * 3];
-        d[o + 1] = LUT[v * 3 + 1];
-        d[o + 2] = LUT[v * 3 + 2];
-        d[o + 3] = 255;
-      }
-    }
-    g.putImageData(img, 0, 0);
-    return { cols: cols, rows: rows, img: cv, duration_ms: sp.duration_ms || 0, hop_ms: sp.hop_ms || 0 };
   }
 
   function niceStep(pxPerMs) {
@@ -321,8 +249,7 @@
     ctx.fillRect(0, 0, this.w, this.h);
 
     this.drawGrid();
-    if (this.host.getMode() === 'spectrum') this.drawSpectrum();
-    else this.drawWave();
+    this.drawWave();
 
     this.drawRuler();
     this.drawLineWords();
@@ -360,21 +287,6 @@
     }
   };
 
-  WaveView.prototype.drawSpectrum = function () {
-    var sp = this.host.getSpectrum();
-    if (!sp || !sp.img) return;
-    var ctx = this.ctx;
-    var dur = sp.duration_ms || this.host.getDurationMs() || 1;
-    var top = RULER_H + 1;
-    var h = this.h - top - 1;
-    if (h <= 0) return;
-    var t0 = clamp(this.viewStart / dur, 0, 1);
-    var t1 = clamp(this.viewEnd() / dur, 0, 1);
-    if (t1 <= t0) return;
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(sp.img, t0 * sp.cols, 0, Math.max(1, (t1 - t0) * sp.cols), sp.rows, 0, top, this.w, h);
-  };
-
   WaveView.prototype.drawRuler = function () {
     var ctx = this.ctx;
     var w = this.w;
@@ -406,7 +318,6 @@
 
   /* 竖向网格线画在波形下面，避免浅灰线压在深色波形上 */
   WaveView.prototype.drawGrid = function () {
-    if (this.host.getMode() === 'spectrum') return;
     var ctx = this.ctx;
     var step = niceStep(this.pxPerMs);
     var start = Math.ceil(this.viewStart / step) * step;
@@ -547,16 +458,14 @@
   };
 
   WaveView.prototype.drawHint = function () {
-    var hasData = this.host.getMode() === 'spectrum'
-      ? !!this.host.getSpectrum()
-      : !!(this.host.getPeaks() && this.host.getPeaks().points && this.host.getPeaks().points.length);
-    if (hasData) return;
+    var pk = this.host.getPeaks();
+    if (pk && pk.points && pk.points.length) return;
     var ctx = this.ctx;
     ctx.fillStyle = C.hint;
     ctx.font = '12px "Microsoft YaHei", -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(this.host.getMode() === 'spectrum' ? '频谱未加载' : '波形未加载', this.w / 2, this.h / 2);
+    ctx.fillText('波形未加载', this.w / 2, this.h / 2);
     ctx.textAlign = 'left';
   };
 
@@ -1035,7 +944,6 @@
     if (d && !d.armed) this.host.onClickWord(d.line, d.word); /* 没拖 = 点击（toggle 选中） */
   };
 
-  WaveView.buildSpectrumImage = buildSpectrumImage;
   window.WaveView = WaveView;
   window.WordBar = WordBar;
 })();

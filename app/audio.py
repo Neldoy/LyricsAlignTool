@@ -1,17 +1,15 @@
 # -*- coding: utf-8 -*-
-"""音频处理：抽轨、时长探测、波形峰值、频谱。
+"""音频处理：抽轨、时长探测、波形峰值。
 
 只依赖 ffmpeg + numpy（**没有 ffprobe**），所有探测都靠解析 ffmpeg 的 stderr。
 对外接口：
 - `probe_info(path)`       -> {"duration_ms", "audio", "video"}（读容器头，不解码，快）
 - `extract_track(...)`     -> 抽第 N 条音轨到 .cache/aN.m4a（copy 失败退化为 aac 重编码）
 - `peaks(path)`            -> {"duration_ms", "points": [0..1] × ≤8000}
-- `spectrum(path)`         -> {"duration_ms", "cols", "rows", "hop_ms", "data": base64}
 """
 
 from __future__ import annotations
 
-import base64
 import os
 import re
 import subprocess
@@ -227,63 +225,4 @@ def peaks(path: str, sample_rate: int = 8000, max_points: int = 8000) -> dict:
     return {
         "duration_ms": pcm_duration_ms(pcm, sample_rate),
         "points": peak_points(pcm, max_points),
-    }
-
-
-# ---------------------------------------------------------------- 频谱
-
-SPEC_ROWS = 64          # 取前 64 个频点（8kHz 采样 → 25Hz 一格，覆盖 ~1.6kHz 人声区）
-SPEC_WIN_MS = 40        # 窗长
-SPEC_HOP_MS = 20        # 步长
-
-
-def spectrum_matrix(
-    pcm: np.ndarray,
-    sample_rate: int = 8000,
-    win_ms: int = SPEC_WIN_MS,
-    hop_ms: int = SPEC_HOP_MS,
-    rows: int = SPEC_ROWS,
-) -> np.ndarray:
-    """STFT → uint8 矩阵，形状 (cols, rows)，每列一帧。"""
-    n = int(pcm.size)
-    win = max(8, int(round(sample_rate * win_ms / 1000.0)))
-    hop = max(1, int(round(sample_rate * hop_ms / 1000.0)))
-    if n < win:
-        return np.zeros((0, rows), dtype=np.uint8)
-
-    cols = 1 + (n - win) // hop
-    window = np.hanning(win).astype(np.float32)
-    # 频点上限：rfft 只有 win/2+1 个频点
-    bins = min(rows, win // 2 + 1)
-
-    spec = np.zeros((cols, rows), dtype=np.float32)
-    mono = pcm.astype(np.float32) / 32768.0
-    for f in range(cols):
-        seg = mono[f * hop: f * hop + win] * window
-        mag = np.abs(np.fft.rfft(seg))[:bins]
-        spec[f, :bins] = mag
-
-    # 对数压缩：相对全局峰值的 dB，截到 -60dB，再映射到 0..255
-    peak = float(spec.max())
-    if peak <= 0:
-        return np.zeros((cols, rows), dtype=np.uint8)
-    db = 20.0 * np.log10(np.maximum(spec, 1e-9) / peak)
-    db = np.clip(db, -60.0, 0.0)
-    data = ((db + 60.0) / 60.0 * 255.0).round().astype(np.uint8)
-    return data
-
-
-def spectrum(path: str, sample_rate: int = 8000) -> dict:
-    pcm = read_pcm(path, sample_rate)
-    mat = spectrum_matrix(pcm)
-    cols = int(mat.shape[0])
-    rows = int(mat.shape[1])
-    # 行优先：data[frame*rows + bin]
-    blob = mat.tobytes(order="C")
-    return {
-        "duration_ms": pcm_duration_ms(pcm, sample_rate),
-        "cols": cols,
-        "rows": rows,
-        "hop_ms": SPEC_HOP_MS,
-        "data": base64.b64encode(blob).decode("ascii"),
     }

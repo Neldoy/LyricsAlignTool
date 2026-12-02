@@ -11,8 +11,6 @@
     track: 0,
     durationMs: 0,
     peaks: null,
-    spectrum: null,
-    mode: 'wave',
     lines: [],
     meta: { title: '', artist: '', offset_ms: 0 },
     curLine: -1,
@@ -317,6 +315,8 @@
     var hasWord = !!w;
     if (el.btnAddWord) el.btnAddWord.disabled = !hasWord;
     if (el.btnDelWord) el.btnDelWord.disabled = !hasWord;
+    /* 本行波形：语义是"缩放到选中字所在行"，没选中字就灰着（Q6） */
+    if (el.btnZoomLine) el.btnZoomLine.disabled = !hasWord;
     if (el.btnFillGaps) el.btnFillGaps.disabled = !S.lines.length;
     updateDirtyUI(); /* 含 #editorState 角标与双区高亮 */
   }
@@ -1086,9 +1086,11 @@
 
   /* ------------------------------ 缩放 ------------------------------ */
 
+  /* 缩放到"选中字所在行"：没有选中字就什么也不做（按钮此时是禁用的，Z 键同理） */
   function zoomToLine() {
+    if (!curWord() || !view) return;
     var l = curLine();
-    if (!l || !view) return;
+    if (!l) return;
     view.zoomToRange(l.start_ms - 300, l.end_ms + 300);
   }
 
@@ -1379,6 +1381,7 @@
     });
   }
 
+  /* 音轨下拉：只铺选项，选中值由调用方（载入工程 / 用户切换）决定 */
   function buildTracks(tracks) {
     el.trackSel.replaceChildren();
     var list = (Array.isArray(tracks) && tracks.length) ? tracks : [{ index: 0, label: '原音' }];
@@ -1390,9 +1393,19 @@
       el.trackSel.appendChild(o);
     }
     el.trackSel.value = String(S.track || 0);
+    return list;
   }
 
-  function loadPeaks(track) {
+  /* 默认音轨：人声（打歌词最准，12-02 D13）。没有该轨就退回第 0 轨 */
+  function pickDefaultTrack(list) {
+    for (var i = 0; i < list.length; i++) {
+      var lab = String((list[i] && list[i].label) || '');
+      if (lab.indexOf('人声') === 0) return list[i].index != null ? +list[i].index : i;
+    }
+    return 0;
+  }
+
+  function loadPeaks(track, keepView) {
     if (!S.project) return Promise.resolve();
     var id = S.project.id;
     return Api.peaks(id, track).then(function (pk) {
@@ -1402,35 +1415,11 @@
         S.durationMs = pk.duration_ms;
         el.timeTotal.textContent = fmtTime(S.durationMs);
       }
-      if (view) view.fit();
+      if (!view) return;
+      /* 切轨走 keepView：保住当前缩放和视口，别把人弹回全曲（12-02 D14） */
+      if (keepView) view.draw(); else view.fit();
     }).catch(function (e) {
       setStatus('波形加载失败：' + e.message, true);
-    });
-  }
-
-  function ensureSpectrum() {
-    if (!S.project) return Promise.resolve();
-    if (S.spectrum && S.spectrum.track === S.track) return Promise.resolve();
-    var id = S.project.id;
-    var track = S.track;
-    setStatus('频谱加载中…');
-    return Api.spectrum(id, track).then(function (sp) {
-      if (S.track !== track) return;
-      var img = WaveView.buildSpectrumImage(sp);
-      img.track = track;
-      S.spectrum = img;
-      if (!S.durationMs && sp.duration_ms) {
-        S.durationMs = sp.duration_ms;
-        el.timeTotal.textContent = fmtTime(S.durationMs);
-        if (view) view.fit();
-      }
-      setStatus('就绪');
-      if (view) view.draw();
-    }).catch(function (e) {
-      setStatus('频谱加载失败：' + e.message, true);
-      S.mode = 'wave';
-      el.btnMode.textContent = '波形';
-      if (view) view.draw();
     });
   }
 
@@ -1974,8 +1963,6 @@
     S.track = 0;
     S.durationMs = p.duration_ms || 0;
     S.peaks = null;
-    S.spectrum = null;
-    S.mode = 'wave';
     S.selection = null;
     S.playRange = null;
     S.lines = [];
@@ -1987,12 +1974,12 @@
     S.dirty = false;
     S.activeZone = 'wave'; /* 新工程默认激活波形区 */
     el.projSel.value = p.id;
-    el.btnMode.textContent = '波形';
-    buildTracks(p.tracks);
+    S.track = pickDefaultTrack(buildTracks(p.tracks));
+    el.trackSel.value = String(S.track);
     el.timeTotal.textContent = fmtTime(S.durationMs);
     el.timeCur.textContent = fmtTime(0);
     el.video.src = Api.videoUrl(p.id);
-    el.player.src = Api.audioUrl(p.id, 0);
+    el.player.src = Api.audioUrl(p.id, S.track);
     el.player.load();
     resetEditor();
     el.saveState.classList.remove('err');
@@ -2001,7 +1988,7 @@
     setStatus('载入…');
     refresh(true);
     updateScroll();
-    return Promise.all([loadPeaks(0), loadLyrics(), loadDraft()]).then(function () {
+    return Promise.all([loadPeaks(S.track), loadLyrics(), loadDraft()]).then(function () {
       if (view) view.fit();
     });
   }
@@ -2252,7 +2239,7 @@
   function cacheEls() {
     var ids = [
       'projSel', 'btnImport', 'importFile', 'btnFillGaps', 'btnExport', 'saveState',
-      'trackSel', 'btnMode', 'zoomIn', 'zoomOut', 'zoomFit', 'video', 'player',
+      'trackSel', 'zoomFit', 'video', 'player',
       'stage', 'btnFold', 'waveWrap', 'waveCanvas', 'wordWrap', 'wordCanvas',
       'lineList', 'lineCount',
       'waveScroll', 'waveScrollThumb',
@@ -2270,9 +2257,7 @@
     getLines: function () { return S.lines; },
     getCurrent: function () { return { line: S.curLine, word: S.curWord }; },
     getSelection: function () { return S.selection; },
-    getMode: function () { return S.mode; },
     getPeaks: function () { return S.peaks; },
-    getSpectrum: function () { return S.spectrum; },
     beginEdit: function () { pushUndo(); },
     endEdit: function () { /* 拖动结束，快照已在 beginEdit 压栈 */ },
     onSeek: function (ms, seekAudio) { seekTo(ms, seekAudio !== false); },
@@ -2311,18 +2296,26 @@
     el.trackSel.addEventListener('change', function () {
       var t = parseInt(el.trackSel.value, 10);
       if (!isFinite(t)) t = 0;
+      if (t === S.track) return;
+      /* 切轨保留视图与选区（12-02 D14）：只换音频与波形数据，
+       * 不动 pxPerMs / viewStart / 选区 / 循环区间，播放头也不回零 */
+      var resumeAt = S.playhead;
+      var wasPlaying = !el.player.paused && !el.player.ended;
       S.track = t;
-      S.peaks = null;
-      S.spectrum = null;
-      S.selection = null;
-      S.playRange = null;
-      setLoopChip();
+      S.peaks = null; /* 新波形到位前按空态画，免得旧轨波形配新轨声音 */
+      if (view) view.draw();
       if (!S.project) return;
+      el.player.addEventListener('loadedmetadata', function once() {
+        el.player.removeEventListener('loadedmetadata', once);
+        try { el.player.currentTime = Math.max(0, resumeAt) / 1000; } catch (e) { /* ignore */ }
+        if (wasPlaying) {
+          var pr = el.player.play();
+          if (pr && pr.catch) pr.catch(function () { /* 自动播放被拒就静默 */ });
+        }
+      });
       el.player.src = Api.audioUrl(S.project.id, t);
       el.player.load();
-      loadPeaks(t);
-      if (S.mode === 'spectrum') ensureSpectrum();
-      else if (view) view.draw();
+      loadPeaks(t, true);
     });
     el.btnImport.addEventListener('click', function () { el.importFile.click(); });
     el.importFile.addEventListener('change', function (e) {
@@ -2340,14 +2333,6 @@
     });
     el.btnFillGaps.addEventListener('click', fillGaps);
     el.btnExport.addEventListener('click', exportQrc);
-    el.btnMode.addEventListener('click', function () {
-      S.mode = S.mode === 'wave' ? 'spectrum' : 'wave';
-      el.btnMode.textContent = S.mode === 'wave' ? '波形' : '频谱';
-      if (S.mode === 'spectrum') ensureSpectrum();
-      else if (view) view.draw();
-    });
-    el.zoomIn.addEventListener('click', function () { if (view) view.zoomBy(1.6); });
-    el.zoomOut.addEventListener('click', function () { if (view) view.zoomBy(1 / 1.6); });
     el.zoomFit.addEventListener('click', function () { if (view) view.fit(); });
     el.btnZoomLine.addEventListener('click', zoomToLine);
     el.btnPlay.addEventListener('click', togglePlay);

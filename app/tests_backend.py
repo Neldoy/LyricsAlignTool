@@ -2,13 +2,12 @@
 """后端自测：直接 `python app/tests_backend.py` 跑，不依赖 pytest。
 
 覆盖：QRC 解析、纯文本均分、lyrics.json 往返、路径穿越拒绝、track 越界拒绝，
-外加 HTTP 层冒烟（ping / projects / Range 206 / export 头部）。
+外加 HTTP 层冒烟（ping / projects / Range 206 / export 头部 / 已删端点 404）。
 真实素材缺失时相关用例自动跳过。
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import os
@@ -200,17 +199,6 @@ def test_track() -> None:
           resp.headers.get("Content-Range"))
     check("Range 返回 1024 字节", len(resp.data) == 1024, str(len(resp.data)))
 
-    # spectrum 形状
-    resp = client.get("/api/projects/e2e/spectrum?track=1")
-    sp = resp.get_json() or {}
-    raw = base64.b64decode(sp.get("data") or "")
-    check("spectrum 200", resp.status_code == 200)
-    check("spectrum rows = 64", sp.get("rows") == 64, str(sp.get("rows")))
-    check("spectrum hop = 20", sp.get("hop_ms") == 20, str(sp.get("hop_ms")))
-    check("spectrum 字节数 = rows*cols",
-          len(raw) == (sp.get("rows") or 0) * (sp.get("cols") or 0),
-          f"{len(raw)} vs {sp.get('cols')}x{sp.get('rows')}")
-
     # 未知项目 404
     resp = client.get("/api/projects/不存在的项目/lyrics")
     check("未知项目 -> 404", resp.status_code == 404, str(resp.status_code))
@@ -231,6 +219,11 @@ def test_http(tmp: str) -> None:
     client = app.test_client()
 
     check("/api/ping", client.get("/api/ping").get_json() == {"ok": True})
+
+    # 频谱已随 12-02 改版整体删除：路由表里不许再有它（不依赖真实素材，永远会跑）
+    routes = [str(r) for r in app.url_map.iter_rules()]
+    check("频谱路由已删除", not any("spectrum" in r for r in routes),
+          str([r for r in routes if "spectrum" in r]))
 
     items = client.get("/api/projects").get_json() or []
     got = next((i for i in items if i["id"] == "样例"), None)

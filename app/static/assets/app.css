@@ -108,7 +108,15 @@ button, input, select, textarea {
 .sel.small { height: 24px; }
 
 #projSel { min-width: 150px; }
-#trackSel { min-width: 84px; }
+/* 音轨下拉已移到波形区工具条（12-02）：与 .wave-tool 同高，窄一点但装得下 4 字 */
+#trackSel {
+  pointer-events: auto;
+  flex: 0 0 auto;
+  height: 26px;
+  min-width: 84px;
+  max-width: 104px;
+  font-size: 12px;
+}
 
 .save-state {
   flex: 0 0 auto;
@@ -351,8 +359,8 @@ button, input, select, textarea {
 
 .wave-wrap {
   position: relative;
-  /* 定高 340px（= 改版前约 60%），腾出的高度归 .stage；窗口更高时差值也归编辑器 */
-  flex: 0 0 340px;
+  /* 定高 280px（= 改版前约 50%），腾出的高度归 .stage；窗口更高时差值也归编辑器 */
+  flex: 0 0 280px;
   min-height: 0;
   margin-top: 8px;
   background: var(--panel);
@@ -361,21 +369,25 @@ button, input, select, textarea {
   overflow: hidden;
 }
 
-/* 波形区右端叠加竖排按钮条：保存 / 添字 / 删字（不占波形布局宽度） */
+/* 波形区顶部悬浮工具条（12-02）：左侧音轨+三个视图按钮，右侧保存。
+ * 落在标尺（18px）下方的空白带里，不遮刻度；空白处 pointer-events 穿透到画布。 */
 .wave-tools {
   position: absolute;
-  top: 8px;
+  top: 22px;
+  left: 8px;
   right: 8px;
   z-index: 5;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 6px;
+  pointer-events: none;
 }
 
 .wave-tool {
-  width: 54px;
-  height: 30px;
-  padding: 0;
+  pointer-events: auto;
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 9px;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: rgba(255, 255, 255, .94);
@@ -389,6 +401,8 @@ button, input, select, textarea {
 .wave-tool:disabled { opacity: .45; cursor: default; }
 .wave-tool.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
 .wave-tool.primary:hover { background: #1a6bb8; border-color: #1a6bb8; }
+/* 保存永远贴工具条最右端 */
+.wave-tool.save { margin-left: auto; }
 /* 波形区有未保存修改：保存钮描一圈橙（与文本区 #btnEditorSync.dirty 同款） */
 .wave-tool.dirty { border-color: #f0a020; box-shadow: 0 0 0 2px rgba(240, 160, 32, .35); }
 

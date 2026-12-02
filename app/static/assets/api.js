@@ -87,9 +87,6 @@
     peaks: function (id, track) {
       return getJSON(base(id) + '/peaks?track=' + encodeURIComponent(track));
     },
-    spectrum: function (id, track) {
-      return getJSON(base(id) + '/spectrum?track=' + encodeURIComponent(track));
-    },
     audioUrl: function (id, track) {
       return base(id) + '/audio?track=' + encodeURIComponent(track);
     },

@@ -42,13 +42,6 @@
     <select id="projSel" class="sel" title="项目"></select>
     <button id="btnImport" class="btn" title="导入初稿 txt（按音轨时长均分）">导入初稿</button>
     <span class="sep"></span>
-    <select id="trackSel" class="sel" title="音轨"></select>
-    <button id="btnMode" class="btn" title="波形 / 频谱切换">波形</button>
-    <span class="sep"></span>
-    <button id="zoomOut" class="btn icon" title="缩小（滚轮亦可）">−</button>
-    <button id="zoomFit" class="btn" title="适配视图 (F)">适配</button>
-    <button id="zoomIn" class="btn icon" title="放大（滚轮亦可）">+</button>
-    <button id="btnZoomLine" class="btn" title="缩放到本行（Z）">缩放到本行</button>
     <button id="btnFillGaps" class="btn" title="一键匹配时间：逐行把字尾补到后字起点前 1ms（只补句内空隙）">一键匹配时间</button>
     <button id="btnExport" class="btn" title="导出 QRC 文本">导出 QRC</button>
   </div>
@@ -83,9 +76,12 @@
     <div class="wave-wrap" id="waveWrap">
       <canvas id="waveCanvas" class="fill"></canvas>
       <div class="wave-tools" id="waveTools">
-        <button class="wave-tool primary" id="btnSync" title="保存 (Ctrl+S)">保存</button>
+        <select id="trackSel" class="sel" title="音轨"></select>
+        <button class="wave-tool" id="zoomFit" title="整曲波形：缩放回全曲（双击波形 / F 亦可）">整曲波形</button>
+        <button class="wave-tool" id="btnZoomLine" title="本行波形：缩放到选中字所在行（先选中一个字 / Z）" disabled>本行波形</button>
         <button class="wave-tool" id="btnAddWord" title="在当前字之前插入一个字 (Insert)" disabled>添字</button>
         <button class="wave-tool" id="btnDelWord" title="删除当前字 (Delete)" disabled>删字</button>
+        <button class="wave-tool primary save" id="btnSync" title="保存 (Ctrl+S)">保存</button>
       </div>
     </div>
 

@@ -183,15 +183,6 @@ def create_app(data_dir: str) -> Flask:
         path = _audio_path(proj, vpath, idx)
         return jsonify(audio.peaks(path))
 
-    @app.get("/api/projects/<pid>/spectrum")
-    @_api
-    def spectrum(pid):
-        proj = _project(root, pid)
-        vpath = _video(proj, pid)
-        idx = _track(request.args.get("track"), _track_count(vpath))
-        path = _audio_path(proj, vpath, idx)
-        return jsonify(audio.spectrum(path))
-
     # ------------------------------------------------------------ 歌词
 
     @app.get("/api/projects/<pid>/lyrics")
