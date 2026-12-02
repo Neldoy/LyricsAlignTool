@@ -24,6 +24,7 @@
     dirty: false,
     /* ---- 预处理 v2：单文本框（方案 §5） ---- */
     startAutoLyric: '',      // 启动页上次自动带出的歌词路径（判断用户是否手动改过）
+    activeZone: 'wave',      // 当前编辑区：'wave'（波形/字块/列表）| 'editor'（文本框）
     rev: 0,                  // 模型修订号：每次置脏自增（保存在途期间的新编辑据此避免被回灌覆盖）
     savingAll: null,         // saveAll 在途 promise（防重入）
     preBaseline: null,       // textarea 基线（上次生成/保存的内容）
@@ -1786,6 +1787,7 @@
     el.video.src = Api.videoUrl(p.id);
     el.player.src = Api.audioUrl(p.id, S.track);
     el.player.load();
+    S.activeZone = 'wave'; /* 新工程默认在波形区 */
     S.rev = 0;
     S.preBaseline = null;
     S.preGenRev = -1;
@@ -2249,6 +2251,31 @@
     }
   }
 
+  /* 切换编辑区（文本区 ↔ 波形区）：离开区有未保存修改就先走 saveAll。
+   * 预处理模式只有一个保存入口，和切工程前的 flushZones 同口径；
+   * 失败时 saveAll 自己报错，当前区照常切换（不阻塞点击）。 */
+  function activateZone(zone) {
+    if (zone !== 'wave' && zone !== 'editor') return;
+    if (S.activeZone === zone) return;
+    S.activeZone = zone;
+    if (!S.project) return;
+    if (S.dirty || preTextDirty()) saveAll();
+  }
+
+  /* 区的判定沿用旧版（方案 §4）：文本区 = 编辑器面板 mousedown / 文本框聚焦；
+   * 波形区 = 波形画布 / 字块条 / 左列表 / 横向滚动条 mousedown。
+   * 用 capture 保证在区内的业务点击之前先落盘。 */
+  function bindZoneSwitch() {
+    var toEditor = function () { activateZone('editor'); };
+    var toWave = function () { activateZone('wave'); };
+    if (el.editorPanel) el.editorPanel.addEventListener('mousedown', toEditor, true);
+    if (el.draftEditor) el.draftEditor.addEventListener('focus', toEditor);
+    var waveEls = [el.waveWrap, el.wordWrap, el.lineList, el.waveScroll];
+    for (var i = 0; i < waveEls.length; i++) {
+      if (waveEls[i]) waveEls[i].addEventListener('mousedown', toWave, true);
+    }
+  }
+
   function bindPanel() {
     /* 改字入口：字块条双击后的就地输入框（#wEdit 已随"当前字"面板删除，Enter 走同一入口） */
     el.wordEdit.addEventListener('keydown', function (e) {
@@ -2385,6 +2412,7 @@
       readOnly: !!(el.draftEditor && el.draftEditor.readOnly),
       curLine: S.curLine,
       curWord: S.curWord,
+      activeZone: S.activeZone,
       lastPreBlock: S.lastPreBlock,
       selectionStart: el.draftEditor && el.draftEditor.selectionStart != null ? el.draftEditor.selectionStart : null,
       value: editorValue()
@@ -2443,6 +2471,7 @@
     bindPanel();
     bindWaveTools();
     bindEditor();
+    bindZoneSwitch(); /* 文本区 ↔ 波形区切换时自动保存离开区的修改 */
     bindMedia();
     applyRate(); /* 启动即应用 footer 的默认倍速（0.5） */
     renderPanel(); /* 初始态：无工程 → 编辑器"未载入"、添字/删字禁用 */

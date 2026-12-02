@@ -249,6 +249,9 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
 - **保存链路**：`#btnSync` / `#btnEditorSync` / `Ctrl+S` 统一 `saveAll()` →
   `POST /api/projects/<id>/lyrics/save` → 响应 `doc` 回灌并重建 textarea 基线；只有一个脏
   状态（`#editorState` = 已保存/有修改）；导出前若脏先保存。
+- **切换编辑区自动保存**（D6）：文本区 ↔ 波形区（文本框/编辑器面板 vs 波形/字块条/左列表/
+  横向滚动条）切换时，离开区若脏（`S.dirty || preTextDirty()`）先走同一个 `saveAll()`；
+  失败由 `saveAll` 报错，不阻塞切换。
 - **三向联动**：只有一个"当前行" `S.curLine`（12-02 起选中与播放合并，`S.playingLine` 已删除）。
   文本框光标跨块 / 点左列表行 / 点字块 / 方向键都是"选择该行"：当前行移动到该行并 seek 到
   行首（点字块则到该字），左列表滚入可视、波形展开到该句 ±300ms、文本框光标落到该块
