@@ -12,8 +12,22 @@
  *   hosts.js    WaveView / WordBar host 适配器
  *   keyboard.js 全局快捷键
  *   debug.js    只读调试钩子（window.__*）
- * 依赖：以上全部（加载顺序见 index.html；main.js 最后加载）。 */
+ * 依赖：以上全部（ES 模块入口，由 index.html 以 type="module" 加载）。 */
 'use strict';
+
+import { S, el, rt } from './state.js';
+import { Api, WaveView, WordBar } from './deps.js';
+import { $ } from './util.js';
+import { setStatus, toast, preTextDirty } from './status.js';
+import { renderPanel, zoomToLine, bindLineList } from './lines.js';
+import { insertWord, deleteWord, bindWordEditor } from './editing.js';
+import { bindEditor } from './editor.js';
+import { togglePlay, setLoopChip, switchTrack, saveAll, applyRate, bindMedia, loop } from './playback.js';
+import { applyRoute, goHome, cleanLocalPath, onStartVideoInput, startImport, loadProjects, exportQrc } from './project.js';
+import { updateScroll, bindScroll } from './viewport.js';
+import { waveHost, barHost } from './hosts.js';
+import { onKeyDown } from './keyboard.js';
+import './debug.js';
 
 /* ------------------------------ 绑定 ------------------------------ */
 
@@ -52,7 +66,7 @@ function bindToolbar() {
     toast('音频加载失败，换条音轨或稍后重试');
   });
   el.btnExport.addEventListener('click', exportQrc);
-  el.zoomFit.addEventListener('click', function () { if (view) view.fit(); });
+  el.zoomFit.addEventListener('click', function () { if (rt.view) rt.view.fit(); });
   el.btnZoomLine.addEventListener('click', zoomToLine);
   el.btnPlay.addEventListener('click', togglePlay);
   /* 倍速必须同时写 defaultPlaybackRate：切轨/换项目会 load()，
@@ -62,7 +76,7 @@ function bindToolbar() {
     S.selection = null;
     S.playRange = null;
     setLoopChip();
-    if (view) view.draw();
+    if (rt.view) rt.view.draw();
   });
 }
 
@@ -106,12 +120,12 @@ function bindZoneSwitch() {
 
 function init() {
   cacheEls();
-  view = new WaveView(el.waveCanvas, waveHost);
-  bar = new WordBar(el.wordCanvas, barHost, view);
+  rt.view = new WaveView(el.waveCanvas, waveHost);
+  rt.bar = new WordBar(el.wordCanvas, barHost, rt.view);
   /* 视图一变（缩放 / 平移 / 滚动条 / resize）滚动条和字块条都要跟着刷 */
-  view.onViewChange = function () {
+  rt.view.onViewChange = function () {
     updateScroll();
-    if (bar) bar.draw();
+    if (rt.bar) rt.bar.draw();
   };
   bindToolbar();
   bindScroll();

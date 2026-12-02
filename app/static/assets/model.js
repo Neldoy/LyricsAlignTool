@@ -1,12 +1,15 @@
 /* model.js — 职责：歌词模型工具（行规范化 / 重拼 / 质量检查 / 快照 / 文档构造）。
- * 依赖：state.js（S）。 */
+ * 依赖：state.js（S）、util.js（clamp / two）。 */
 'use strict';
+
+import { S } from './state.js';
+import { clamp, two } from './util.js';
 
 /* ---------------------------- 模型工具 ---------------------------- */
 
 /* v2 行扩展字段（方案 §3.2）：加载 / 编辑 / 保存全程保留。 */
 var LINE_EXTRA_KEYS = ['ocr_text', 'asr_raw_text', 'ocr_start_ms', 'ocr_end_ms', 'kind', 'aligned', 'flags'];
-function copyLineExtras(dst, raw) {
+export function copyLineExtras(dst, raw) {
   if (!raw) return dst;
   for (var i = 0; i < LINE_EXTRA_KEYS.length; i++) {
     var k = LINE_EXTRA_KEYS[i];
@@ -18,7 +21,7 @@ function copyLineExtras(dst, raw) {
   return dst;
 }
 
-function normLine(raw) {
+export function normLine(raw) {
   var words = [];
   var src = (raw && raw.words) || [];
   for (var i = 0; i < src.length; i++) {
@@ -68,7 +71,7 @@ function normLine(raw) {
   return copyLineExtras({ start_ms: start, end_ms: end, text: text, words: words }, raw);
 }
 
-function recomputeLine(l) {
+export function recomputeLine(l) {
   if (!l.words || !l.words.length) return l;
   var minS = l.words[0].start_ms;
   var maxE = l.words[0].end_ms;
@@ -87,7 +90,7 @@ function recomputeLine(l) {
 
 /* 文本编辑后的行重拼（DESIGN §4.5）：text=逐字拼接，start=首字 start，end=末字 end。
  * 与 recomputeLine 的区别：这里严格取首/末字，而不是全行最小/最大，语义更直白。 */
-function reflowLine(l) {
+export function reflowLine(l) {
   if (!l) return l;
   if (!l.words || !l.words.length) { l.text = ''; return l; }
   var buf = '';
@@ -98,18 +101,18 @@ function reflowLine(l) {
   return l;
 }
 
-function curLine() {
+export function curLine() {
   return S.curLine >= 0 && S.curLine < S.lines.length ? S.lines[S.curLine] : null;
 }
 
-function curWord() {
+export function curWord() {
   var l = curLine();
   if (!l || !l.words || !l.words.length) return null;
   if (S.curWord < 0) return null; /* -1 = 未选中任何字（导航态） */
   return l.words[clamp(S.curWord, 0, l.words.length - 1)] || null;
 }
 
-function lineQuality(l) {
+export function lineQuality(l) {
   var level = 'ok';
   var reasons = [];
   if (!l.words || !l.words.length) {
@@ -135,7 +138,7 @@ function lineQuality(l) {
 
 /* --------------------- 播放头 → 当前行（方案 §5.3/§5.4） --------------------- */
 
-function findPlayingLine(ms) {
+export function findPlayingLine(ms) {
   var best = -1;
   var bestD = Infinity;
   for (var i = 0; i < S.lines.length; i++) {
@@ -150,7 +153,7 @@ function findPlayingLine(ms) {
   return best;
 }
 
-function snapshot() {
+export function snapshot() {
   return {
     lines: JSON.parse(JSON.stringify(S.lines)),
     curLine: S.curLine,
@@ -158,7 +161,7 @@ function snapshot() {
   };
 }
 
-function copyWords(words) {
+export function copyWords(words) {
   var out = [];
   for (var i = 0; i < (words || []).length; i++) {
     out.push({ char: words[i].char, start_ms: words[i].start_ms, end_ms: words[i].end_ms });
@@ -166,7 +169,7 @@ function copyWords(words) {
   return out;
 }
 
-function buildDoc() {
+export function buildDoc() {
   var i;
   var now = new Date();
   var stamp = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate()) +

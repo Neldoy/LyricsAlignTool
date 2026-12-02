@@ -1,10 +1,13 @@
 /* status.js — 职责：toast、状态角标（临时消息 / 持久脏状态）与脏位 UI。
- * 依赖：state.js（S/el）、editor.js（editorValue/preTextDirty 路径）。 */
+ * 依赖：state.js（S/el）、util.js（$ / pausePlayback）。 */
 'use strict';
+
+import { S, el } from './state.js';
+import { $, pausePlayback } from './util.js';
 
 var toastTimer = 0;
 
-function toast(msg) {
+export function toast(msg) {
   var t = $('toast');
   if (!t) {
     t = document.createElement('div');
@@ -21,12 +24,12 @@ function toast(msg) {
 /* 状态角标（编辑器头部右上角，原顶栏 #saveState 已合并进来）：
  * 有临时消息就显示消息（保存中 / 保存失败 / 载入…），没有就显示持久脏状态。
  * 临时消息不会自己过期：文本框一改（旧消息已不代表当前内容）或保存成功/载入完成时清掉。 */
-function setStatus(msg, isErr, detail) {
+export function setStatus(msg, isErr, detail) {
   S.statusMsg = msg ? { text: msg, err: !!isErr, detail: detail || msg } : null;
   syncEditorBadge();
 }
 
-function clearStatus() {
+export function clearStatus() {
   if (!S.statusMsg) return;
   S.statusMsg = null;
   syncEditorBadge();
@@ -34,7 +37,7 @@ function clearStatus() {
 
 /* 脏状态：模型或 textarea 较上次落盘有改动。两个保存按钮都走 saveAll，
  * 只在本区脏时启用，脏时描橙圈。 */
-function updateDirtyUI() {
+export function updateDirtyUI() {
   var pd = !!S.dirty || preTextDirty();
   if (el.btnSync) {
     el.btnSync.disabled = !pd || !S.project;
@@ -50,7 +53,7 @@ function updateDirtyUI() {
 }
 
 /* opts.noPause：保存时把文本框改动并入模型的场景不算“动手编辑”，不打断播放 */
-function markDirty(opts) {
+export function markDirty(opts) {
   if (!opts || !opts.noPause) {
     pausePlayback(); /* 编辑即暂停：模型一改就停播放，避免当前行被播放推进抢走 */
   }
@@ -59,9 +62,10 @@ function markDirty(opts) {
   updateDirtyUI();
 }
 
-function preTextDirty() {
+export function preTextDirty() {
   if (S.preBaseline == null) return false;
-  return editorValue() !== S.preBaseline;
+  var val = el.draftEditor ? String(el.draftEditor.value || '') : '';
+  return val !== S.preBaseline;
 }
 
 /* 状态角标唯一渲染口：临时消息优先，其次 未载入 / 有修改 / 已保存。 */

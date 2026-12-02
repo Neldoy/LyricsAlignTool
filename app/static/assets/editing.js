@@ -1,6 +1,12 @@
 /* editing.js — 职责：撤销栈 + 时间/文本编辑 + 字块条就地改字。
- * 依赖：state.js（S/el）、model.js（snapshot/reflowLine/curLine/curWord）、lines.js（当前行状态）。 */
+ * 依赖：state.js（S/el/rt）、util.js（clamp）、model.js、status.js、lines.js。 */
 'use strict';
+
+import { S, el, rt } from './state.js';
+import { clamp } from './util.js';
+import { recomputeLine, reflowLine, curLine, curWord, snapshot } from './model.js';
+import { toast, markDirty } from './status.js';
+import { refresh, scheduleRefresh, renderPanel } from './lines.js';
 
 var UNDO_LIMIT = 60;
 
@@ -9,7 +15,7 @@ var editingWord = -1;
 
 /* ------------------------------ 撤销 ------------------------------ */
 
-function pushUndo() {
+export function pushUndo() {
   S.undo.push(snapshot());
   if (S.undo.length > UNDO_LIMIT) S.undo.shift();
   S.redo.length = 0;
@@ -25,14 +31,14 @@ function restore(s) {
   refresh(true);
 }
 
-function undo() {
+export function undo() {
   if (!S.undo.length) { toast('没有可撤销的操作'); return; }
   S.redo.push(snapshot());
   restore(S.undo.pop());
   toast('已撤销');
 }
 
-function redo() {
+export function redo() {
   if (!S.redo.length) { toast('没有可重做的操作'); return; }
   S.undo.push(snapshot());
   restore(S.redo.pop());
@@ -45,7 +51,7 @@ function redo() {
  * 贴合：start 不得进入前字（至少 prev.end+1），end 不得进入后字（至多 next.start-1）；
  * 交换：start 滑过自己的 end（或 end 滑过 start）时两根光标互换身份，永远保持 start ≤ end。
  * 返回编辑后被拖光标的新身份（'start'/'end'），拖拽手势据此在跨越后继续控制同一根光标。 */
-function editWordAt(idx, kind, ms, opts) {
+export function editWordAt(idx, kind, ms, opts) {
   /* opts.line：字块条上点到别的行时由调用方指定目标行，缺省仍是当前行 */
   var l = (opts && opts.line != null) ? S.lines[opts.line] : curLine();
   if (!l || !l.words || !l.words[idx]) return kind;
@@ -92,7 +98,7 @@ function editWordAt(idx, kind, ms, opts) {
   return kind;
 }
 
-function shiftLine(delta, opts) {
+export function shiftLine(delta, opts) {
   var l = curLine();
   if (!l || !l.words || !l.words.length) return;
   if (!opts || !opts.noUndo) pushUndo();
@@ -112,7 +118,7 @@ function shiftLine(delta, opts) {
   scheduleRefresh(false);
 }
 
-function nudgeWord(kind, delta) {
+export function nudgeWord(kind, delta) {
   var w = curWord();
   if (!w) return;
   editWordAt(S.curWord, kind, (kind === 'start' ? w.start_ms : w.end_ms) + delta);
@@ -240,35 +246,35 @@ function editWordText(idx, chars) {
   commitEdit(function () { return opReplaceWord(idx, chars); });
 }
 
-function insertWord() {
+export function insertWord() {
   if (S.curWord < 0) { toast('先选中一个字再插字'); return; }
   if (!commitEdit(function () { return opInsertWord(S.curWord); })) toast('无法插字');
 }
 
-function deleteWord() {
+export function deleteWord() {
   if (!commitEdit(function () { return opDeleteWord(S.curWord); })) toast('无法删字');
 }
 
-function splitLine() {
+export function splitLine() {
   toast('暂不支持拆行（会丢失 OCR/ASR 对照字段）');
 }
 
-function mergeNextLine() {
+export function mergeNextLine() {
   toast('暂不支持并行（会丢失 OCR/ASR 对照字段）');
 }
 
-function mergePrevLine() {
+export function mergePrevLine() {
   toast('暂不支持并行（会丢失 OCR/ASR 对照字段）');
 }
 
 /* 改字（Enter）：#wEdit 输入框已随"当前字"面板删除，
  * 改字统一走字块条上的就地输入框（与双击同一入口）；空值提交 = 删除该字。 */
-function openWordEditorAtCurrent() {
+export function openWordEditorAtCurrent() {
   var w = curWord();
   if (!w) { toast('先选中一个字再改字'); return; }
-  if (!bar) return;
-  var rect = bar.wordRect(S.curLine, S.curWord);
-  if (!rect || rect.x + rect.w < 0 || rect.x > bar.w) {
+  if (!rt.bar) return;
+  var rect = rt.bar.wordRect(S.curLine, S.curWord);
+  if (!rect || rect.x + rect.w < 0 || rect.x > rt.bar.w) {
     toast('当前字不在可见范围内');
     return;
   }
@@ -277,13 +283,13 @@ function openWordEditorAtCurrent() {
 
 /* ---------------------- 字块条就地改字（双击） ---------------------- */
 
-function openWordEditor(line, word, rect) {
+export function openWordEditor(line, word, rect) {
   var l = S.lines[line];
   if (!l || !l.words || !l.words[word] || !rect) return;
   S.curLine = line;
   S.curWord = word;
   renderPanel();
-  if (bar) bar.draw();
+  if (rt.bar) rt.bar.draw();
   var inp = el.wordEdit;
   inp.value = l.words[word].char === PLACEHOLDER_CHAR ? '' : l.words[word].char;
   inp.style.left = Math.max(0, Math.round(rect.x)) + 'px';
@@ -298,7 +304,7 @@ function openWordEditor(line, word, rect) {
   });
 }
 
-function closeWordEditor() {
+export function closeWordEditor() {
   editingWord = -1;
   if (el.wordEdit) el.wordEdit.hidden = true;
 }
@@ -314,10 +320,10 @@ function submitWordEditor() {
 function cancelWordEditor() {
   closeWordEditor();
   renderPanel();
-  if (bar) bar.draw();
+  if (rt.bar) rt.bar.draw();
 }
 
-function bindWordEditor() {
+export function bindWordEditor() {
   /* 改字入口：字块条双击后的就地输入框（#wEdit 已随"当前字"面板删除，Enter 走同一入口） */
   el.wordEdit.addEventListener('keydown', function (e) {
     if (e.key === 'Enter') {

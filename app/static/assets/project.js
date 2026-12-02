@@ -1,6 +1,17 @@
 /* project.js — 职责：工程切换、启动页列表、URL 路由（#/p/）、导入与导出。
- * 依赖：state.js（S/el/view）、playback.js、editor.js、status.js、api.js（Api）。 */
+ * 依赖：state.js（S/el/rt）、deps.js（Api）、util.js、status.js、editor.js、lines.js、
+ *       playback.js、editing.js、viewport.js。 */
 'use strict';
+
+import { S, el, rt } from './state.js';
+import { Api } from './deps.js';
+import { fmtTime, fmtDur, pausePlayback } from './util.js';
+import { toast, setStatus, clearStatus, updateDirtyUI, preTextDirty } from './status.js';
+import { applyEditorUI, resetEditor } from './editor.js';
+import { refresh } from './lines.js';
+import { cancelPendingTrackSeek, setLoopChip, buildTracks, pickDefaultTrack, loadPeaks, loadLyrics, saveAll, flushZones } from './playback.js';
+import { closeWordEditor } from './editing.js';
+import { updateScroll } from './viewport.js';
 
 function selectProject(id) {
   var p = null;
@@ -26,7 +37,7 @@ function doSelectProject(p) {
   closeWordEditor();
   /* 上一工程还在等 metadata 的 seek 必须先作废：<audio> 是同一个元素，
    * 否则 A 的 resumeAt 会在 B 的 metadata 上执行，甚至自动 play() 起来 */
-  if (trackPendingSeek) { trackPendingSeek(); trackPendingSeek = null; }
+  cancelPendingTrackSeek();
   S.project = p;
   S.track = 0;
   S.durationMs = p.duration_ms || 0;
@@ -64,7 +75,7 @@ function doSelectProject(p) {
   refresh(true);
   updateScroll();
   return Promise.all([loadPeaks(S.track), loadLyrics()]).then(function () {
-    if (view) view.fit();
+    if (rt.view) rt.view.fit();
   });
 }
 
@@ -160,7 +171,7 @@ function setHashProject(id, replace) {
 }
 
 /* 按地址栏恢复：无 hash 显示启动页；hash 指向的工程不存在则清 hash 回启动页。 */
-function applyRoute() {
+export function applyRoute() {
   var id = hashProjectId();
   if (id && S.project && String(S.project.id) === id) {
     /* 已经在这个工程上（例如后退到首页后再前进）：只需把启动遮罩收起来 */
@@ -205,7 +216,7 @@ function enterProject(id, fromRoute) {
 /* 顶栏“返回”：回启动页（导入 / 项目列表）。按切工程同口径先自动保存；
  * 保存失败就留在当前工程（角标显示具体错误）——带着坏文本回首页会导致
  * 既不能改也不能切工程。 */
-function goHome() {
+export function goHome() {
   var go = function () {
     pausePlayback();
     closeWordEditor();
@@ -226,7 +237,7 @@ function goHome() {
 }
 
 /* Windows「复制文件地址」会带包裹引号，去掉首尾引号和空白（后端也会再清一次）。 */
-function cleanLocalPath(raw) {
+export function cleanLocalPath(raw) {
   return String(raw == null ? '' : raw).trim().replace(/^["']+|["']+$/g, '').trim();
 }
 
@@ -245,7 +256,7 @@ function deriveOcrPath(raw) {
 
 /* 输入视频路径时自动带出歌词路径；用户手动改过歌词框后不再覆盖
  * （只有当前歌词为空、或仍等于上次自动值时才跟随）。 */
-function onStartVideoInput() {
+export function onStartVideoInput() {
   var derived = deriveOcrPath(el.startVideo.value);
   var cur = el.startLyric.value.trim();
   if (derived && (!cur || cur === S.startAutoLyric)) {
@@ -254,7 +265,7 @@ function onStartVideoInput() {
   }
 }
 
-function startImport() {
+export function startImport() {
   var vpath = cleanLocalPath(el.startVideo.value);
   var lpath = cleanLocalPath(el.startLyric.value);
   if (!vpath) { el.startStatus.textContent = '先填写视频文件路径'; return; }
@@ -287,7 +298,7 @@ function fillProjects(list) {
   renderStartList();
 }
 
-function loadProjects() {
+export function loadProjects() {
   /* 启动不自动进项目：先停在启动输入页，由用户传素材或点已有项目 */
   return Api.projects().then(function (list) {
     fillProjects(list);
@@ -312,7 +323,7 @@ function triggerExport() {
   toast('已请求导出 QRC');
 }
 
-function exportQrc() {
+export function exportQrc() {
   if (!S.project) return;
   /* /lyrics/export 读磁盘 _qrc.txt。有未保存修改时先保存，
    * 保存成功（且期间没有新修改）才下载，避免导出旧版本；

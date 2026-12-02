@@ -1,13 +1,23 @@
 /* playback.js — 职责：播放控制、音轨切换、波形数据、歌词加载与保存。
- * 依赖：state.js（S/el/view/bar）、model.js、editor.js、lines.js、status.js、api.js（Api）。 */
+ * 依赖：state.js（S/el/rt）、deps.js（Api）、util.js、model.js、status.js、editor.js、
+ *       lines.js、editing.js。 */
 'use strict';
+
+import { S, el, rt } from './state.js';
+import { Api } from './deps.js';
+import { clamp, fmtTime } from './util.js';
+import { normLine, curLine, curWord, buildDoc } from './model.js';
+import { toast, setStatus, clearStatus, updateDirtyUI, preTextDirty } from './status.js';
+import { renderPreText, applyPreText, applyEditorUI, editorValue } from './editor.js';
+import { refresh, followPlayhead } from './lines.js';
+import { closeWordEditor } from './editing.js';
 
 /* 已触发“首帧解码 seek”的视频 src：同一 src 只做一次，避免每次播放都 seek 干扰同步 */
 var videoPrimedSrc = '';
 
 /* ---------------------------- 播放控制 ---------------------------- */
 
-function seekTo(ms, seekAudio, opts) {
+export function seekTo(ms, seekAudio, opts) {
   var v = Math.round(ms);
   if (S.durationMs) v = clamp(v, 0, S.durationMs);
   else if (v < 0) v = 0;
@@ -19,8 +29,8 @@ function seekTo(ms, seekAudio, opts) {
     }
   }
   el.timeCur.textContent = fmtTime(v);
-  if (view) view.setPlayhead(v);
-  if (bar) bar.draw();
+  if (rt.view) rt.view.setPlayhead(v);
+  if (rt.bar) rt.bar.draw();
   if (!opts || opts.follow !== false) followPlayhead(v); /* 当前行 = 播放头所在行 */
   syncVideo(true);
 }
@@ -39,25 +49,16 @@ function syncVideo(force) {
   }
 }
 
-/* 编辑即暂停：所有改动（拖边界/增删字/改字/撤销/提交文本框）都不该边播边改，
- * 否则播放推进会把“当前行”从正在编辑的行上带走。 */
-function pausePlayback() {
-  var p = el.player;
-  if (p && !p.paused) {
-    try { p.pause(); } catch (e) { /* ignore */ }
-  }
-}
-
 function onTick(ms) {
   S.playhead = Math.max(0, Math.round(ms));
   el.timeCur.textContent = fmtTime(S.playhead);
-  if (view) view.setPlayhead(S.playhead);
-  if (bar) bar.draw();
+  if (rt.view) rt.view.setPlayhead(S.playhead);
+  if (rt.bar) rt.bar.draw();
   followPlayhead(S.playhead); /* 播放推进跨行时当前行跟着走 */
   syncVideo(false);
 }
 
-function togglePlay() {
+export function togglePlay() {
   var p = el.player;
   if (!p.getAttribute('src')) return;
   if (p.paused) {
@@ -86,13 +87,13 @@ function playRange(a, b) {
   seekTo(a0, false);
 }
 
-function playLine() {
+export function playLine() {
   var l = curLine();
   if (!l) return;
   playRange(l.start_ms, l.end_ms);
 }
 
-function preview(q) {
+export function preview(q) {
   var l = curLine();
   var w = curWord();
   if (!l || !w) return;
@@ -102,7 +103,7 @@ function preview(q) {
   else if (q === 'D') playRange(l.end_ms - 500, l.end_ms);
 }
 
-function setLoopChip() {
+export function setLoopChip() {
   if (S.selection) {
     el.loopChip.textContent = '循环 ' + fmtTime(S.selection.a) + ' – ' + fmtTime(S.selection.b);
     el.loopChip.classList.add('on');
@@ -112,7 +113,7 @@ function setLoopChip() {
   }
 }
 
-function setSelection(a, b) {
+export function setSelection(a, b) {
   var lo = Math.round(Math.min(a, b));
   var hi = Math.round(Math.max(a, b));
   if (S.durationMs) {
@@ -123,7 +124,7 @@ function setSelection(a, b) {
   S.selection = { a: lo, b: hi };
   S.playRange = null;
   setLoopChip();
-  if (view) view.draw();
+  if (rt.view) rt.view.draw();
   /* 选区循环：从选区起点开播，到 b 后由 loop() 回绕到 a，不暂停 */
   var p = el.player;
   if (p.getAttribute('src')) {
@@ -134,7 +135,7 @@ function setSelection(a, b) {
   }
 }
 
-function loop() {
+export function loop() {
   var a = el.player;
   if (!a.paused) {
     var ms = a.currentTime * 1000;
@@ -159,7 +160,7 @@ function loop() {
 /* ---------------------------- 数据加载 ---------------------------- */
 
 /* 音轨下拉：只铺选项，选中值由调用方（载入工程 / 用户切换）决定 */
-function buildTracks(tracks) {
+export function buildTracks(tracks) {
   el.trackSel.replaceChildren();
   var list = (Array.isArray(tracks) && tracks.length) ? tracks : [{ index: 0, label: '原音' }];
   for (var i = 0; i < list.length; i++) {
@@ -175,7 +176,7 @@ function buildTracks(tracks) {
 }
 
 /* 默认音轨：人声（打歌词最准，12-02 D13）。没有该轨就退回第 0 轨 */
-function pickDefaultTrack(list) {
+export function pickDefaultTrack(list) {
   for (var i = 0; i < list.length; i++) {
     var lab = String((list[i] && list[i].label) || '');
     if (lab.indexOf('人声') === 0) return list[i].index != null ? +list[i].index : i;
@@ -187,9 +188,14 @@ function pickDefaultTrack(list) {
  * 否则第二次的 seek 会被第一个 once 抢走（播放头跳到上一次的 resumeAt） */
 var trackPendingSeek = null;
 
+/* 作废在途的切轨 seek（切工程 / 换轨前调用）。 */
+export function cancelPendingTrackSeek() {
+  if (trackPendingSeek) { trackPendingSeek(); trackPendingSeek = null; }
+}
+
 /* 切轨（12-02 D14）：只换音频与波形数据，保留 pxPerMs/viewStart/选区/循环/播放头/播放状态。
  * #trackSel change 与"默认轨加载失败回退"共用此入口。 */
-function switchTrack(t, onOk) {
+export function switchTrack(t, onOk) {
   t = parseInt(t, 10);
   if (!isFinite(t)) t = 0;
   if (t === S.track) return;
@@ -199,7 +205,7 @@ function switchTrack(t, onOk) {
   S.track = t;
   el.trackSel.value = String(t);
   S.peaks = null; /* 新波形到位前按空态画，免得旧轨波形配新轨声音 */
-  if (view) view.draw();
+  if (rt.view) rt.view.draw();
   if (!S.project) return;
   var onMeta = function () {
     var voice = el.player;
@@ -219,7 +225,7 @@ function switchTrack(t, onOk) {
   loadPeaks(t, true, onOk);
 }
 
-function loadPeaks(track, keepView, onOk) {
+export function loadPeaks(track, keepView, onOk) {
   if (!S.project) return Promise.resolve();
   var id = S.project.id;
   /* 护栏：切工程后旧工程的在途响应必须丢掉，否则 A 轨的波形会画到 B 工程上 */
@@ -231,9 +237,9 @@ function loadPeaks(track, keepView, onOk) {
       S.durationMs = pk.duration_ms;
       el.timeTotal.textContent = fmtTime(S.durationMs);
     }
-    if (!view) return;
+    if (!rt.view) return;
     /* 切轨走 keepView：保住当前缩放和视口，别把人弹回全曲（12-02 D14） */
-    if (keepView) view.draw(); else view.fit();
+    if (keepView) rt.view.draw(); else rt.view.fit();
     if (typeof onOk === 'function') onOk();
   }).catch(function (e) {
     if (stale()) return;
@@ -273,11 +279,11 @@ function applyLyrics(res) {
   clearStatus();
   setLoopChip();
   refresh(true);
-  if (view) view.fit();
+  if (rt.view) rt.view.fit();
   seekTo(S.lines.length ? S.lines[0].start_ms : 0, false);
 }
 
-function loadLyrics() {
+export function loadLyrics() {
   if (!S.project) return Promise.resolve();
   var id = S.project.id;
   return Api.lyrics(id).then(function (res) {
@@ -322,7 +328,7 @@ function applySavedDoc(doc) {
  * 1) textarea 脏就先解析并更新模型（解析失败直接中止，不改模型）；
  * 2) 记下修订号（S.rev）后 POST /lyrics/save；
  * 3) 响应回来时若期间模型或文本又变了，不回灌、不清脏。 */
-function saveAll() {
+export function saveAll() {
   if (!S.project) return Promise.resolve(false);
   if (S.savingAll) return S.savingAll;
   if (preTextDirty()) {
@@ -363,11 +369,11 @@ function saveAll() {
 }
 
 /* 切工程前把脏区落盘（文本区优先：先合并文本再整模型写盘，避免互相覆盖） */
-function flushZones() {
+export function flushZones() {
   return (S.dirty || preTextDirty()) ? saveAll() : Promise.resolve(true);
 }
 
-function applyRate() {
+export function applyRate() {
   var r = parseFloat(el.speedSel.value);
   if (!isFinite(r) || r <= 0) return;
   el.player.defaultPlaybackRate = r;
@@ -375,7 +381,7 @@ function applyRate() {
   el.video.playbackRate = r;
 }
 
-function bindMedia() {
+export function bindMedia() {
   var a = el.player;
   var v = el.video;
 
@@ -384,7 +390,7 @@ function bindMedia() {
     if (isFinite(d) && d > 0 && !S.durationMs) {
       S.durationMs = Math.round(d * 1000);
       el.timeTotal.textContent = fmtTime(S.durationMs);
-      if (view) view.fit();
+      if (rt.view) rt.view.fit();
     }
   });
   a.addEventListener('timeupdate', function () {

@@ -1,8 +1,8 @@
 /* state.js — 职责：全局应用状态（S）与 DOM / 视图 / 字块条引用（el / view / bar）。
- * 依赖：无（经典脚本，所有文件共享全局作用域）。 */
+ * 依赖：无（ES 模块，无 import）。 */
 'use strict';
 
-var S = {
+export const S = {
   projects: [],
   project: null,
   track: 0,
@@ -31,6 +31,5 @@ var S = {
   navGuard: 0              // 导航同步重入保护（列表/波形 → 编辑器）
 };
 
-var el = {};
-var view = null;
-var bar = null;
+export const el = {};
+export const rt = { view: null, bar: null };

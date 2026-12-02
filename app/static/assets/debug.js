@@ -1,34 +1,42 @@
 /* debug.js — 职责：只读调试钩子（window.__*，供手工/自动化断言）。
- * 依赖：全部业务模块。 */
+ * 依赖：state.js、model.js、status.js、editor.js、lines.js、playback.js、hosts.js。 */
 'use strict';
+
+import { S, el, rt } from './state.js';
+import { curLine } from './model.js';
+import { preTextDirty } from './status.js';
+import { editorValue, syncDraftGutter, syncDraftHl } from './editor.js';
+import { followPlayhead } from './lines.js';
+import { saveAll } from './playback.js';
+import { barHost } from './hosts.js';
 
 /* ---------------------------- 只读调试钩子 ---------------------------- */
 
 window.__lyricsState = function () { return JSON.parse(JSON.stringify(S.lines)); };
 window.__waveState = function () {
-  if (!view) return null;
+  if (!rt.view) return null;
   return {
-    pxPerMs: view.pxPerMs,
-    viewStartMs: view.viewStart,
-    viewEndMs: view.viewEnd(),
-    spanMs: view.w / view.pxPerMs,
-    width: view.w
+    pxPerMs: rt.view.pxPerMs,
+    viewStartMs: rt.view.viewStart,
+    viewEndMs: rt.view.viewEnd(),
+    spanMs: rt.view.w / rt.view.pxPerMs,
+    width: rt.view.w
   };
 };
 window.__curState = function () { return { line: S.curLine, word: S.curWord }; };
 /* 字块条上第 k 个字块的矩形（CSS px，相对 #wordCanvas），供测试点选/双击定位 */
-window.__wordBarRect = function (k) { return bar ? bar.wordRect(S.curLine, k) : null; };
-window.__wordBarRectOf = function (line, k) { return bar ? bar.wordRect(line, k) : null; };
+window.__wordBarRect = function (k) { return rt.bar ? rt.bar.wordRect(S.curLine, k) : null; };
+window.__wordBarRectOf = function (line, k) { return rt.bar ? rt.bar.wordRect(line, k) : null; };
 /* 时间轴一致性探针：字块条与波形对同一个 ms 的 x，必须逐像素一致 */
 window.__alignProbe = function (line, word) {
-  if (!bar || !view) return null;
+  if (!rt.bar || !rt.view) return null;
   var li = line == null ? S.curLine : line;
   var wi = word == null ? 1 : word;
   var l = S.lines[li];
   if (!l || !l.words || !l.words[wi]) return null;
   var ms = l.words[wi].start_ms;
-  var wx = bar.timeToX(ms);
-  var vx = view.timeToX(ms);
+  var wx = rt.bar.timeToX(ms);
+  var vx = rt.view.timeToX(ms);
   return {
     line: li,
     word: wi,
@@ -38,11 +46,11 @@ window.__alignProbe = function (line, word) {
     wordX: wx,
     waveX: vx,
     diff: Math.abs(wx - vx),
-    blockW: (l.words[wi].end_ms - ms) * view.pxPerMs,
-    pxPerMs: view.pxPerMs,
-    viewStartMs: view.viewStart,
-    barW: bar.w,
-    waveW: view.w
+    blockW: (l.words[wi].end_ms - ms) * rt.view.pxPerMs,
+    pxPerMs: rt.view.pxPerMs,
+    viewStartMs: rt.view.viewStart,
+    barW: rt.bar.w,
+    waveW: rt.view.w
   };
 };
 window.__editState = function () {

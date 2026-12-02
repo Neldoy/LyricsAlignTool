@@ -1,6 +1,14 @@
 /* editor.js — 职责：单文本框编辑器（raw 文本生成 / 解析 / 应用、光标行高亮、行号槽、绑定）。
- * 依赖：state.js（S/el）、util.js（$）、model.js、status.js、lines.js。 */
+ * 依赖：state.js（S/el）、util.js（pausePlayback）、model.js（copyLineExtras / copyWords）、
+ *       status.js（markDirty / updateDirtyUI / clearStatus / preTextDirty）、
+ *       lines.js（refresh / adoptCaretLine / selectLine）。 */
 'use strict';
+
+import { S, el } from './state.js';
+import { pausePlayback } from './util.js';
+import { copyLineExtras, copyWords } from './model.js';
+import { markDirty, updateDirtyUI, clearStatus, preTextDirty } from './status.js';
+import { refresh, adoptCaretLine, selectLine } from './lines.js';
 
 /* ==================== 预处理 v2：单文本框 raw 编辑器 ====================
  * 复用 #draftWrap/#draftEditor 的视觉、滚动与光标高亮，但内容不是 QRC 文件，
@@ -37,7 +45,7 @@ function buildPreText() {
 
 /* 重新生成 textarea 内容。force=false 时：文本框有未提交修改或处于聚焦状态，
  * 一律不覆盖用户输入（否则点添字/删字、拖字块后模型 rev 变化会把文本改动静默冲掉）。 */
-function renderPreText(force) {
+export function renderPreText(force) {
   if (!el.draftEditor) return;
   if (!force && (preTextDirty() || document.activeElement === el.draftEditor)) return;
   var txt = buildPreText();
@@ -58,7 +66,7 @@ function renderPreText(force) {
 
 /* 文本框块元数据：返回每块 {block, charStart, charEnd}。
  * charStart = [字幕] 行首 offset，charEnd = [语音] 行尾 offset（不含换行）。 */
-function preBlockMeta() {
+export function preBlockMeta() {
   var val = editorValue();
   var lines = val.split('\n');
   var offsets = [];
@@ -85,7 +93,7 @@ function preBlockMeta() {
 }
 
 /* selectionStart 所属块号（1..N）；块间空行/块外返回 -1。 */
-function preBlockAtCaret(pos, meta) {
+export function preBlockAtCaret(pos, meta) {
   var list = meta || preBlockMeta();
   pos = Math.max(0, Math.round(Number(pos) || 0));
   for (var i = 0; i < list.length; i++) {
@@ -165,7 +173,7 @@ function parsePreText(text) {
 /* textarea → 模型（不落盘）。[字幕] 只改 ocr_text / OCR 窗口；
  * [语音] 的逐字时间完全以文本框为准（words 直接替换），行 start 取括号 start，
  * 行 end 取末字 end；扩展字段（asr_raw_text/kind/flags 等）保留。 */
-function applyPreText(text) {
+export function applyPreText(text) {
   var blocks = parsePreText(text); /* 先整体校验，失败不改模型 */
   var model = [];
   for (var i = 0; i < S.lines.length; i++) {
@@ -189,7 +197,7 @@ function applyPreText(text) {
 }
 
 /* 编辑器装配：#draftWrap 加 raw-pre 标记，行号槽/分隔线按块显示（每块一个号）。 */
-function applyEditorUI() {
+export function applyEditorUI() {
   if (el.draftWrap) {
     el.draftWrap.hidden = false;
     el.draftWrap.classList.add('raw-pre');
@@ -203,14 +211,14 @@ function applyEditorUI() {
   updateDirtyUI();
 }
 
-function editorValue() {
+export function editorValue() {
   return el.draftEditor ? String(el.draftEditor.value || '') : '';
 }
 
 /* 光标行高亮（12-02）：用 #draftMirror 量出光标所在"视觉行"的 y。
  * 绝不能按 "\n" 数行——一行可能较长，软折行会把 1 个逻辑行拆成 2~3 个视觉行，
  * 每折一次高亮就会整体错位上移一行（12-02 实测 34 逻辑行排成 39 视觉行）。 */
-function draftRowTop(text) {
+export function draftRowTop(text) {
   var m = el.draftMirror;
   var c = el.draftCaret;
   if (!m || !c) return 0;
@@ -225,12 +233,12 @@ var draftHlCache = { val: null, pos: -1, cw: -1, lh: 0, topA: 0, h: 0 };
 var draftHlRaf = 0;
 
 /* 同一帧内的多次触发（滚动会连发）只量一次 */
-function scheduleDraftHl() {
+export function scheduleDraftHl() {
   if (draftHlRaf) return;
   draftHlRaf = requestAnimationFrame(function () { draftHlRaf = 0; syncDraftHl(); });
 }
 
-function syncDraftHl() {
+export function syncDraftHl() {
   syncDraftGutter(); /* 行号槽与光标行高亮共用同一次调度（同一帧只跑一遍） */
   var ta = el.draftEditor;
   var hl = el.draftHl;
@@ -345,7 +353,7 @@ function buildPreGutterRows(val) {
   return { rows: rows, tops: tops, separators: separators, blocks: blocks };
 }
 
-function syncDraftGutter() {
+export function syncDraftGutter() {
   var ta = el.draftEditor;
   var g = el.draftGutter;
   var gi = el.draftGutterInner;
@@ -422,7 +430,7 @@ function syncDraftGutter() {
 }
 
 /* 切换工程时先清空编辑器（载入完成前不可编辑） */
-function resetEditor() {
+export function resetEditor() {
   S.preBaseline = null;
   S.preGenRev = -1;
   S.lastPreBlock = -1;
@@ -438,7 +446,7 @@ function resetEditor() {
 }
 
 /* 编辑器 textarea：脏位、光标行高亮、软折行重算。 */
-function bindEditor() {
+export function bindEditor() {
   if (!el.draftEditor) return;
   /* 编辑框内容变化 → 编辑即暂停、脏位/按钮，并重算高亮（走节流） */
   el.draftEditor.addEventListener('input', function () {

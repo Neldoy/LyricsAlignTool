@@ -1,10 +1,15 @@
 /* keyboard.js — 职责：全局键盘快捷键（保存/撤销/播放/选字/微调/预览）。
- * 依赖：state.js（S/view）、editing.js、playback.js、lines.js、editor.js、project.js。 */
+ * 依赖：state.js（S/rt）、lines.js、editing.js、playback.js。 */
 'use strict';
+
+import { S, rt } from './state.js';
+import { refresh, stepWord, gotoLine, zoomToLine } from './lines.js';
+import { undo, redo, editWordAt, nudgeWord, insertWord, deleteWord, splitLine, mergeNextLine, mergePrevLine, openWordEditorAtCurrent } from './editing.js';
+import { seekTo, togglePlay, playLine, preview, saveAll } from './playback.js';
 
 /* ------------------------------ 键盘 ------------------------------ */
 
-function onKeyDown(e) {
+export function onKeyDown(e) {
   var tag = (e.target && e.target.tagName) || '';
   var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tag);
   var onBtn = tag === 'BUTTON' || tag === 'A';
@@ -62,6 +67,6 @@ function onKeyDown(e) {
   if (k === 'w') { e.preventDefault(); preview('W'); return; }
   if (k === 'e') { e.preventDefault(); preview('E'); return; }
   if (k === 'd') { e.preventDefault(); preview('D'); return; }
-  if (k === 'f') { e.preventDefault(); if (view) view.fit(); return; }
+  if (k === 'f') { e.preventDefault(); if (rt.view) rt.view.fit(); return; }
   if (k === 'z') { e.preventDefault(); zoomToLine(); return; }
 }

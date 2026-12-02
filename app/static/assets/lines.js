@@ -1,23 +1,30 @@
 /* lines.js — 职责：行列表渲染、当前行 / 选字状态、列表-波形-编辑器三向联动。
- * 依赖：state.js（S/el）、util.js（$）、model.js、status.js、playback.js。 */
+ * 依赖：state.js（S/el/rt）、util.js（clamp / fmtDur）、model.js、status.js、editor.js、playback.js。 */
 'use strict';
+
+import { S, el, rt } from './state.js';
+import { clamp, fmtDur } from './util.js';
+import { curWord, lineQuality, findPlayingLine } from './model.js';
+import { updateDirtyUI } from './status.js';
+import { renderPreText, preBlockMeta, preBlockAtCaret, draftRowTop, scheduleDraftHl } from './editor.js';
+import { seekTo } from './playback.js';
 
 var rafId = 0;
 var pendingRebuild = false;
 
 /* ------------------------------ 渲染 ------------------------------ */
 
-function refresh(rebuild) {
+export function refresh(rebuild) {
   if (rebuild) renderList();
   /* 预处理模式：模型变了（波形拖时间等）且 textarea 未聚焦时重生成内容；
    * 聚焦时不覆盖用户正在编辑的文本（方案：聚焦优先）。 */
   if (S.rev !== S.preGenRev) renderPreText(false);
   renderPanel();
-  if (view) view.draw();
-  if (bar) bar.draw();
+  if (rt.view) rt.view.draw();
+  if (rt.bar) rt.bar.draw();
 }
 
-function scheduleRefresh(rebuild) {
+export function scheduleRefresh(rebuild) {
   pendingRebuild = pendingRebuild || !!rebuild;
   if (rafId) return;
   rafId = requestAnimationFrame(function () {
@@ -28,7 +35,7 @@ function scheduleRefresh(rebuild) {
   });
 }
 
-function renderList() {
+export function renderList() {
   var n = S.lines.length;
   var i;
   if (!n) {
@@ -81,22 +88,22 @@ function renderList() {
   if (focusRow && focusRow.scrollIntoView) focusRow.scrollIntoView({ block: 'nearest' });
 }
 
-function scrollListToLine(i) {
+export function scrollListToLine(i) {
   if (!el.lineList) return;
   var row = el.lineList.querySelector('.line-item[data-i="' + i + '"]');
   if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
 }
 
 /* 与 zoomToLine 同口径，但按行索引（不需要先选中字；不 seek、不播放）。 */
-function zoomToLineIndex(i) {
+export function zoomToLineIndex(i) {
   var l = S.lines[i];
-  if (!view || !l) return;
-  view.zoomToRange(l.start_ms - 300, l.end_ms + 300);
+  if (!rt.view || !l) return;
+  rt.view.zoomToRange(l.start_ms - 300, l.end_ms + 300);
 }
 
 /* 列表/波形 → 文本框：把光标放到该块 [字幕] 行首（不 focus），滚入可视，
  * 并刷新 #draftHl；同时记录块号，让下一帧 editor 同步不反过来触发导航。 */
-function highlightPreBlock(i) {
+export function highlightPreBlock(i) {
   if (!S.lines[i] || !el.draftEditor) return;
   var meta = preBlockMeta();
   var b = meta[i];
@@ -126,7 +133,7 @@ function highlightPreBlock(i) {
 /* 合并后的唯一状态：当前行 = 播放头所在行（选中与播放同一行）。
  * 播放推进/拖动播放头跨行时，左列表、本行波形、文本框高亮、波形展开一起换到新行；
  * 行没变就什么都不做。编辑器聚焦时不抢光标（用户正在输入）。 */
-function followPlayhead(ms) {
+export function followPlayhead(ms) {
   if (!S.lines.length) return false;
   var idx = findPlayingLine(Math.max(0, Math.round(ms || 0)));
   if (idx < 0 || idx === S.curLine) return false;
@@ -134,7 +141,7 @@ function followPlayhead(ms) {
   S.curWord = -1;
   renderList();               /* 只刷左列表 active/滚动，不重建文本框 */
   renderPanel();
-  if (bar) bar.draw();        /* 清掉字块条上的旧当前字 */
+  if (rt.bar) rt.bar.draw();        /* 清掉字块条上的旧当前字 */
   zoomToLineIndex(idx);       /* 波形展开到当前句（播放推进只在换行时动一次） */
   scrollListToLine(idx);
   if (document.activeElement !== el.draftEditor) highlightPreBlock(idx);
@@ -143,7 +150,7 @@ function followPlayhead(ms) {
 
 /* 编辑时把当前行拉回光标所在块：播放跟随可能把当前行带走，
  * 动手编辑（编辑即暂停）后以光标块为准，并把它 seek 到播放头。 */
-function adoptCaretLine() {
+export function adoptCaretLine() {
   if (!el.draftEditor || !S.lines.length) return;
   var pos = el.draftEditor.selectionStart == null ? 0 : el.draftEditor.selectionStart;
   var b = preBlockAtCaret(pos);
@@ -154,7 +161,7 @@ function adoptCaretLine() {
 
 /* 右侧面板是字幕/语音文本框（#editorPanel / #draftEditor）。
  * 这里只刷新随选中状态联动的东西：竖条"添字/删字"可用性、脏位/角标/按钮。 */
-function renderPanel() {
+export function renderPanel() {
   var w = curWord();
   var hasWord = !!w;
   if (el.btnAddWord) el.btnAddWord.disabled = !hasWord;
@@ -171,7 +178,7 @@ function renderPanel() {
 /* 显式选择某行：合并后“当前行”同时是编辑对象和播放位置，
  * 选择即把播放头带到该行，让左列表/本行波形/波形展开/文本框高亮一致。
  * opts.word：要选中的字（缺省不选字）；opts.seek=false 只用于同一行内选字。 */
-function selectLine(idx, opts) {
+export function selectLine(idx, opts) {
   opts = opts || {};
   if (!S.lines.length) return;
   idx = clamp(idx, 0, S.lines.length - 1);
@@ -189,16 +196,16 @@ function selectLine(idx, opts) {
   }
   renderList();
   renderPanel();
-  if (bar) bar.draw();
+  if (rt.bar) rt.bar.draw();
   zoomToLineIndex(idx);
   scrollListToLine(idx);
 }
 
-function setCurrent(line, word, opts) {
+export function setCurrent(line, word, opts) {
   selectLine(line, { word: word == null ? 0 : word, seek: !!(opts && opts.seek) });
 }
 
-function stepWord(dir) {
+export function stepWord(dir) {
   if (!S.lines.length) return;
   var l = S.lines[S.curLine];
   var n = l.words ? l.words.length : 0;
@@ -219,7 +226,7 @@ function stepWord(dir) {
   setCurrent(line, word, { seek: true });
 }
 
-function gotoLine(line) {
+export function gotoLine(line) {
   if (!S.lines.length) return;
   setCurrent(clamp(line, 0, S.lines.length - 1), 0, { seek: true });
 }
@@ -227,11 +234,11 @@ function gotoLine(line) {
 /* ------------------------------ 缩放 ------------------------------ */
 
 /* 按当前句（行）展开，不要求选中字。 */
-function zoomToLine() {
+export function zoomToLine() {
   if (S.curLine >= 0 && S.curLine < S.lines.length) zoomToLineIndex(S.curLine);
 }
 
-function bindLineList() {
+export function bindLineList() {
   el.lineList.addEventListener('click', function (e) {
     var row = e.target && e.target.closest ? e.target.closest('.line-item') : null;
     if (!row) return;

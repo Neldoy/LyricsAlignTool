@@ -2,6 +2,11 @@
  * 依赖：state.js（S）、editing.js、lines.js、playback.js。 */
 'use strict';
 
+import { S } from './state.js';
+import { pushUndo, editWordAt, shiftLine, openWordEditor } from './editing.js';
+import { refresh, setCurrent, scrollListToLine, highlightPreBlock } from './lines.js';
+import { seekTo, setSelection } from './playback.js';
+
 var waveHost = {
   getDurationMs: function () { return S.durationMs; },
   getLines: function () { return S.lines; },
@@ -42,3 +47,5 @@ var barHost = {
   },
   onEditText: function (line, word, rect) { openWordEditor(line, word, rect); }
 };
+
+export { waveHost, barHost };
