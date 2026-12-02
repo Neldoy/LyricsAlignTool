@@ -23,10 +23,12 @@
 - **保存**：`#btnSync` / `#btnEditorSync` / `Ctrl+S` 统一 `saveAll()` → `POST /lyrics/save`；
   保存时按文本框解析回模型（坏格式拒存）；导出前若脏先保存。
 - **一键匹配按钮删除**：预处理已内置，顶栏「一键匹配时间」按钮与 `fillGaps()` 移除（方案 P11）。
-- **legacy 原样**：v1 工程仍走初稿 raw 编辑器 + 双区同步 + 2s 轮询；不迁移、不改写；
-  「本行波形」仍要求先选中字。
+- **legacy 已整体删除（2026-12-02 晚清理）**：初稿 txt 编辑器、文本合并引擎、双区同步、
+  2s 外部轮询、`GET /lyrics/draft` / `POST /lyrics/sync` / `PUT /lyrics` / `POST /lyrics/import`
+  全部移除；导入非 `[字幕]/[语音]` 文件 400 拒绝；缺少 `lyrics_ocr.txt` 的旧工程不再出现在项目列表
+  （数据仍在磁盘上）。当前唯一架构是 v2 单文本框 + `POST /lyrics/save`；旧实现见 git 历史与本文历史章节。
 - **新增文件**：`app/lyrics_preprocess.py`、`app/tests_preprocess.py`、`app/tests/fixtures/ocr/*`。
-- **测试**：预处理 11 项、后端 196 项、前端夹具 127 项；独立复核 R1/R2/R3 + headless E2E。
+- **测试**：预处理 11 项、后端 162 项；旧版 196 项中含已删除的 legacy 用例。
 - **契约文档**：`docs/预处理流程与前端展示方案.md`（P11、`meta.ocr_filename`、§5.2–5.4 修订）、
   `docs/预处理-OCR分句与ASR落位.md`（§7 已落地）、`docs/DESIGN.md`（§2 接口 / §3.1 id / §4.9）。
 
@@ -106,8 +108,8 @@ run.bat                                                          # 浏览器自�
 ```
 
 素材在启动页直接导入：粘贴视频路径 + 歌词路径（自动带出同名 `*_ocr.txt`，`[字幕]`+`[语音]`）→「导入」，
-后端按路径读源文件复制进项目目录并自动预处理（`POST /api/projects/import`）；旧 QRC 初稿/纯文本仍可导入走 legacy。
-也仍可手动放 `data\<任意名>\`：一个 `.mp4` + 一个 `.txt`（QRC 变体）；仓库不带 `data/`，自带示例在 zip 包里。
+后端按路径读源文件复制进项目目录并自动预处理（`POST /api/projects/import`）；旧 QRC 初稿/纯文本会被 400 拒绝。
+也仍可手动放 `data\<任意名>\`：一个 `.mp4` + 一个 `lyrics_ocr.txt`；仓库不带 `data/`。
 
 > **内网注意**：`setup_env.ps1` 能自动装好 Python + 依赖，但 **ffmpeg 自动下载在内网基本不通**
 > （gyan.dev 实测 ~10KB/s）。装不出来时，从已装好的机器拷一个 `ffmpeg.exe` 放到 `ffmpeg\` 即可，
@@ -117,16 +119,16 @@ run.bat                                                          # 浏览器自�
 
 | 文件 | 职责 | 规模 |
 |---|---|---|
-| `app/server.py` | Flask 路由：项目列表/上传、音轨流、peaks、歌词读写、**draft 快照 / sync 写回**、导出 | 289 行 |
+| `app/server.py` | Flask 路由：项目列表/上传、音轨流、peaks、歌词读/save、导出 | 约 300 行 |
 | `app/audio.py` | ffmpeg 抽轨（`.cache/aN.m4a`）、容器探测（解析 `ffmpeg -i` 日志，**不用 ffprobe**）、PCM→peaks（频谱已删） | 228 行 |
-| `app/lyrics_store.py` | 项目扫描、QRC 解析、`lyrics.json` 原子写、纯文本均分、路径穿越校验、**`draft_snapshot` / `sync_draft`（备份/序列化/双写）**、导出 | 496 行 |
+| `app/lyrics_store.py` | 项目扫描（只列含 `lyrics_ocr.txt` 的工程）、`lyrics.json` v2 原子写、路径穿越校验、交付 QRC 生成、导出 | 约 420 行 |
 | `app/lyrics_preprocess.py` | OCR 分句 + ASR token 落位 + `？` 占位/孤儿 + aligned 替换 + 行内一键匹配（纯函数、无 I/O） | 354 行 |
-| `app/lyrics_format.py` | **从 OperaTool-Lab 原样复用**，导出字节口径唯一来源 | 176 行 |
+| `app/lyrics_format.py` | QRC 壳与序列化，导出字节口径唯一来源（已清掉豆包链路残留） | 约 75 行 |
 | `app/tests_preprocess.py` | 预处理单测 11 项（3 个真实夹具 + 合成边界） | — |
 | `app/static/assets/wave.js` | `WaveView`（波形/选区/缩放/滚动条）+ `WordBar`（字块条）；频谱已删 | 945 行 |
-| `app/static/assets/main.js` | 状态 `S`、行列表、**初稿编辑器与双区模型、文本合并引擎、外部监听轮询**、切轨/加载护栏、编辑操作、撤销栈、键盘、保存同步、调试钩子 | 2725 行 |
+| `app/static/assets/main.js` | 状态 `S`、行列表、单文本框编辑器/三向联动、切轨/加载护栏、编辑操作、撤销栈、键盘、保存、调试钩子 | 约 2480 行 |
 | `app/static/index.html` / `app.css` | 单页结构 + 浅色主题 | — |
-| `app/tests_backend.py` | 后端自测 196 项断言（`workenv\python.exe app\tests_backend.py`） | — |
+| `app/tests_backend.py` | 后端自测 162 项断言（`workenv\python.exe app\tests_backend.py`） | — |
 | `docs/DESIGN.md` | **接口契约 + 交互规格**。改功能前先读，改完同步更新 | — |
 | `docs/改版方案-布局与文本同步.md` | **12-01 改版决策全记录**（D1–D12、布局规格、一键匹配规则、合并引擎、文件契约、批次验收） | — |
 | `docs/环境还原.md` | workenv / ffmpeg 的来源与重建 | — |
@@ -140,46 +142,30 @@ run.bat                                                          # 浏览器自�
 启动页：视频路径 + 歌词路径（自动带出 *_ocr.txt）→ POST /api/projects/import（本机路径直接复制，不再走上传）
   → lyrics_preprocess.preprocess_text（片头切线 / 落位 / ？占位 / aligned 替换 / 行内一键匹配）
   → 写 lyrics.json v2 + <输入名去_ocr>_<首字ms>_qrc.txt（[ti:未知]，过滤无语音占位行）
-编辑（右侧两行）：改 ASR 行 → commitEdit + keepModelTiming → saveAll()
+编辑（右侧单文本框）：改 [字幕]/[语音] 行 → saveAll()（先 parsePreText 回模型）
   → POST /api/projects/<id>/lyrics/save → 重写 json + QRC（首字 ms 变化则换名删旧文件）
 导出：GET /api/projects/<id>/lyrics/export（直接返回当前 _qrc.txt，不写 lyrics.txt）
 ```
 
-**legacy 工程（12-01 链路，未变）**：
-
-```
-点波形/拖边界/改字/添删
-  → 改 S.lines[i].words[j]（毫秒、start/end）
-  → commitEdit()：pushUndo → 重拼 line.text → 重算 line.start/end → refresh() → waveDirty
-  → 保存（Ctrl+S / #btnSync / 切区自动同步）：
-       （仅波形区路径）adoptDiskBareRows() 把磁盘里模型缺的"真裸行"补进模型
-       → POST /api/projects/<id>/lyrics/sync
-       → 后端 normalize → 首次备份 <初稿>.backup → lyrics_to_qrc 序列化写回初稿 txt（BOM/CRLF 跟随源）
-       → 同步写 lyrics.json → 响应回灌基线（lastDiskText/lastKnownHash）
-编辑初稿文本（右侧 #draftEditor）
-  → #btnEditorSync / 切区自动同步：mergeDraftText(编辑框文本) → LCS 锚定+前后缀保留合并进模型
-  → 同一 sync 落盘，编辑框回显 resp.text
-外部编辑器改初稿 txt
-  → 2s 轮询 GET /lyrics/draft（hash 比对）→ 编辑框脏只提示；干净则自动合并刷新
-导出：GET /api/projects/<id>/lyrics/export（lyrics_to_qrc，落盘 lyrics.txt+.bak）
-```
+波形区的改字/拖边界仍走 `commitEdit()`（pushUndo → 重拼 line.text → 重算 start/end → 刷新/置脏），
+再与文本框共用 `saveAll()` 落盘。
 
 ## 5. 已完成功能
 
-**视图**：只有波形（频谱 12-02 下线）；滚轮锚点缩放（唯一缩放入口）；「整曲波形」按钮 / 双击 / `F` = 适配全曲；「本行波形」/`Z` = 缩放到当前行（legacy 需先选中字，preprocessed 直接按当前句；当前句变化时自动展开）；底部横向滚动条（拖/点/滚轮）；视频小窗按舞台高度撑满、宽 16:9（12-02 三改，不再折叠；撞宽度上限的窗口会补黑边，实测口径见 DESIGN §5）；左歌词行收在波形行里、与波形区等高（超出自身滚动）；底部播放条与波形区同宽同边界；音轨下拉已移到**波形工具条**，默认人声（人声轨 peaks 拉不出来会自动退回原音，原因写在 `#trackSel.title` 上），
-切轨不重置视图/选区/播放头；音频加载失败会在状态条报"音频加载失败（音轨 N）"，不再静默。波形区定高 280px（12-01 曾是 340），右侧整列为初稿编辑器（15px 等宽 Consolas / 行距 1.9 + 光标行高亮；字体在 `.draft-editor, .draft-mirror` 同一条规则里声明，改字号别只改一处）。
+**视图**：只有波形（频谱 12-02 下线）；滚轮锚点缩放（唯一缩放入口）；「整曲波形」按钮 / 双击 / `F` = 适配全曲；「本行波形」/`Z` = 缩放到当前句（按当前句工作，不要求选中字；当前句变化时自动展开）；底部横向滚动条（拖/点/滚轮）；视频小窗按舞台高度撑满、宽 16:9（12-02 三改，不再折叠；撞宽度上限的窗口会补黑边，实测口径见 DESIGN §5）；左歌词行收在波形行里、与波形区等高（超出自身滚动）；底部播放条与波形区同宽同边界；音轨下拉已移到**波形工具条**，默认人声（人声轨 peaks 拉不出来会自动退回原音，原因写在 `#trackSel.title` 上），
+切轨不重置视图/选区/播放头；音频加载失败会在状态条报"音频加载失败（音轨 N）"，不再静默。波形区定高 280px（12-01 曾是 340），右侧整列为字幕/语音文本框（15px 等宽 Consolas / 行距 1.9 + 光标行高亮；字体在 `.draft-editor, .draft-mirror` 同一条规则里声明，改字号别只改一处）。
 
 **启动导入**：启动页粘贴视频路径 + 歌词路径（自动带出，可命名项目）→ 本地复制 → 进入校对；已有项目在启动页列表直接进入，每行右侧「删除」弹窗确认后删掉整个项目目录（`DELETE /api/projects/<id>`）。进入工程后地址栏为 `#/p/<id>`，刷新 / 前进后退 / 粘贴链接都能回到同一工程；工程不存在时清 hash 回启动页并提示。
 
 **打轴**：开关式选中——字块条点字块选中（再点/`Esc` 取消）；波形点击（左右键）只移播放头、**永不改字**；**只有选中字的边界可拖**；起止用拖动/键盘（数字输入面板已随"当前字"面板删除）。
 
-**编辑**：改字（字块双击/`Enter`）、添字/删字（竖条按钮 + `Insert`/`Delete`）、拆行/并行（快捷键）、**初稿文本编辑 + 双区同步**（legacy）、**`[字幕]/[语音]` 单文本框编辑**（预处理工程，含三向联动）、撤销/重做（≥60 步）。一键匹配已并入预处理，工具栏按钮已删除。
+**编辑**：改字（字块双击/`Enter`）、添字/删字（竖条按钮 + `Insert`/`Delete`）、**`[字幕]/[语音]` 单文本框编辑**（含三向联动）、撤销/重做（≥60 步）。拆行/并行已不支持（只提示），一键匹配并入预处理。
 
-**文件镜像**：初稿 txt 为编辑器绑定对象；首次写回自动建 `.backup`（永不覆盖）；BOM/CRLF 跟随源；外部修改 2s 内自动感知（自写抑制防回环）。
+**持久化**：`lyrics.json` + 交付 QRC 双写；保存时按文本框重建模型，块数/格式不符拒存。不再有初稿 txt 绑定、`.backup` 或外部文件轮询。
 
 **质量检查**（只标红不阻止）：字时长 ≤0、相邻字重叠、越界、行时长 <500ms。
 
-**导出护栏**：占位字「·」未填 / 0 字行 → **下载前**弹窗列行号（待对齐纯文本行提示后保留）。
+**导出**：无语音占位行（`？`）在生成 QRC 时由后端过滤；有未保存修改先 `saveAll()` 再下载。
 
 **快捷键**：空格播放、`Tab`/`Shift+Tab` 走字、`←→`（Shift ×5）、`[ ]` 字头 ±10、`; '` 字尾 ±10、`I`/`O` 取播放头、`S` 播行、`Q/W/E/D` 试听五连、`Ctrl+S` 波形区同步（保存后跳下一行）、`Ctrl+Z/Y`、`F` 适配、`↑↓` 换行、`Z` 缩放到选中字所在行（需先选中字）、`Enter` 改字、`Insert`/`Delete`、`Ctrl+Enter` 拆行、`Ctrl+M` / `Ctrl+Shift+M` 并行。
 
@@ -189,10 +175,10 @@ run.bat                                                          # 浏览器自�
 2. **空字符串字会被后端 `normalize()` 丢掉**，所以插字用占位符 `·`，导出前必须拦截。
 3. **导出与写回都只能走 `lyrics_format.lyrics_to_qrc`**，别就地拼字符串——字节口径要和流水线一致（有测试断言）。
 4. **视图映射只有一份**：`WaveView.viewStartMs / pxPerMs`。字块条、滚动条、命中测试都必须向它取值，**任何地方不得自己再算一遍 scale**。
-5. **所有文本/时间编辑走 `commitEdit()`**，否则撤销栈会漏。`commitEdit` 只清理"无字且无文本"的真空行——**有文本的 0 字行 = 待对齐行，任何入口都不许清掉**（会被下次保存从 txt 里写没）。
-6. **双区模型是状态机**（`S.activeZone` + `waveDirty`/`editorDirty`）：波形区直存、文本区保存各自有路径差异（文本区跳过 `adoptDiskBareRows`、`textSynced` 不短路）；动保存相关代码前先读 DESIGN §4.8/§4.8.1/§4.8.2。
-7. **合并引擎规则**（DESIGN §4.8.1）：行内同字数按位保留时间、增删字走 `realignWords`、行级 LCS 锚定、新行带标注直接用文件时间、`timeTouched` 以"上次磁盘快照"为基线判定——改动前先跑 `__mergeTest` 断言。
-8. **按钮可用性（D8）**：`#btnSync` 仅 `waveDirty`、`#btnEditorSync` 仅 `editorDirty` 时启用；Ctrl+S 与 `#btnSync` 同入口。
+5. **所有波形区文本/时间编辑走 `commitEdit()`**，否则撤销栈会漏。`commitEdit` 只清理"无字且无文本"的真空行。
+6. **文本框保存先 `parsePreText` 再 `applyPreText`**：块数必须等于模型行数、格式非法直接拒存（不改模型）；解析通过后 `saveAll()` 统一 `POST /lyrics/save`。
+7. **唯一脏状态**：`S.dirty || preTextDirty()`；`#btnSync` / `#btnEditorSync` / Ctrl+S 都走 `saveAll()`，不再区分双区。
+8. **模型行扩展字段**（`ocr_text/asr_raw_text/ocr_*/kind/aligned/flags`）在加载、编辑、保存全程保留，别在重建行时丢掉。
 9. **DOM id 只增不改**（`DESIGN.md §3.1` 有清单与已删 id 列表），`launch.py`/后端靠 `/api/ping` 判重。
 10. 改完功能要同步 `docs/DESIGN.md`，那是给下一次改的人看的唯一契约。
 
@@ -223,15 +209,12 @@ run.bat                                                          # 浏览器自�
 
 ## 8. 已知限制 / 未做（按用户决定暂缓）
 
-### 8.1 改版遗留（12-01 / 12-02，非阻塞）
+### 8.1 当前遗留（非阻塞）
 
 - 撤销不含 meta（`snapshot()` 不含 `[ti:]/[ar:]/[offset:]`，撤销后再保存会用新 meta 落盘）。
-- 切区自动保存瞬间继续打字的低概率竞态（`applySyncResult` 已有 takeEditor 保护，极端时序下文本可能被回退一次）。
-- 外部**删除**初稿文件：轮询 404 按监听中断处理（不自动切"无初稿"态），保存会 409；恢复需重放初稿。
-- meta-only 外部合并后 `lyrics.json` 的 meta 暂为旧值（导出接口读 json；导出前先保存一次）。
-- 前端合并引擎无仓库内单测（依赖 `__mergeTest` 调试钩子手工断言；后端解析有 196 项断言，预处理另有 11 项）。
-- 编辑器高亮行与波形"当前行"互不联动（12-02 决策 A）：文本光标行 ↔ 模型行的稳健映射留到下一轮。
-- 前后端解析语义有两处刻意差异（行首 `[` 破损行：前端抛错、后端当纯文本；前端另有壳外残留检测），改解析时两边一起看。
+- 文本框编辑只支持改现有块：拆/并行与增删块暂不支持（会丢失 OCR/ASR 对照字段）。
+- 编辑器高亮行与波形"当前行"通过三向联动同步；同一块内移动光标不重复缩放。
+- 旧格式工程（无 `lyrics_ocr.txt`）不会出现在列表，需要重新导入对比文件或手工删除目录。
 - **手动切轨失败不自动回退/重试**（只有默认初始轨会回退原音）：状态条报"波形加载失败"，再点一次该轨或换轨即可（12-02）。
 - **波形工具条覆盖的顶部约 26px 带内滚轮不缩放**（滚轮监听在 canvas 上）：在波形其他位置滚，或双击/「整曲波形」适配（12-02）。
 - **窄窗口（<~900px）工具条不换行会裁切**，触摸屏没有滚轮只能靠两个缩放按钮（12-02，属设计取舍）。
@@ -262,10 +245,8 @@ run.bat                                                          # 浏览器自�
 | 改预处理/落位/一键匹配规则 | `app/lyrics_preprocess.py`（契约见算法文档 §2/§3；先跑 `app/tests_preprocess.py`） |
 | 改 v2 保存/QRC 命名/占位过滤 | `app/lyrics_store.py` 的 `save_preprocessed / qrc_text / qrc_filename / first_token_ms` |
 | 改三向联动 / 本行波形 | `main.js` 的 `syncDraftHl` 导航分支 / `highlightPreBlock` / `zoomToLineIndex` / `syncPreNavFromTime` / `zoomToLine` |
-| 改合并规则 | `main.js` 的 `mergeModel/keepModelTiming/mergeDraftText`（契约见 DESIGN §4.8.1；先跑 `__mergeTest`） |
-| 改外部监听 | `main.js` 的 `pollDraftOnce/handleExternalDraftChange`（契约见 DESIGN §4.8.2） |
 | 改波形/字块画法 | `wave.js` 的 `draw()` / `WordBar.draw()`，颜色常量在文件顶部 `C` / `WB` |
-| 改编辑器行号槽/分隔线 | `app.css` 的 `--gutter-w`（进 `.draft-editor` 与 `.draft-mirror` 两处 padding-left，必须一起改）+ `main.js` 的 `syncDraftGutter/buildGutterRows/isLyricRow/shellContentRange`（行号口径与 `parseDraftText` 同源，改解析要两边一起看）；分隔线颜色在 `.draft-grid-line` |
+| 改编辑器行号槽/分隔线 | `app.css` 的 `--gutter-w`（进 `.draft-editor` 与 `.draft-mirror` 两处 padding-left，必须一起改）+ `main.js` 的 `syncDraftGutter/buildPreGutterRows/measureGutterLines`；分隔线颜色在 `.draft-grid-line` |
 | 改波形区高度/布局 | `app.css` 的 `:root` 四个变量 `--wave-h / --wave-scroll-h / --word-h / --player-h`（`.wave-row` 的 height 是它们的 calc 和 + 三处 margin-top 20px，歌词行跟着 stretch 等高，改高度别只改一处）；工具条 `.wave-tools` 绝对定位 `top:22px`（让开 18px 标尺）；视频小窗宽度由 `.video-box` 的 `aspect-ratio: 16/9` + `max-width: calc(100% - 280px)` 决定（别改回百分比上限，2K/4K 会破比例；也别把 280 放大，4:3/5:4 会破比例）；播放条控件居中在 `.player-bar` 的 `justify-content` |
 | 新增接口 | `server.py` 加路由 + `DESIGN.md §2` 补表 |
 | 改导出/写回格式 | `lyrics_format.py`（**会同时影响流水线**，改前先问） |
@@ -273,8 +254,8 @@ run.bat                                                          # 浏览器自�
 ## 10. 怎么验证（这套流程是踩坑换来的）
 
 **后端**：`workenv\python.exe app\tests_preprocess.py` → 期望 `11 tests OK`；
-`workenv\python.exe app\tests_backend.py` → 期望 `196 项通过，0 项失败`（个别用例需 `data/e2e` 素材，缺失时 SKIP）。
-接口手测清单见 `DESIGN.md §2`，重点看 `audio?track=N` 是否 **206 + Content-Range**、`peaks` 点数是否 ≤8000、以及 `spectrum` **应当 404**（该端点 12-02 已删，有断言守着）；**升级后务必重启后端再测 draft/sync 端点**。
+`workenv\python.exe app\tests_backend.py` → 期望 `162 项通过，0 项失败`（个别用例需 `data/e2e` 素材，缺失时 SKIP）。
+接口手测清单见 `DESIGN.md §2`，重点看 `audio?track=N` 是否 **206 + Content-Range**、`peaks` 点数是否 ≤8000、以及 `spectrum` **应当 404**（该端点 12-02 已删，有断言守着）。
 
 **前端**：无头 Chrome + CDP（Node 22 自带 WebSocket，无需 puppeteer）：
 
@@ -285,8 +266,8 @@ chrome --headless=new --remote-debugging-port=9222 --user-data-dir=<temp> http:/
 - 塞文件：`DOM.setFileInputFiles`（**不要再手动 dispatch change**，会双触发）
 - 点击：程序化 `element.click()` **没有 user activation**；要测真实点击用 `Input.dispatchMouseEvent`
 - 坐标：`canvasRect.left + 内坐标`，别再踩第 7 节最后那条
-- 测试要改磁盘/初稿数据时，**用 `%TEMP%` 的 data 副本 + 非 5002 端口**，别碰真实 `data/`
-- 现成调试钩子：`__lyricsState()` `__waveState()` `__curState()` `__alignProbe(line,word)` `__wordBarRect(k)` `__wordBarRectOf(line,k)` `__mergeTest()`（合并引擎断言）`__zoneState()`（双区/轮询状态）`__draftPollNow()` `__draftPollSetEnabled(false/true)`
+- 测试要改磁盘数据时，**用 `%TEMP%` 的 data 副本 + 非 5002 端口**，别碰真实 `data/`
+- 现成调试钩子：`__lyricsState()` `__waveState()` `__curState()` `__alignProbe(line,word)` `__wordBarRect(k)` `__wordBarRectOf(line,k)` `__preEditorState()` `__gutterState()` `__saveAll()` `__syncPreNav()` `__preNavFromTime(ms)`
 
 ## 11. 发布流程
 

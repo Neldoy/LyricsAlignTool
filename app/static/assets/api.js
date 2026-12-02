@@ -60,28 +60,10 @@
     lyrics: function (id) {
       return getJSON(base(id) + '/lyrics');
     },
-    saveLyrics: function (id, payload) {
-      return sendJSON('PUT', base(id) + '/lyrics', payload);
-    },
-    /* 新工程（v2 预处理）统一保存入口：body = v2 文档，
-     * 后端 normalize → 写 lyrics.json → 重生成 _qrc.txt，回 {doc, qrc_name, first_ms}。
-     * legacy 工程仍走 saveLyrics / syncLyrics，行为不变。 */
+    /* 统一保存入口：body = v2 文档，
+     * 后端 normalize → 写 lyrics.json → 重生成 _qrc.txt，回 {doc, qrc_name, first_ms}。 */
     savePreprocessed: function (id, doc) {
       return sendJSON('POST', base(id) + '/lyrics/save', doc);
-    },
-    /* 初稿快照 {name, text, hash, mtime_ns}；工程无初稿时 404 */
-    draft: function (id) {
-      return getJSON(base(id) + '/lyrics/draft');
-    },
-    /* 同步：doc=完整歌词模型 → 写回初稿 txt + lyrics.json，回 {name, text, hash, mtime_ns} */
-    syncLyrics: function (id, doc) {
-      return sendJSON('POST', base(id) + '/lyrics/sync', doc);
-    },
-    importLyrics: function (id, text, durationMs) {
-      return sendJSON('POST', base(id) + '/lyrics/import', {
-        text: String(text || ''),
-        duration_ms: Math.max(0, Math.round(durationMs || 0))
-      });
     },
     peaks: function (id, track) {
       return getJSON(base(id) + '/peaks?track=' + encodeURIComponent(track));

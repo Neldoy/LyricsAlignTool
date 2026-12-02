@@ -42,6 +42,13 @@ def _project(data_dir: str, pid: str) -> str:
     return store.project_dir(data_dir, pid)
 
 
+def _require_preprocessed(proj: str) -> None:
+    """歌词接口只服务当前架构：缺 lyrics_ocr.txt 的旧格式工程一律拒绝，
+    防止直接调 API 把旧目录就地改写成 v2。"""
+    if not store.is_preprocessed(proj):
+        raise FileNotFoundError("旧格式工程不再支持（缺少 lyrics_ocr.txt）")
+
+
 def _video(proj: str, pid: str) -> str:
     path = store.find_video(proj)
     if not path:
@@ -91,19 +98,21 @@ def _attachment(text: str, filename: str, fallback: str = "lyrics.txt") -> Respo
 
 
 def _parse_lyric(raw: bytes):
-    """歌词原始字节 → (mode, pre_doc, stats, warning)；legacy 时后三项为 None。"""
+    """歌词原始字节 → (pre_doc, stats, warning)。
+
+    只接受 `[字幕]` + `[语音]` 对比文件；缺 `[语音]` 允许（全占位并带 warning）。
+    """
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ValueError("歌词文件不是 UTF-8 编码")
     if not text.strip():
         raise ValueError("歌词文件是空的")
-    # 有 [字幕]/[语音] 标记即按对比文件预处理；缺 [语音] 允许（全占位）
-    if "[字幕]" in text or "[语音]" in text:
-        doc, stats = lyrics_preprocess.preprocess_text(text, "")
-        warning = None if "[语音]" in text else "对比文件里没有 [语音] 行，所有字幕行均为无语音占位"
-        return "preprocessed", doc, stats, warning
-    return "legacy", None, None, None
+    if "[字幕]" not in text and "[语音]" not in text:
+        raise ValueError("歌词文件缺少 [字幕]/[语音] 标记，需要 OCR+ASR 对比文件")
+    doc, stats = lyrics_preprocess.preprocess_text(text, "")
+    warning = None if "[语音]" in text else "对比文件里没有 [语音] 行，所有字幕行均为无语音占位"
+    return doc, stats, warning
 
 
 def _new_project(root: str, base_name: str):
@@ -120,38 +129,23 @@ def _new_project(root: str, base_name: str):
     return final, proj
 
 
-def _finish_import(proj, final, raw, lyric_filename, mode, pre_doc, stats, warning):
-    """视频已落盘后写歌词/预处理结果，返回响应 payload。raw 为空 = 只导入视频。"""
-    if raw is None:
-        return {"id": final, "mode": "legacy"}
-    if mode == "preprocessed":
-        # 原始字节原样落盘（含 BOM/CRLF），永不修改
-        store._atomic_write(os.path.join(proj, store.OCR_NAME), raw)
-        meta = pre_doc.setdefault("meta", {})
-        meta["title"] = final
-        meta["ocr_filename"] = os.path.basename(lyric_filename)
-        saved = store.save_preprocessed(proj, pre_doc)
-        payload = {
-            "id": final,
-            "mode": "preprocessed",
-            "preprocess": stats,
-            "qrc_name": saved["qrc_name"],
-            "first_ms": saved["first_ms"],
-        }
-        if warning:
-            payload["warning"] = warning
-        return payload
-
-    lname = store.display_name(os.path.basename(lyric_filename)) or "lyrics_qrc_0.txt"
-    if not lname.lower().endswith(".txt"):
-        lname += ".txt"
-    # 与工具产物同名（或新工程交付名）会被初稿扫描排除，改名保留
-    if lname in (store.EXPORT_NAME, store.RAW_NAME, store.OCR_NAME):
-        lname = "draft_" + lname
-    elif lname.endswith("_qrc.txt"):
-        lname = "draft_" + lname[:-len("_qrc.txt")] + ".txt"
-    store._atomic_write(os.path.join(proj, lname), raw)
-    return {"id": final, "mode": "legacy"}
+def _finish_import(proj, final, raw, lyric_filename, pre_doc, stats, warning):
+    """视频已落盘后写歌词/预处理结果，返回响应 payload。"""
+    # 原始字节原样落盘（含 BOM/CRLF），永不修改
+    store._atomic_write(os.path.join(proj, store.OCR_NAME), raw)
+    meta = pre_doc.setdefault("meta", {})
+    meta["title"] = final
+    meta["ocr_filename"] = os.path.basename(lyric_filename)
+    saved = store.save_preprocessed(proj, pre_doc)
+    payload = {
+        "id": final,
+        "qrc_name": saved["qrc_name"],
+        "first_ms": saved["first_ms"],
+        "preprocess": stats,
+    }
+    if warning:
+        payload["warning"] = warning
+    return payload
 
 
 def create_app(data_dir: str) -> Flask:
@@ -202,17 +196,12 @@ def create_app(data_dir: str) -> Flask:
         file = request.files.get("video")
         if file is None or not file.filename:
             raise ValueError("缺少 video 文件")
-
-        # ocr 为预处理对比文件字段；旧 lyric 字段保留兼容（ocr 优先）
         lyric = request.files.get("ocr")
         if lyric is None or not lyric.filename:
-            lyric = request.files.get("lyric")
+            raise ValueError("缺少歌词文件（需要 [字幕]/[语音] 对比文件）")
 
-        raw = lyric.read() if lyric is not None and lyric.filename else None
-        if raw is not None:
-            mode, pre_doc, stats, warning = _parse_lyric(raw)
-        else:
-            mode, pre_doc, stats, warning = "legacy", None, None, None
+        raw = lyric.read()
+        pre_doc, stats, warning = _parse_lyric(raw)
 
         base_name = request.form.get("name") or os.path.splitext(os.path.basename(file.filename))[0]
         final, proj = _new_project(root, base_name)
@@ -222,8 +211,7 @@ def create_app(data_dir: str) -> Flask:
             ext = ".mp4"
         file.save(os.path.join(proj, f"video{ext}"))
 
-        lyric_name = lyric.filename if lyric is not None and lyric.filename else None
-        return jsonify(_finish_import(proj, final, raw, lyric_name, mode, pre_doc, stats, warning))
+        return jsonify(_finish_import(proj, final, raw, lyric.filename, pre_doc, stats, warning))
 
     @app.post("/api/projects/import")
     @_api
@@ -241,17 +229,13 @@ def create_app(data_dir: str) -> Flask:
                 f"（支持 {' / '.join(store.VIDEO_EXTS)}）"
             )
 
-        raw = None
-        lyric_name = None
-        if str(body.get("lyric") or "").strip():
-            lyric_src = store.clean_local_path(body.get("lyric"))
-            with open(lyric_src, "rb") as fh:
-                raw = fh.read()
-            lyric_name = os.path.basename(lyric_src)
-        if raw is not None:
-            mode, pre_doc, stats, warning = _parse_lyric(raw)
-        else:
-            mode, pre_doc, stats, warning = "legacy", None, None, None
+        if not str(body.get("lyric") or "").strip():
+            raise ValueError("缺少歌词文件（需要 [字幕]/[语音] 对比文件）")
+        lyric_src = store.clean_local_path(body.get("lyric"))
+        with open(lyric_src, "rb") as fh:
+            raw = fh.read()
+        lyric_name = os.path.basename(lyric_src)
+        pre_doc, stats, warning = _parse_lyric(raw)
 
         base_name = body.get("name") or os.path.splitext(os.path.basename(video_src))[0]
         final, proj = _new_project(root, base_name)
@@ -262,7 +246,7 @@ def create_app(data_dir: str) -> Flask:
             shutil.rmtree(proj, ignore_errors=True)   # 不留半截项目
             raise RuntimeError(f"复制视频失败：{exc}")
 
-        return jsonify(_finish_import(proj, final, raw, lyric_name, mode, pre_doc, stats, warning))
+        return jsonify(_finish_import(proj, final, raw, lyric_name, pre_doc, stats, warning))
 
     @app.get("/api/projects/<pid>/video")
     @_api
@@ -300,25 +284,15 @@ def create_app(data_dir: str) -> Flask:
     @_api
     def get_lyrics(pid):
         proj = _project(root, pid)
+        _require_preprocessed(proj)
         return jsonify(store.load_lyrics(proj, pid))
-
-    @app.put("/api/projects/<pid>/lyrics")
-    @_api
-    def put_lyrics(pid):
-        proj = _project(root, pid)
-        doc = request.get_json(silent=True)
-        if not isinstance(doc, dict):
-            raise ValueError("请求体必须是 JSON 对象")
-        if not isinstance(doc.get("lines"), list):
-            raise ValueError("lines 必须是数组")
-        saved = store.write_json_doc(os.path.join(proj, store.JSON_NAME), doc)
-        return jsonify(saved)
 
     @app.post("/api/projects/<pid>/lyrics/save")
     @_api
     def save_lyrics(pid):
         """v2 文档落盘：写 lyrics.json + 重写交付 QRC，返回文件名与首字 ms。"""
         proj = _project(root, pid)
+        _require_preprocessed(proj)
         doc = request.get_json(silent=True)
         if not isinstance(doc, dict):
             raise ValueError("请求体必须是 JSON 对象")
@@ -326,68 +300,17 @@ def create_app(data_dir: str) -> Flask:
             raise ValueError("lines 必须是数组")
         return jsonify(store.save_preprocessed(proj, doc))
 
-    @app.post("/api/projects/<pid>/lyrics/import")
-    @_api
-    def import_lyrics(pid):
-        proj = _project(root, pid)
-        body = request.get_json(silent=True)
-        if not isinstance(body, dict):
-            raise ValueError("请求体必须是 JSON 对象")
-        text = body.get("text")
-        if not isinstance(text, str):
-            raise ValueError("text 必须是字符串")
-        duration = store._as_int(body.get("duration_ms"))
-        if duration <= 0:
-            vpath = store.find_video(proj)
-            if vpath:
-                duration = int(audio.probe_info(vpath).get("duration_ms") or 0)
-        doc = store.import_plain_text(text, duration)
-        store._atomic_write(
-            os.path.join(proj, store.RAW_NAME), text.encode("utf-8")
-        )
-        saved = store.write_json_doc(os.path.join(proj, store.JSON_NAME), doc)
-        return jsonify(saved)
-
     @app.get("/api/projects/<pid>/lyrics/export")
     @_api
     def export_lyrics(pid):
         proj = _project(root, pid)
+        _require_preprocessed(proj)
         doc = store.load_lyrics(proj, pid)
         if not (doc.get("lines") or []):
-            raise ValueError("还没有歌词可导出（先导入初稿或保存一遍）")
-        if store.is_preprocessed(proj):
-            # 新工程：直接用当前交付 QRC（缺失时用 json 现场生成），不写 lyrics.txt
-            name, text = store.read_or_write_qrc(proj, doc)
-            return _attachment(text, name)
-        text = store.export_qrc(doc)
-        store.write_export(proj, text)
-        return _attachment(text, store.export_filename(doc))
-
-    # ------------------------------------------------------ 初稿读写（批 2）
-
-    @app.get("/api/projects/<pid>/lyrics/draft")
-    @_api
-    def get_draft(pid):
-        """初稿快照：{name, text, hash, mtime_ns}；无初稿 404。"""
-        proj = _project(root, pid)
-        draft = store.find_lyric_draft(proj)
-        if not draft:
-            raise FileNotFoundError("工程内无初稿 txt")
-        return jsonify(store.draft_snapshot(draft))
-
-    @app.post("/api/projects/<pid>/lyrics/sync")
-    @_api
-    def sync_draft(pid):
-        """body = lyrics 文档 → normalize → 备份(仅一次) → 写回初稿 txt + lyrics.json。"""
-        proj = _project(root, pid)
-        doc = request.get_json(silent=True)
-        if not isinstance(doc, dict):
-            raise ValueError("请求体必须是 JSON 对象")
-        if not isinstance(doc.get("lines"), list):
-            raise ValueError("lines 必须是数组")
-        if not store.find_lyric_draft(proj):
-            return jsonify({"error": "工程内无初稿 txt，无法写回"}), 409
-        return jsonify(store.sync_draft(proj, doc))
+            raise ValueError("还没有歌词可导出（先导入对比文件或保存一遍）")
+        # 直接用当前交付 QRC（缺失时用 json 现场生成），不写 lyrics.txt
+        name, text = store.read_or_write_qrc(proj, doc)
+        return _attachment(text, name)
 
     # ------------------------------------------------------------ 兜底错误
 
