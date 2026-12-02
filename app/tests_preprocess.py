@@ -33,19 +33,19 @@ CASES = {
         "lines": 39,
         "placeholders": 0,
         "orphan_lines": 0,
-        "replaced": 0,
+        "replaced": 5,
     },
     "MuGuiYingGuaShuaiLiuWenHuiBanDi1Ji_seg01_zbjm_ocr.txt": {
         "lines": 16,
         "placeholders": 0,
         "orphan_lines": 0,
-        "replaced": 9,
+        "replaced": 11,
     },
     "NvFuMa_seg05_gzszzsg_ocr.txt": {
         "lines": 55,
         "placeholders": 1,
         "orphan_lines": 1,
-        "replaced": 2,
+        "replaced": 6,
     },
 }
 
@@ -299,7 +299,9 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(doc["lines"][0]["text"], "你好")
 
     def test_empty_text_token_not_output_not_deleted(self) -> None:
-        text = "[字幕] [5000,2000]啊\n[语音] [3000,0](3000,0)哦(4600,200)\n"
+        # 最后一个真 token 与 OCR 起点差 800ms（> ALIGN_MS），确保本用例只验空文本 token，
+        # 不涉及 §2.5 替换。
+        text = "[字幕] [5000,2000]啊\n[语音] [3000,0](3000,0)哦(4200,200)\n"
         doc, stats = lp.preprocess_text(text, title="t")
         self.assertEqual(stats["asr_tokens"], 2)
         self.assertEqual(stats["empty_tokens"], 1)

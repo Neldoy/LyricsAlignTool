@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 LEAD_IN_MS = 1000
 NEAR_MS = 1000
-ALIGN_MS = 300
+ALIGN_MS = 600
 
 PLACEHOLDER = "？"
 

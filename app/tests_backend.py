@@ -458,8 +458,8 @@ def test_preprocessed_upload(tmp: str) -> None:
     check("id 存在", body.get("id") == "预处理样例", str(body.get("id")))
     pre = body.get("preprocess") or {}
     check("ocr_lines = 16", pre.get("ocr_lines") == 16, str(pre))
-    check("aligned = 9", pre.get("aligned") == 9, str(pre))
-    check("replaced = 9", pre.get("replaced") == 9, str(pre))
+    check("aligned = 11", pre.get("aligned") == 11, str(pre))
+    check("replaced = 11", pre.get("replaced") == 11, str(pre))
 
     proj = os.path.join(tmp, "预处理样例")
     check("video.mp4 落盘", os.path.isfile(os.path.join(proj, "video.mp4")))
