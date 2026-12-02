@@ -128,6 +128,34 @@ def _lock_for(path: str) -> threading.Lock:
         return lock
 
 
+def _ensure_parent(path: str) -> None:
+    """确保文件的父目录存在（path 没有目录部分时什么都不做）。"""
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+
+def _is_usable(path: str) -> bool:
+    """已落盘且非空壳文件：大小 > 1024 视为可用（同时作为缓存判定）。"""
+    return os.path.isfile(path) and os.path.getsize(path) > 1024
+
+
+def _remove_quietly(path: str) -> None:
+    """删除失败（不存在/被占用）不抛。"""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _prepare_part(out_path: str) -> str:
+    """返回 out_path 的 .part 临时路径，并清掉上一次残留。"""
+    tmp = out_path + ".part"
+    if os.path.isfile(tmp):
+        _remove_quietly(tmp)
+    return tmp
+
+
 def _extract_once(video: str, out: str, index: int, copy: bool) -> tuple:
     codec = ["-c:a", "copy"] if copy else ["-c:a", "aac", "-b:a", "192k"]
     args = [
@@ -144,28 +172,17 @@ def _extract_once(video: str, out: str, index: int, copy: bool) -> tuple:
 
 def extract_track(video: str, out_path: str, index: int) -> str:
     """抽第 index 条音轨到 out_path；已存在且非空直接复用（缓存）。"""
-    parent = os.path.dirname(out_path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
+    _ensure_parent(out_path)
     with _lock_for(out_path):
-        if os.path.isfile(out_path) and os.path.getsize(out_path) > 1024:
+        if _is_usable(out_path):
             return out_path
 
-        tmp = out_path + ".part"
-        if os.path.isfile(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+        tmp = _prepare_part(out_path)
 
         ok, err = _extract_once(video, tmp, index, copy=True)
         if not ok:
             # 容器不兼容（例如 ac3/dts 塞不进 m4a）时退化为 AAC 重编码
-            if os.path.isfile(tmp):
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
+            _remove_quietly(tmp)
             ok, err2 = _extract_once(video, tmp, index, copy=False)
             if not ok:
                 raise RuntimeError(f"抽轨失败：{err2 or err or '未知错误'}")
@@ -180,19 +197,12 @@ def remux_preview(video: str, out_path: str) -> str:
     只取第一条视频轨、不重编码；已存在则复用缓存。源视频没有视频轨或编码
     塞不进 mp4 时抛 RuntimeError（波形/校对不受影响）。
     """
-    parent = os.path.dirname(out_path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
+    _ensure_parent(out_path)
     with _lock_for(out_path):
-        if os.path.isfile(out_path) and os.path.getsize(out_path) > 1024:
+        if _is_usable(out_path):
             return out_path
 
-        tmp = out_path + ".part"
-        if os.path.isfile(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+        tmp = _prepare_part(out_path)
 
         res = _run(
             [
@@ -203,13 +213,9 @@ def remux_preview(video: str, out_path: str) -> str:
             ],
             timeout=900,
         )
-        ok = res.returncode == 0 and os.path.isfile(tmp) and os.path.getsize(tmp) > 1024
+        ok = res.returncode == 0 and _is_usable(tmp)
         if not ok:
-            if os.path.isfile(tmp):
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
+            _remove_quietly(tmp)
             msg = res.stderr.decode("utf-8", "replace").strip()
             raise RuntimeError(f"预览转封装失败：{msg or '未知错误'}")
         os.replace(tmp, out_path)
