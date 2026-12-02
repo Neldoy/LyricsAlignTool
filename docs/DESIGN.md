@@ -132,10 +132,9 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 #btnPlay #player #timeCur #timeTotal #speedSel #loopChip #btnLoopClear #toast(动态创建)
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
 
-预处理工程的结构化编辑器（legacy 仍用上面的初稿编辑器 id）：
-`#lyricEditor` `.ly-block` `.ly-head` `.ly-no` `.ly-time` `.ly-badge`
-`.ly-ocr` `.ly-asr` `.ly-input` `.ly-copy` `.ly-orig` `.ly-use-ocr`
-`.ly-block.playing` `.ly-block.active` `.line-item.playing`
+预处理工程与原初稿编辑器共用同一套文本框 id：
+`#draftWrap` `#draftEditor` `#draftGutter` `#draftGrid` `#draftHl` `#draftMirror`
+左列表：`.line-item.active`（选中蓝）/ `.line-item.playing`（播放红）。
 
 批 1/2 已删除的 id（不得再引用）：`#btnSave #wChar #wStart #wEnd #wDur #ws-50 #ws-10 #ws10 #ws50
 #we-50 #we-10 #we10 #we50 #wsHead #weHead #wEdit #lineText #btnApplyText #lineTimeInfo
@@ -225,9 +224,9 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 - 滚轮：以光标为锚点缩放（**向上滚放大**），范围 `[适配全曲, 最小 8 汉字/屏]`；Shift+滚轮横向平移。
   **12-02 起滚轮是唯一的放大/缩小入口**（顶部 −/+ 按钮已删）。
 - 双击波形 / `F` 键 / 波形工具条「整曲波形」= 适配全曲。
-- **`Z` 键 / 波形工具条「本行波形」= 把可见区间设成选中字所在行 ±0.3s**（跳转+放大二合一）。
-  12-02 起语义收紧：**必须先选中一个字**，没有选中字时按钮置灰、`Z` 无效
-  （原先直接用 `S.curLine`，与"是否选中"脱节）。
+- **`Z` 键 / 波形工具条「本行波形」= 把可见区间设成当前行 ±0.3s**（跳转+放大二合一）。
+  legacy 仍**必须先选中一个字**（没选中字按钮置灰、`Z` 无效，12-02 语义）；
+  preprocessed 直接按当前句 `S.curLine` 工作，不要求选中字，且当前句变化时自动展开。
 - 切轨**不重置视图**（12-02 D14）：`pxPerMs/viewStart`、选区、循环区间、播放头位置与播放状态全部保留，
   只换音轨数据与 peaks；新 peaks 到位前按空态画，避免旧轨波形配新轨声音。
 
@@ -239,7 +238,7 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 
 ### 4.8 双区同步（初稿编辑器，批 2；legacy 专用）
 
-> 预处理工程（`mode = preprocessed`）不走本节：没有初稿绑定、没有双区 active/freeze、没有 2s 外部轮询，改用 §4.9 的结构化编辑器。
+> 预处理工程（`mode = preprocessed`）不走本节：没有初稿绑定、没有双区 active/freeze、没有 2s 外部轮询，改用 §4.9 的单文本框编辑器。
 
 页面分两个编辑区：**波形区**（波形 canvas + 字块条 + 左侧行列表 + 横向滚动条）与**文本区**（右侧初稿编辑器 `#editorPanel`）。
 
@@ -322,26 +321,37 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
   `window.__draftPollSetEnabled(false/true)` 只停/启自动定时器（手动 `__draftPollNow()` 始终执行）；`window.__zoneState()` 额外暴露
   `externalNotice / externalNoticeHash / syncing / pollTimer / pollEnabled / pollFails / pollWarned`。
 
-### 4.9 预处理工程的结构化编辑器（v2，2026-12-02）
+### 4.9 预处理工程的单文本框编辑器（v2，2026-12-02 修订）
 
-仅 `mode = preprocessed` 的工程使用；legacy 继续用 §4.8 的初稿编辑器。两者互斥显示
-（`#lyricEditor` / `#draftWrap`），同一时刻只有一个可见。
+仅 `mode = preprocessed` 的工程使用；legacy 继续用 §4.8 的初稿编辑器。两者共用
+`#draftWrap` / `#draftEditor`，按模式切换内容，不维护两套编辑器。
 
-- **布局**：右侧 `#lyricEditor` 可滚动，每行 `.ly-block` 内两条紧贴内容行：
-  `.ly-ocr`（只读参考，可选中/复制，不可编辑）与 `.ly-asr`（可编辑最终 QRC 文本，
-  `.ly-input`）。行头 `.ly-head` 含 `.ly-no`（行号）/`.ly-time`（起止）/
-  `.ly-badge`（已替换 / 无语音 / 无字幕 / 文本差）。
-- **数据**：行直接来自 v2 文档，`ocr_text/asr_raw_text/ocr_start_ms/ocr_end_ms/
-  kind/aligned/flags` 全程保留。ASR 行提交走 `commitEdit` + `keepModelTiming`
-  （保留逐字时间），提交后刷新波形/字块/左列表。
-- **播放行**：`S.playingLine` 按 `start_ms <= playhead <= end_ms` 判定，落在空隙取最近行；
-  `.ly-block.playing` 与 `.line-item.playing` 同时标红，输入框聚焦时只换 class 不滚动。
-- **保存**：`#btnSync` / `#btnEditorSync` / `Ctrl+S` 统一 `saveAll()` →
-  `POST /api/projects/<id>/lyrics/save` → 响应 `doc` 回灌；只有一个脏状态
-  （`#editorState` = 已保存 / 有修改）。导出前若脏，先保存再下载。
-- **一键匹配**：已在导入预处理时执行（算法文档 §3），界面不再提供「一键匹配时间」按钮。
+- **内容**：一个 textarea，按预处理后的文档原文逐块显示（块间空一行）：
+  ```
+  [字幕] [15100,5500]穆桂英我家住
+  [语音] [15160,3900]富(15160,479)贵(15640,1959)富(17600,39)家(17640,519)住(18160,900)
+  ```
+  时间为毫秒；`[语音]` 的逐字 `(start,dur)` 与输入对比文件同格式，文本是当前最终歌词
+  （aligned 替换后的字）。替换前的 ASR 原文只保留在模型 `asr_raw_text`，编辑器不显示。
+- **行号槽 / 分隔线**：`#draftGutter` 每块一个号 1..N，只标在 `[字幕]` 行；`[语音]` 与空行
+  不编号。`#draftGrid` 每块后一条分隔线。位置用 `#draftMirror` 逐逻辑行量 `offsetTop`
+  （软折行不错位）；编辑器窄于 380px 时隐藏号列并还原内边距。
+- **保存**：保存时解析 textarea：空行分块，每块必须两行且匹配
+  `^\[(字幕|语音)\]\s*\[(\d+),(\d+)\](.*)$`，块数必须等于模型行数；`[字幕]` 只更新
+  `ocr_text/ocr_start_ms/ocr_end_ms`；`[语音]` 用 `字(start,dur)` 重建 words（时间以文本
+  为准），text=字拼接、行 start 取括号 start、end=末字 end；扩展字段保留。格式错误报错、
+  不落盘。
+- **保存链路**：`#btnSync` / `#btnEditorSync` / `Ctrl+S` 统一 `saveAll()` →
+  `POST /api/projects/<id>/lyrics/save` → 响应 `doc` 回灌并重建 textarea 基线；只有一个脏
+  状态（`#editorState` = 已保存/有修改）；导出前若脏先保存。
+- **三向联动**：文本框光标跨块 → 左列表 `.active` 跳到该行 + 波形展开到该句 ±300ms；
+  点左列表行 → 文本框光标落该块 `[字幕]` 行首（不抢焦点）并展开波形；点字块/波形画布换行
+  → 列表与文本框同步并展开到该句。同一块内移动不重复缩放，块间空行不动作。
+- **本行波形**：preprocessed 按当前句 `S.curLine` 工作，不要求选中字；legacy 仍要求选中字。
+- **左列表**：序号 + 最终歌词 + 时长；不显示状态角标/质量色，只保留选中蓝与播放红。
+- **一键匹配**：已在导入预处理时执行（算法文档 §3），界面不再提供按钮。
 - **隔离**：新模式不启用初稿双区同步、2s 外部轮询、`/lyrics/draft`、`/lyrics/sync`；
-  这些仅 legacy 使用。切工程时清空结构化编辑器状态，不得串工程/串脏。
+  切工程时清空编辑状态，不得串工程/串脏。
 
 ## 5. 视觉规格
 
