@@ -192,7 +192,10 @@ button, input, select, textarea {
   line-height: 1.6;
 }
 .line-item:hover { background: #f2f6fb; }
-.line-item.active { background: #e8f1fb; }
+/* 当前行：选中与播放合并成同一行（§5.3/§5.4），蓝色背景 + 左边框 + 蓝字；
+ * 播放位置只由波形播放头/播放按钮表达，不再有独立的播放红行。 */
+.line-item.active { background: #e8f1fb; border-left-color: #185fa5; }
+.line-item.active .li-text { color: #185fa5; }
 .line-item .li-no {
   color: var(--muted);
   font-size: 11px;
@@ -210,10 +213,6 @@ button, input, select, textarea {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-/* 播放行（新模式 §5.3/§5.4）：红底 + 红左边框；与 .active 蓝色同存时红色优先。
- * 必须声明在通用行样式之后——同特异性下后声明的胜出。 */
-.line-item.playing { background: #fdecea; border-left-color: #d93025; }
-.line-item.playing .li-text { color: #d93025; }
 
 /* --------------------------- 舞台行 / 波形行 --------------------------- */
 

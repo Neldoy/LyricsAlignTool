@@ -244,7 +244,7 @@ run.bat                                                          # 浏览器自�
 | 新增编辑操作 | `main.js` 的 `opXxx()` + `commitEdit()`，然后 `DESIGN.md §4.5` 补一行 |
 | 改预处理/落位/一键匹配规则 | `app/lyrics_preprocess.py`（契约见算法文档 §2/§3；先跑 `app/tests_preprocess.py`） |
 | 改 v2 保存/QRC 命名/占位过滤 | `app/lyrics_store.py` 的 `save_preprocessed / qrc_text / qrc_filename / first_token_ms` |
-| 改三向联动 / 本行波形 | `main.js` 的 `syncDraftHl` 导航分支 / `highlightPreBlock` / `zoomToLineIndex` / `syncPreNavFromTime` / `zoomToLine` |
+| 改三向联动 / 本行波形 | `main.js` 的 `syncDraftHl` 导航分支 / `highlightPreBlock` / `zoomToLineIndex` / `followPlayhead` / `selectLine` / `zoomToLine`（选中与播放已合并成单一 `S.curLine`；编辑即暂停见 `markDirty` / `pausePlayback`） |
 | 改波形/字块画法 | `wave.js` 的 `draw()` / `WordBar.draw()`，颜色常量在文件顶部 `C` / `WB` |
 | 改编辑器行号槽/分隔线 | `app.css` 的 `--gutter-w`（进 `.draft-editor` 与 `.draft-mirror` 两处 padding-left，必须一起改）+ `main.js` 的 `syncDraftGutter/buildPreGutterRows/measureGutterLines`；分隔线颜色在 `.draft-grid-line` |
 | 改波形区高度/布局 | `app.css` 的 `:root` 四个变量 `--wave-h / --wave-scroll-h / --word-h / --player-h`（`.wave-row` 的 height 是它们的 calc 和 + 三处 margin-top 20px，歌词行跟着 stretch 等高，改高度别只改一处）；工具条 `.wave-tools` 绝对定位 `top:22px`（让开 18px 标尺）；视频小窗宽度由 `.video-box` 的 `aspect-ratio: 16/9` + `max-width: calc(100% - 280px)` 决定（别改回百分比上限，2K/4K 会破比例；也别把 280 放大，4:3/5:4 会破比例）；播放条控件居中在 `.player-bar` 的 `justify-content` |

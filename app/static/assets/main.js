@@ -24,7 +24,6 @@
     dirty: false,
     /* ---- 预处理 v2：单文本框（方案 §5） ---- */
     startAutoLyric: '',      // 启动页上次自动带出的歌词路径（判断用户是否手动改过）
-    playingLine: -1,         // 当前播放行下标（-1 = 无）；只在变化时更新 DOM
     rev: 0,                  // 模型修订号：每次置脏自增（保存在途期间的新编辑据此避免被回灌覆盖）
     savingAll: null,         // saveAll 在途 promise（防重入）
     preBaseline: null,       // textarea 基线（上次生成/保存的内容）
@@ -100,7 +99,11 @@
     syncPreState();
   }
 
-  function markDirty() {
+  /* opts.noPause：保存时把文本框改动并入模型的场景不算“动手编辑”，不打断播放 */
+  function markDirty(opts) {
+    if (!opts || !opts.noPause) {
+      pausePlayback(); /* 编辑即暂停：模型一改就停播放，避免当前行被播放推进抢走 */
+    }
     S.dirty = true;
     S.rev++;
     updateDirtyUI();
@@ -299,7 +302,6 @@
       var elRow = rows[i];
       var cls = 'line-item';
       if (i === S.curLine) cls += ' active';
-      if (i === S.playingLine) cls += ' playing';
       /* 质量告警只留在 title 里，不再给行加 bad/warn 配色（列表保持黑字灰号） */
       if (elRow.className !== cls) elRow.className = cls;
       if (q.reasons.length) elRow.title = q.reasons.join('；');
@@ -309,12 +311,8 @@
       elRow.children[2].textContent = fmtDur(l.end_ms - l.start_ms);
     }
     el.lineCount.textContent = n + ' 行';
-    /* 跟随播放行；没有播放行时退回选中行 */
-    var focusRow = null;
-    if (S.playingLine >= 0) {
-      focusRow = el.lineList.querySelector('.line-item[data-i="' + S.playingLine + '"]');
-    }
-    if (!focusRow) focusRow = el.lineList.querySelector('.line-item.active');
+    /* 当前行是唯一状态（选中与播放同一行），滚动只跟它 */
+    var focusRow = el.lineList.querySelector('.line-item.active');
     if (focusRow && focusRow.scrollIntoView) focusRow.scrollIntoView({ block: 'nearest' });
   }
 
@@ -457,22 +455,33 @@
     }
   }
 
-  /* 波形点击 → 列表/文本框：取包含 ms 的行，空隙取最近行；
-   * 行变了才更新选中并刷左列表，随后高亮文本框并展开波形（同行不缩放）。 */
-  function syncPreNavFromTime(ms) {
-    if (!S.lines.length) return;
+  /* 合并后的唯一状态：当前行 = 播放头所在行（选中与播放同一行）。
+   * 播放推进/拖动播放头跨行时，左列表、本行波形、文本框高亮、波形展开一起换到新行；
+   * 行没变就什么都不做。编辑器聚焦时不抢光标（用户正在输入）。 */
+  function followPlayhead(ms) {
+    if (!S.lines.length) return false;
     var idx = findPlayingLine(Math.max(0, Math.round(ms || 0)));
-    if (idx < 0) return;
-    if (idx !== S.curLine) {
-      S.curLine = idx;
-      S.curWord = -1;
-      renderList();
-      renderPanel();
-      if (bar) bar.draw();
-      zoomToLineIndex(idx); /* 波形换行也自动展开当前句（同行不缩放） */
-    }
+    if (idx < 0 || idx === S.curLine) return false;
+    S.curLine = idx;
+    S.curWord = -1;
+    renderList();               /* 只刷左列表 active/滚动，不重建文本框 */
+    renderPanel();
+    if (bar) bar.draw();        /* 清掉字块条上的旧当前字 */
+    zoomToLineIndex(idx);       /* 波形展开到当前句（播放推进只在换行时动一次） */
     scrollListToLine(idx);
-    highlightPreBlock(idx);
+    if (document.activeElement !== el.draftEditor) highlightPreBlock(idx);
+    return true;
+  }
+
+  /* 编辑时把当前行拉回光标所在块：播放跟随可能把当前行带走，
+   * 动手编辑（编辑即暂停）后以光标块为准，并把它 seek 到播放头。 */
+  function adoptCaretLine() {
+    if (!el.draftEditor || !S.lines.length) return;
+    var pos = el.draftEditor.selectionStart == null ? 0 : el.draftEditor.selectionStart;
+    var b = preBlockAtCaret(pos);
+    if (b <= 0 || b > S.lines.length) return;
+    S.lastPreBlock = b;
+    if (b - 1 !== S.curLine) selectLine(b - 1, { seek: true });
   }
 
   var PRE_LINE_RE = /^\[(字幕|语音)\]\s*\[(\d+),(\d+)\](.*)$/;
@@ -565,7 +574,7 @@
       model.push(merged);
     }
     S.lines = model;
-    markDirty(); /* 模型已变；随后 saveAll 会把模型写盘 */
+    markDirty({ noPause: true }); /* 模型已变；随后 saveAll 会把模型写盘 */
     refresh(true);
   }
 
@@ -601,7 +610,7 @@
     updateDirtyUI();
   }
 
-  /* ------------------------- 播放行（方案 §5.3/§5.4） ------------------------- */
+  /* --------------------- 播放头 → 当前行（方案 §5.3/§5.4） --------------------- */
 
   function findPlayingLine(ms) {
     var best = -1;
@@ -616,31 +625,6 @@
       if (d < bestD) { bestD = d; best = i; }
     }
     return best;
-  }
-
-  function setPlayingClassOn(container, sel, prev, next) {
-    if (!container) return;
-    if (prev >= 0) {
-      var old = container.querySelector(sel + '[data-i="' + prev + '"]');
-      if (old) old.classList.remove('playing');
-    }
-    if (next >= 0) {
-      var now = container.querySelector(sel + '[data-i="' + next + '"]');
-      if (now) now.classList.add('playing');
-    }
-  }
-
-  /* 播放行只在变化时更新 class/滚动；textarea 聚焦时只更新 class，不滚动不覆盖。 */
-  function updatePlayingLine(ms) {
-    var idx = S.lines.length ? findPlayingLine(Math.max(0, Math.round(ms || 0))) : -1;
-    if (idx === S.playingLine) return;
-    var prev = S.playingLine;
-    S.playingLine = idx;
-    setPlayingClassOn(el.lineList, '.line-item', prev, idx);
-    if (idx < 0) return;
-    if (document.activeElement === el.draftEditor) return;
-    var row = el.lineList ? el.lineList.querySelector('.line-item[data-i="' + idx + '"]') : null;
-    if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
   }
 
   /* ------------------------------- 保存（方案 §5.5） ------------------------------- */
@@ -658,17 +642,15 @@
     if (!S.lines.length) {
       S.curLine = -1;
       S.curWord = -1;
-      S.playingLine = -1;
     } else {
       S.curLine = clamp(S.curLine, 0, S.lines.length - 1);
       var l = S.lines[S.curLine];
       var maxW = l.words && l.words.length ? l.words.length - 1 : 0;
       S.curWord = S.curWord < 0 ? -1 : clamp(S.curWord, 0, maxW);
     }
-    S.playingLine = -1;
     renderPreText(true); /* 基线随响应 doc 重置 */
     refresh(true);
-    updatePlayingLine(S.playhead);
+    followPlayhead(S.playhead); /* 时间行变了也要让当前行跟播放头一致 */
     updateDirtyUI();
   }
 
@@ -852,18 +834,34 @@
     editWordAt(S.curWord, kind, (kind === 'start' ? w.start_ms : w.end_ms) + delta);
   }
 
-  function setCurrent(line, word, opts) {
+  /* 显式选择某行：合并后“当前行”同时是编辑对象和播放位置，
+   * 选择即把播放头带到该行，让左列表/本行波形/波形展开/文本框高亮一致。
+   * opts.word：要选中的字（缺省不选字）；opts.seek=false 只用于同一行内选字。 */
+  function selectLine(idx, opts) {
+    opts = opts || {};
     if (!S.lines.length) return;
-    line = clamp(line, 0, S.lines.length - 1);
-    var l = S.lines[line];
-    var maxW = l.words && l.words.length ? l.words.length - 1 : 0;
-    S.curLine = line;
-    S.curWord = clamp(word || 0, 0, maxW);
-    if (opts && opts.seek) {
-      var w = l.words && l.words[S.curWord];
-      seekTo(w ? w.start_ms : l.start_ms, true);
+    idx = clamp(idx, 0, S.lines.length - 1);
+    var l = S.lines[idx];
+    S.curLine = idx;
+    if (opts.word != null) {
+      var maxW = l.words && l.words.length ? l.words.length - 1 : 0;
+      S.curWord = clamp(opts.word, 0, maxW);
+    } else {
+      S.curWord = -1;
     }
-    refresh(true);
+    if (opts.seek) {
+      var w = (S.curWord >= 0 && l.words) ? l.words[S.curWord] : null;
+      seekTo(w ? w.start_ms : l.start_ms, true, { follow: false });
+    }
+    renderList();
+    renderPanel();
+    if (bar) bar.draw();
+    zoomToLineIndex(idx);
+    scrollListToLine(idx);
+  }
+
+  function setCurrent(line, word, opts) {
+    selectLine(line, { word: word == null ? 0 : word, seek: !!(opts && opts.seek) });
   }
 
   function stepWord(dir) {
@@ -1189,7 +1187,7 @@
 
   /* ---------------------------- 播放控制 ---------------------------- */
 
-  function seekTo(ms, seekAudio) {
+  function seekTo(ms, seekAudio, opts) {
     var v = Math.round(ms);
     if (S.durationMs) v = clamp(v, 0, S.durationMs);
     else if (v < 0) v = 0;
@@ -1203,7 +1201,7 @@
     el.timeCur.textContent = fmtTime(v);
     if (view) view.setPlayhead(v);
     if (bar) bar.draw();
-    updatePlayingLine(v);
+    if (!opts || opts.follow !== false) followPlayhead(v); /* 当前行 = 播放头所在行 */
     syncVideo(true);
   }
 
@@ -1221,12 +1219,21 @@
     }
   }
 
+  /* 编辑即暂停：所有改动（拖边界/增删字/改字/撤销/提交文本框）都不该边播边改，
+   * 否则播放推进会把“当前行”从正在编辑的行上带走。 */
+  function pausePlayback() {
+    var p = el.player;
+    if (p && !p.paused) {
+      try { p.pause(); } catch (e) { /* ignore */ }
+    }
+  }
+
   function onTick(ms) {
     S.playhead = Math.max(0, Math.round(ms));
     el.timeCur.textContent = fmtTime(S.playhead);
     if (view) view.setPlayhead(S.playhead);
     if (bar) bar.draw();
-    updatePlayingLine(S.playhead);
+    followPlayhead(S.playhead); /* 播放推进跨行时当前行跟着走 */
     syncVideo(false);
   }
 
@@ -1439,7 +1446,6 @@
     S.curWord = -1; /* 打开项目默认不选中字：点击波形只移播放轴 */
     S.selection = null;
     S.playRange = null;
-    S.playingLine = -1;
     S.undo = [];
     S.redo = [];
     S.dirty = false;
@@ -1510,13 +1516,8 @@
       if (blkNo !== S.lastPreBlock) {
         S.lastPreBlock = blkNo;
         if (blkNo > 0 && blkNo <= S.lines.length) {
-          S.curLine = blkNo - 1;
-          S.curWord = -1;
-          renderList();               /* 只刷左列表 active/滚动，不重建文本框 */
-          renderPanel();
-          if (bar) bar.draw();        /* 清掉字块条上的旧当前字 */
-          scrollListToLine(S.curLine);
-          zoomToLineIndex(S.curLine);
+          /* 光标跨块 = 选择该行：当前行与播放头一起移过去（合并后只有一个状态） */
+          selectLine(blkNo - 1, { seek: true });
         }
       }
     }
@@ -1785,7 +1786,6 @@
     el.video.src = Api.videoUrl(p.id);
     el.player.src = Api.audioUrl(p.id, S.track);
     el.player.load();
-    S.playingLine = -1;
     S.rev = 0;
     S.preBaseline = null;
     S.preGenRev = -1;
@@ -2142,8 +2142,7 @@
     beginEdit: function () { pushUndo(); },
     endEdit: function () { /* 拖动结束，快照已在 beginEdit 压栈 */ },
     onSeek: function (ms, seekAudio) {
-      seekTo(ms, seekAudio !== false);
-      syncPreNavFromTime(ms); /* 波形点击 → 列表/文本框/换行展开 */
+      seekTo(ms, seekAudio !== false); /* seekTo 内部已把当前行同步到播放头 */
     },
     onSetWordBoundary: function (kind, ms, opts) { return editWordAt(S.curWord, kind, ms, opts); },
     onShiftLine: function (delta, opts) { shiftLine(delta, opts); },
@@ -2161,17 +2160,16 @@
     },
     /* 点击字块 = 选中/再点取消（toggle）；边界拖动只对选中字开放 */
     onClickWord: function (line, word) {
-      var prevLine = S.curLine;
       if (S.curLine === line && S.curWord === word) {
         S.curWord = -1;
         refresh(true);
       } else {
-        setCurrent(line, word, { seek: false });
+        /* 合并后跨行选字也要把播放头带过去，保持“当前行 = 播放头所在行” */
+        setCurrent(line, word, { seek: line !== S.curLine });
       }
-      /* 波形点字 → 左列表 active/滚动 + 文本框高亮所在块；跨行才展开波形（同行不重复缩放） */
+      /* 波形点字 → 左列表 active/滚动 + 文本框高亮所在块 */
       scrollListToLine(line);
       highlightPreBlock(line);
-      if (line !== prevLine) zoomToLineIndex(line);
     },
     onEditText: function (line, word, rect) { openWordEditor(line, word, rect); }
   };
@@ -2229,8 +2227,13 @@
   /* 编辑器 textarea：脏位、光标行高亮、软折行重算。 */
   function bindEditor() {
     if (!el.draftEditor) return;
-    /* 编辑框内容变化 → 脏位/按钮，并重算高亮（走节流） */
-    el.draftEditor.addEventListener('input', function () { updateDirtyUI(); scheduleDraftHl(); });
+    /* 编辑框内容变化 → 编辑即暂停、脏位/按钮，并重算高亮（走节流） */
+    el.draftEditor.addEventListener('input', function () {
+      pausePlayback();   /* 编辑即暂停 */
+      adoptCaretLine();  /* 播放跟随可能把当前行带走，动手时以光标所在块为准 */
+      updateDirtyUI();
+      scheduleDraftHl();
+    });
     /* 光标行高亮：点、敲、选、滚 都要重算（补 document 级 selectionchange 兜住方向键）。
      * 全部走 rAF 节流：滚动一行会连发几次事件，每帧只量一次就够。 */
     ['keyup', 'mouseup', 'click', 'select', 'scroll'].forEach(function (ev) {
@@ -2266,8 +2269,7 @@
       var idx = parseInt(row.getAttribute('data-i'), 10);
       if (!isFinite(idx)) return;
       setCurrent(idx, 0, { seek: true });
-      highlightPreBlock(idx);   /* 光标落到该块 [字幕] 行首（不 focus） */
-      zoomToLineIndex(idx);     /* 波形展开到该行 */
+      highlightPreBlock(idx);   /* 光标落到该块 [字幕] 行首（不 focus）；波形由 selectLine 展开 */
     });
   }
 
@@ -2375,7 +2377,6 @@
     return {
       dirty: !!S.dirty,
       textDirty: preTextDirty(),
-      playingLine: S.playingLine,
       editorState: el.editorState ? el.editorState.textContent : '',
       btnSyncDisabled: el.btnSync ? !!el.btnSync.disabled : null,
       btnEditorSyncDisabled: el.btnEditorSync ? !!el.btnEditorSync.disabled : null,
@@ -2418,7 +2419,7 @@
     return { curLine: S.curLine, curWord: S.curWord, lastPreBlock: S.lastPreBlock };
   };
   window.__preNavFromTime = function (ms) {
-    syncPreNavFromTime(ms);
+    followPlayhead(ms);
     return { curLine: S.curLine, curWord: S.curWord, lastPreBlock: S.lastPreBlock };
   };
   window.__barClickWord = function (line, word) {
