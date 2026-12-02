@@ -14,10 +14,12 @@
   --font: -apple-system, "Microsoft YaHei", "PingFang SC", sans-serif;
   /* 编辑器左侧歌词行号槽宽度（12-02 批 6）；改它会同时改编辑器/镜像层的左内边距 */
   --gutter-w: 38px;
-  /* 波形区三块的高度（12-02 三改）：歌词行高度 = 这三块加起来，见 .wave-row */
+  /* 波形块三块 + 播放条的高度（12-02 批 7）：下半区行高 = 这四块加起来，见 .wave-row；
+   * 左侧歌词行与这四块之和等高（含间距）。 */
   --wave-h: 280px;
   --wave-scroll-h: 14px;
   --word-h: 88px;
+  --player-h: 48px;
 }
 
 * { box-sizing: border-box; }
@@ -137,9 +139,11 @@ button, input, select, textarea {
 
 /* ------------------------------ 主体网格 ------------------------------ */
 
-/* 12-02 三改：主区从上到下两段——舞台行（视频 + 编辑器，通栏）+ 波形行
- * （左 220px 歌词行 + 右波形/滚动条/字块条）。歌词行不再是整列，而是
- * 波形行里的一格，高度由右列三块（280 + 14 + 88 + 间距）决定，容纳不下就自身滚动。 */
+/* 12-02 批 7（按需求方参考图定稿）：主区上下两段。
+ * 上段 = 舞台行（视频 左 + 编辑器 右），通栏、两块等高；
+ * 下段 = 波形行（左 歌词行 + 右 波形块），左右等高——波形块是"波形/滚动条/字块条/播放条"
+ * 四块竖排，歌词行高度 = 这四块之和（450px），所以左下角刚好被歌词行铺满。
+ * .wave-row 的 height 必须写死 calc：栅格 auto 行会被歌词行的 max-content 撑高（批 5 踩过）。 */
 .app-main {
   flex: 1 1 auto;
   min-height: 0;
@@ -221,8 +225,8 @@ button, input, select, textarea {
 
 /* --------------------------- 舞台行 / 波形行 --------------------------- */
 
-/* 舞台行（12-02 三改）：歌词行收进波形区后本行通栏，视频小窗跟着舞台高度长高变宽，
- * 右侧编辑器吃掉剩余宽度。 */
+/* 舞台行（通栏）：视频小窗（左）与编辑器（右）stretch 等高，
+ * 视频宽度跟舞台高度按 16:9 自适应，编辑器吃掉剩余宽度。 */
 .stage {
   flex: 1 1 auto;
   min-height: 0; /* 窗口过矮时舞台行可压缩，不把字块条挤出视口 */
@@ -257,17 +261,18 @@ button, input, select, textarea {
   cursor: pointer;
 }
 
-/* 波形行（12-02 三改）：左歌词行 + 右波形块。行高由右列三块决定（--wave-h + 4 + --wave-scroll-h + 8 + --word-h），
- * 左列 stretch 到同高——歌词行高度从此永远等于波形区，多出来的行靠 .line-list 自己滚。
- * 高度必须写死成 calc：栅格 auto 行会被左列内容的 max-content 撑高（歌词几行就撑多高），
- * 写死之后左列才真的按行高收缩、滚动条才出现。改波形/字块条高度只改 :root 里的变量。 */
+/* 波形行（12-02 批 7）：左歌词行 + 右波形块（四块竖排：波形/滚动条/字块条/播放条）。
+ * 行高 = --wave-h + 4 + --wave-scroll-h + 8 + --word-h + 8 + --player-h = 450px，
+ * 左列 stretch 到同高——歌词行底边与播放条底边齐平，左下角刚好铺满。
+ * 高度必须写死 calc：栅格 auto 行会被歌词行的 max-content 撑高（批 5 踩过）。
+ * 改四块高度只改 :root 变量 + 这条 calc 里的间距（4/8/8 是三处 margin-top 之和）。 */
 .wave-row {
   flex: 0 0 auto;
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
   gap: 8px;
   min-height: 0;
-  height: calc(var(--wave-h) + var(--wave-scroll-h) + var(--word-h) + 12px);
+  height: calc(var(--wave-h) + var(--wave-scroll-h) + var(--word-h) + var(--player-h) + 20px);
 }
 
 .wave-col {
@@ -507,7 +512,7 @@ button, input, select, textarea {
   /* 定高 --wave-h（= 改版前约 50%），腾出的高度归 .stage；窗口更高时差值也归编辑器 */
   flex: 0 0 var(--wave-h);
   min-height: 0;
-  /* 12-02 三改：已挪进 .wave-row 右列，与歌词行顶端对齐，行间距由 .app-main 的 gap 给 */
+  /* 12-02 批 7：在 .wave-col 顶部，与左侧歌词行顶端对齐 */
   margin-top: 0;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -623,22 +628,16 @@ canvas.fill {
 
 /* ------------------------------- 播放条 ------------------------------- */
 
-/* 12-02 三改：播放条不再是通栏，改为与波形区同宽同边界的一条卡片。
- * 用与 .wave-row 相同的两列栅格（左 220 空着 + 右 1fr），播放条落在第二列，
- * 左右边界因此和波形区逐像素对齐（窗口缩放也自动跟随）。 */
-.player {
-  flex: 0 0 56px;
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 8px;
-  padding: 0 8px 8px;
-}
-
+/* 播放条（12-02 批 7）：波形列最底部一块，与字块条同宽（列宽自动对齐波形区），
+ * 控件整体居中（原来靠左）。循环提示 chip 出现/消失时居中组会左右微移，属预期。 */
 .player-bar {
-  grid-column: 2;
+  flex: 0 0 var(--player-h);
+  height: var(--player-h);
+  margin-top: 8px;
   min-width: 0;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 12px;
   padding: 0 12px;
   background: var(--panel);

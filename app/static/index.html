@@ -49,7 +49,7 @@
 </header>
 
 <main class="app-main">
-  <!-- 上段：舞台行（视频小窗 + 初稿编辑器），通栏 -->
+  <!-- 上段：舞台行（视频小窗 左 + 初稿编辑器 右），通栏、两块等高 -->
   <div class="stage" id="stage">
     <div class="video-box">
       <video id="video" muted playsinline preload="auto"></video>
@@ -73,7 +73,7 @@
     </div>
   </div>
 
-  <!-- 下段：波形行（左歌词行 + 右波形/滚动条/字块条），歌词行与波形块等高 -->
+  <!-- 下段：左歌词行 + 右波形块（波形/滚动条/字块条/播放条），两列等高 -->
   <div class="wave-row">
     <aside class="side">
       <div class="side-head">
@@ -104,27 +104,26 @@
         <canvas id="wordCanvas" class="fill"></canvas>
         <input class="word-edit" id="wordEdit" type="text" maxlength="24" spellcheck="false" autocomplete="off" hidden>
       </div>
+
+      <!-- 播放条：波形列最底部一块（控件居中） -->
+      <footer class="player-bar">
+        <button id="btnPlay" class="btn primary play">播放</button>
+        <span class="time"><span id="timeCur">00:00.0</span><span class="muted"> / </span><span id="timeTotal">00:00.0</span></span>
+        <label class="spd">倍速
+          <select id="speedSel" class="sel small">
+            <option value="1">1.0</option>
+            <option value="0.7">0.7</option>
+            <option value="0.5" selected>0.5</option>
+            <option value="0.3">0.3</option>
+            <option value="0.2">0.2</option>
+          </select>
+        </label>
+        <span class="chip" id="loopChip"></span>
+        <button id="btnLoopClear" class="btn ghost">清除选区</button>
+      </footer>
     </section>
   </div>
 </main>
-
-<footer class="player">
-  <div class="player-bar">
-    <button id="btnPlay" class="btn primary play">播放</button>
-    <span class="time"><span id="timeCur">00:00.0</span><span class="muted"> / </span><span id="timeTotal">00:00.0</span></span>
-    <label class="spd">倍速
-      <select id="speedSel" class="sel small">
-        <option value="1">1.0</option>
-        <option value="0.7">0.7</option>
-        <option value="0.5" selected>0.5</option>
-        <option value="0.3">0.3</option>
-        <option value="0.2">0.2</option>
-      </select>
-    </label>
-    <span class="chip" id="loopChip"></span>
-    <button id="btnLoopClear" class="btn ghost">清除选区</button>
-  </div>
-</footer>
 
 <audio id="player" preload="metadata"></audio>
 <input type="file" id="importFile" accept=".txt,text/plain" hidden>
