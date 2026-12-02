@@ -86,26 +86,31 @@ data/<项目名>/
 启动页  覆盖层   视频/歌词/项目名 + 「导入并开始校对」 + 已有项目列表
 header  48px   项目下拉 | 导入初稿 | 一键匹配时间 | 导出 QRC | 状态
                （12-02 起音轨/缩放/频谱全部移出顶栏，见下面的波形区工具条）
-main    左栏 220px 行列表（跟随波形区冻结/刷新）
-        中列：
-          .stage    flex:1 1 auto  视频小窗 360×203（左上，可折叠）
-                    └ 右侧整列 = 编辑器面板 #editorPanel（批 2 可编辑）
-                       头部：#editorFileName | #editorState 角标 | #btnEditorSync(保存修改)
-                       主体：#draftWrap > #draftHl(光标行高亮层) + #draftMirror(度量层) + #draftEditor（textarea，黑体，可直接编辑）
-          .wave-wrap flex:0 0 280px  （定高，约改版前的 50%；12-02 由 340 降到 280）
-                    └ 顶部悬浮工具条 #waveTools（贴标尺下方，空白处点击穿透到画布）：
-                        左：[#trackSel 音轨] [#zoomFit 整曲波形] [#btnZoomLine 本行波形]
-                            [#btnAddWord 添字] [#btnDelWord 删字]
-                        右：[#btnSync 保存]（margin-left:auto 永远贴右端）
-          .wave-scroll 14px   波形底部横向滚动条
-          .word-wrap  88px    字块条
-footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 清除选区
+main    .app-main  纵向两段（12-02 三改：歌词行从整列收进波形行）
+        上段 .stage  flex:1 1 auto，通栏
+          .video-box  高度撑满舞台行，宽按 16:9 自适应（宽度上限 = 舞台宽 − 280px；原固定 360×203）
+          .editor-panel 吃掉剩余宽度 = 编辑器面板 #editorPanel（批 2 可编辑）
+                        头部：#editorFileName | #editorState 角标 | #btnEditorSync(保存修改)
+                        主体：#draftWrap > #draftHl(光标行高亮层) + #draftMirror(度量层) + #draftEditor（textarea，等宽可编辑）
+        下段 .wave-row  display:grid，列 220px + minmax(0,1fr)，行高写死
+                        行高 = --wave-h(280) + 4 + --wave-scroll-h(14) + 8 + --word-h(88) = 394px
+          左 .side  220px 歌词行列表（高度 = 行高，stretch；行多时 .line-list 自身滚动）
+          右 .wave-col 纵向三块：
+            .wave-wrap flex:0 0 280px（定高，约改版前的 50%；12-02 由 340 降到 280）
+                      └ 顶部悬浮工具条 #waveTools（贴标尺下方，空白处点击穿透到画布）：
+                          左：[#trackSel 音轨] [#zoomFit 整曲波形] [#btnZoomLine 本行波形]
+                              [#btnAddWord 添字] [#btnDelWord 删字]
+                          右：[#btnSync 保存]（margin-left:auto 永远贴右端）
+            .wave-scroll 14px   波形底部横向滚动条
+            .word-wrap  88px    字块条
+footer  56px   播放条卡片 .player-bar：与波形区同宽、左右边界对齐（同一套 220px+1fr 栅格），不再通栏
+               播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 清除选区
 ```
 
 ### 3.1 DOM id（B 必须用这些 id，A 不关心）
 
 `#projSel #btnImport #importFile #btnExport #saveState #trackSel #zoomFit
-#btnZoomLine #btnFillGaps #video #stage #btnFold
+#btnZoomLine #btnFillGaps #video #stage
 #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
 #wordWrap #wordCanvas #wordEdit #lineList #lineCount
 #editorPanel #editorFileName #editorState #btnEditorSync #draftWrap #draftHl
@@ -119,6 +124,7 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 
 12-02 已删除的 id（不得再引用）：`#btnMode #zoomIn #zoomOut`（频谱整体下线；缩放只剩滚轮。
 "适配"改名"整曲波形"沿用 `#zoomFit`，"缩放到本行"改名"本行波形"沿用 `#btnZoomLine`）。
+12-02 三改删除的 id：`#btnFold`（视频小窗不再折叠，改按舞台高度自适应宽度）。
 
 ## 4. 交互规格（照 Aegisub）
 
@@ -299,7 +305,25 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 浅色主题（与现有工具一致）：背景 `#f7f8fa`，面板 `#fff`，边框 `#e5e6eb`，主色 `#185fa5`，
 强调（当前字）`#e24b4a`，警告 `#d4380d`，成功 `#3b6d11`。
 字体 `-apple-system, "Microsoft YaHei", sans-serif`，基准 13px。波形色 `#3d4553`，进度 `#185fa5`。
-视频小窗固定宽 360px（16:9），可折叠为 0（按钮 `#btnFold`）。
+视频小窗按舞台行高度撑满，**未撞宽度上限时**宽 = 高 × 16/9（12-02 三改；原固定 360×203）。
+宽度上限 = 舞台宽 − 280px（给编辑器留"能改字"的最小宽度，实测 272px）。两条踩过的线别踩回去：
+  · 别用百分比上限（试过 52%）：2K/4K 上它先于高度撞顶，把 16:9 压成 1.44，上下各吞 87px 黑边（4K 260px）；
+    3440×1440 带鱼屏反而不触发——"超宽屏才封顶"这个说法本身就是错的；
+  · 预留别贪大（试过 560px）：4:3/5:4 窗口（1280×1024、1600×1200、1100×900）舞台"宽不够高"，天天触发。
+触发条件（近似，实测拟合）：`H > 0.5625 × (W − 296) + 522` 时宽度上限才会生效——**又宽又矮永不触发，高而窄才触发**。
+12-02 复核 v3 实测（16 档，脚本在 `%TEMP%/review3/`）：
+  · 精确 16:9、黑边 0：1024×768、1280×720、1280×800、1280×1024、1366×768、1440×900、1440×1080、1600×900、
+    1600×1200、1920×1080、2560×1440、3440×1440、3840×2160、800×600；
+  · 轻微截断：1920×1440 → 1624×918（上下各 2.25px，肉眼看不出）；
+  · 明显黑边（都是"高而窄"或大 4:3/5:4）：1600×1280 → 各 12.25px、2560×1920 → 各 62px、1100×1300 → 804×778 各 163px、
+    900×1400 → 各 269px、600×1300 → 各 304px。
+撞上限时编辑器固定剩 272px（内容宽 242，约 15 个汉字/行）——这是"视频优先、编辑器保底"的取舍。
+video 的 `object-fit: contain` 兜住比例不合的情况。
+**不再提供折叠**（`#btnFold` 已删，video 用 `object-fit: contain` 兜底比例不合的情况）。
+布局三改的尺寸口径：歌词行高度 = 波形区三块之和（`--wave-h` + 4 + `--wave-scroll-h` + 8 + `--word-h` = 394px），
+`.wave-row` 的 height 必须写成 `calc()`（栅格 auto 行会被歌词行的 max-content 撑高，滚动条就不会出现）；
+播放条 `.player-bar` 与波形区共用同一套 `220px + 1fr` 栅格列宽，因此左/右边界逐像素对齐。
+改波形/字块条高度只改 `:root` 里的三个变量，行高与歌词行会一起跟着变。
 激活区高亮 = 边框主色 + 2px 淡色光圈；"待同步"角标底色 `#fff4e5`、文字 `#c76a00`；脏按钮描边 `#f0a020`。
 初稿编辑器（12-02 三轮调整）：字体保持**等宽 `Consolas`**（中途试过系统黑体，实际使用观感更差，已还原）、
 **15px / 行高 1.9（28.5px）**、文字近黑 `#1d2129`（原 12px `#4e5969` 对比不足；字号与行距是这轮真正的收益）；
