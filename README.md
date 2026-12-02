@@ -24,6 +24,8 @@ app\lyrics_store.py    项目扫描、QRC 解析、lyrics.json 读写、导出
 app\lyrics_format.py   导出格式（与 OperaTool-Lab 复用，保字节口径）
 app\static\            前端（原生 JS + canvas 自绘，无第三方库）
 docs\DESIGN.md         接口契约与交互规格 —— 改功能前先读
+docs\预处理-OCR分句与ASR落位.md  歌词预处理算法（OCR 分句锚点 + ASR token 落位 + 一键匹配口径）
+docs\预处理流程与前端展示方案.md  预处理导入流程、v2 数据模型、两行编辑器与播放行高亮方案
 docs\环境还原.md       workenv / ffmpeg 的来源与重建方法
 scripts\setup_env.ps1  环境还原脚本
 data\                  素材（不进 git）
