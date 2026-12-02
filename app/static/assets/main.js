@@ -1569,25 +1569,57 @@
     updateDirtyUI();
   }
 
-  /* 光标行高亮（12-02）：算出 textarea 光标所在行的 y，喂给底下那层 #draftHl。
-   * 行高/内边距一律取 computed style，别在这里写死，否则改字号就会错行。 */
+  /* 光标行高亮（12-02）：用 #draftMirror 量出光标所在"视觉行"的 y。
+   * 绝不能按 "\n" 数行——初稿一行可能上百字，软折行会把 1 个逻辑行拆成 2~3 个视觉行，
+   * 每折一次高亮就会整体错位上移一行（12-02 实测 34 逻辑行排成 39 视觉行）。 */
+  function draftRowTop(text) {
+    var m = el.draftMirror;
+    var c = el.draftCaret;
+    if (!m || !c) return 0;
+    m.textContent = text;
+    m.appendChild(c); /* 光标位置的小标记，量它的 offsetTop 就是该视觉行的顶 */
+    return c.offsetTop;
+  }
+
+  /* 量出来的行位置缓存：滚动只改 translateY，不必每次把上万字重新灌进镜像层 */
+  var draftHlCache = { key: '', topA: 0, h: 0 };
+
   function syncDraftHl() {
     var ta = el.draftEditor;
     var hl = el.draftHl;
     var wrap = el.draftWrap;
-    if (!ta || !hl || !wrap) return;
+    if (!ta || !hl || !wrap || !el.draftMirror || !el.draftCaret) return;
     if (ta.readOnly || !ta.value) { hl.hidden = true; return; }
     var val = ta.value;
     var pos = ta.selectionStart == null ? 0 : ta.selectionStart;
     if (pos > val.length) pos = val.length;
-    var line = pos > 0 ? val.slice(0, pos).split('\n').length - 1 : 0;
+    var cw = ta.clientWidth;
+
     var cs = window.getComputedStyle(ta);
     var lh = parseFloat(cs.lineHeight);
     if (!isFinite(lh) || lh <= 0) lh = (parseFloat(cs.fontSize) || 13.5) * 1.8;
-    var top = (parseFloat(cs.paddingTop) || 0) + line * lh - (ta.scrollTop || 0);
-    if (top + lh < 0 || top > wrap.clientHeight) { hl.hidden = true; return; }
+
+    /* 缓存键：光标位置 + 文本长度 + 内容宽（窗口变宽/行数变化都会让折行点变） */
+    var key = pos + '|' + val.length + '|' + cw + '|' + lh;
+    if (draftHlCache.key !== key) {
+      /* 镜像层宽度取 textarea 的内容宽（clientWidth 已扣掉滚动条），折行点才一致 */
+      el.draftMirror.style.width = cw + 'px';
+      var lineStart = pos > 0 ? val.lastIndexOf('\n', pos - 1) + 1 : 0;
+      var nl = val.indexOf('\n', pos);
+      var lineEnd = nl < 0 ? val.length : nl;
+      var topA = draftRowTop(val.slice(0, lineStart));
+      var topB = draftRowTop(val.slice(0, lineEnd));
+      /* 逻辑行被折成多行时整段高亮（与编辑器的"当前行"语义一致）。
+       * 行数按行高归一化再乘回去，避免 offsetTop 取整误差逐行累积（3 行以上会看出偏）。 */
+      var rows = Math.max(1, Math.round((topB - topA) / lh) + 1);
+      draftHlCache = { key: key, topA: topA, h: rows * lh };
+    }
+
+    var top = draftHlCache.topA - (ta.scrollTop || 0);
+    var h = draftHlCache.h;
+    if (top + h < 0 || top > wrap.clientHeight) { hl.hidden = true; return; }
     hl.hidden = false;
-    hl.style.height = lh + 'px';
+    hl.style.height = h + 'px';
     hl.style.transform = 'translateY(' + Math.round(top) + 'px)';
   }
 
@@ -2273,7 +2305,7 @@
       'waveScroll', 'waveScrollThumb',
       'waveTools', 'btnSync', 'btnAddWord', 'btnDelWord',
       'editorPanel', 'editorFileName', 'editorState', 'btnEditorSync', 'draftEditor',
-      'draftWrap', 'draftHl',
+      'draftWrap', 'draftHl', 'draftMirror', 'draftCaret',
       'wordEdit', 'btnZoomLine',
       'btnPlay', 'timeCur', 'timeTotal', 'speedSel', 'loopChip', 'btnLoopClear',
       'startMask', 'startVideo', 'startLyric', 'startName', 'btnStartUpload', 'startStatus', 'startList'

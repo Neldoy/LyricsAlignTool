@@ -359,6 +359,36 @@ button, input, select, textarea {
   pointer-events: none;
 }
 
+/* 度量层：不可见、不可点，只用来量光标所在视觉行的 y。
+ * 字体/内边距/折行规则必须与 .draft-editor 完全一致，否则量的位置就不对。 */
+.draft-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  tab-size: 4;
+  font: 13.5px/1.8 Consolas, "Cascadia Mono", "Courier New", monospace;
+}
+
+/* 光标标记：零尺寸 inline-block + vertical-align:top，offsetTop 才落在"行盒顶"。
+ * 普通 inline 元素会被基线推下去 4px（实测 24.3px 行高里偏 4px），整行高亮就会矮一截。 */
+#draftCaret {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  vertical-align: top;
+}
+
 .draft-editor {
   position: absolute;
   inset: 0;
