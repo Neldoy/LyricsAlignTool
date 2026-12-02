@@ -86,17 +86,17 @@ data/<项目名>/
 启动页  覆盖层   视频/歌词/项目名 + 「导入并开始校对」 + 已有项目列表
 header  48px   项目下拉 | 导入初稿 | 一键匹配时间 | 导出 QRC | 状态
                （12-02 起音轨/缩放/频谱全部移出顶栏，见下面的波形区工具条）
-main    .app-main  纵向两段（12-02 三改：歌词行从整列收进波形行）
-        上段 .stage  flex:1 1 auto，通栏
+main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
+        上段 .stage  flex:1 1 auto，**通栏**；视频小窗（左）与编辑器（右）stretch 等高
           .video-box  高度撑满舞台行，宽按 16:9 自适应（宽度上限 = 舞台宽 − 280px；原固定 360×203）
           .editor-panel 吃掉剩余宽度 = 编辑器面板 #editorPanel（批 2 可编辑）
                         头部：#editorFileName | #editorState 角标 | #btnEditorSync(保存修改)
                         主体：#draftWrap > #draftGrid(逻辑行分隔线) + #draftHl(光标行高亮层)
                               + #draftGutter(歌词行号槽) + #draftMirror(度量层) + #draftEditor（textarea，等宽可编辑）
         下段 .wave-row  display:grid，列 220px + minmax(0,1fr)，行高写死
-                        行高 = --wave-h(280) + 4 + --wave-scroll-h(14) + 8 + --word-h(88) = 394px
-          左 .side  220px 歌词行列表（高度 = 行高，stretch；行多时 .line-list 自身滚动）
-          右 .wave-col 纵向三块：
+                        行高 = --wave-h(280) + 4 + --wave-scroll-h(14) + 8 + --word-h(88) + 8 + --player-h(48) = 450px
+          左 .side  220px 歌词行列表（stretch 到行高，与右侧四块**等高**；行多时 .line-list 自身滚动）
+          右 .wave-col 纵向四块：
             .wave-wrap flex:0 0 280px（定高，约改版前的 50%；12-02 由 340 降到 280）
                       └ 顶部悬浮工具条 #waveTools（贴标尺下方，空白处点击穿透到画布）：
                           左：[#trackSel 音轨] [#zoomFit 整曲波形] [#btnZoomLine 本行波形]
@@ -104,7 +104,7 @@ main    .app-main  纵向两段（12-02 三改：歌词行从整列收进波形�
                           右：[#btnSync 保存]（margin-left:auto 永远贴右端）
             .wave-scroll 14px   波形底部横向滚动条
             .word-wrap  88px    字块条
-footer  56px   播放条卡片 .player-bar：与波形区同宽、左右边界对齐（同一套 220px+1fr 栅格），不再通栏
+            .player-bar 48px    播放条（margin-top 8；与字块条同宽=列宽自动对齐波形区），控件居中
                播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 清除选区
 ```
 
@@ -215,7 +215,7 @@ footer  56px   播放条卡片 .player-bar：与波形区同宽、左右边界�
 ### 4.7 播放与倍速
 
 - 音轨 `<audio #player>` 出声，视频小窗 `<video #video>` 静音跟随；两者 `playbackRate` 保持一致。
-- 倍速（footer `#speedSel`，1.0/0.7/0.5/0.3/0.2 五档，默认 **0.5**）必须同时写 `defaultPlaybackRate`：切轨/换项目会 `load()`，
+- 倍速（播放条 `.player-bar` 内的 `#speedSel`，1.0/0.7/0.5/0.3/0.2 五档，默认 **0.5**）必须同时写 `defaultPlaybackRate`：切轨/换项目会 `load()`，
   媒体加载算法会把 `playbackRate` 重置回 `defaultPlaybackRate`，只改 `playbackRate` 的话切轨后倍速就丢了。
 
 ### 4.8 双区同步（初稿编辑器，批 2）
@@ -337,10 +337,12 @@ footer  56px   播放条卡片 .player-bar：与波形区同宽、左右边界�
 与行号、`#draftHl` 共用同一套 tops 缓存与 `translateY(-scrollTop)`，窄模式（<380px）下号列隐藏但分隔线保留。
 video 的 `object-fit: contain` 兜住比例不合的情况。
 **不再提供折叠**（`#btnFold` 已删，video 用 `object-fit: contain` 兜底比例不合的情况）。
-布局三改的尺寸口径：歌词行高度 = 波形区三块之和（`--wave-h` + 4 + `--wave-scroll-h` + 8 + `--word-h` = 394px），
-`.wave-row` 的 height 必须写成 `calc()`（栅格 auto 行会被歌词行的 max-content 撑高，滚动条就不会出现）；
-播放条 `.player-bar` 与波形区共用同一套 `220px + 1fr` 栅格列宽，因此左/右边界逐像素对齐。
-改波形/字块条高度只改 `:root` 里的三个变量，行高与歌词行会一起跟着变。
+布局尺寸口径（12-02 批 7 定稿）：`.app-main` 纵向两段——舞台行通栏（视频左 + 编辑器右，等高）；
+下段 `.wave-row` 是 `220px + 1fr` 两列栅格，左列歌词行与右列波形块（波形/滚动条/字块条/播放条四块竖排）
+**等高**：行高 = `--wave-h` + 4 + `--wave-scroll-h` + 8 + `--word-h` + 8 + `--player-h` = 450px，必须写成
+`calc()`（栅格 auto 行会被歌词行的 max-content 撑高，批 5 踩过）；歌词行底边因此与播放条底边齐平，
+左下角刚好铺满。播放条 `.player-bar` 在波形列内，与字块条同宽；控件 `justify-content: center` 居中
+（循环提示 chip 出现/消失时居中组会左右微移，属预期）。改四块高度只改 `:root` 四个变量 + calc 里的间距。
 激活区高亮 = 边框主色 + 2px 淡色光圈；"待同步"角标底色 `#fff4e5`、文字 `#c76a00`；脏按钮描边 `#f0a020`。
 初稿编辑器（12-02 三轮调整）：字体保持**等宽 `Consolas`**（中途试过系统黑体，实际使用观感更差，已还原）、
 **15px / 行高 1.9（28.5px）**、文字近黑 `#1d2129`（原 12px `#4e5969` 对比不足；字号与行距是这轮真正的收益）；
