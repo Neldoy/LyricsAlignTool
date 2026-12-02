@@ -358,19 +358,19 @@ button, input, select, textarea {
   pointer-events: none;
 }
 
-/* 编辑器字体：与左侧行列表同族（系统黑体/苹方），比等宽更好读；
+/* 编辑器字体：等宽（对齐时间戳更整齐；12-02 试过系统黑体，实用后观感更差，已还原）；
  * textarea 与度量层 #draftMirror 必须**完全相同**，所以只在这里声明一次——
  * 分两处写，改字号时漏改一处，高亮就会整行错位（12-02 踩过）。 */
 .draft-editor,
 .draft-mirror {
-  font-family: var(--font);
+  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
   font-size: 15px;
   line-height: 1.9;  /* 行距：1.75 时中文连排偏挤，1.9 留出呼吸感（15px × 1.9 = 28.5px 行高） */
   tab-size: 4;
 }
 
 /* 度量层：不可见、不可点，只用来量光标所在视觉行的 y。
- * 字体/内边距/折行规则必须与 .draft-editor 完全一致，否则量的位置就不对。 */
+ * 字体由上面那条共用规则提供；内边距/折行规则必须与 .draft-editor 逐项一致，否则量的位置就不对。 */
 .draft-mirror {
   position: absolute;
   top: 0;
