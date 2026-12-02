@@ -12,6 +12,10 @@
   --muted: #86909c;
   --wave: #3d4553;
   --font: -apple-system, "Microsoft YaHei", "PingFang SC", sans-serif;
+  /* 波形区三块的高度（12-02 三改）：歌词行高度 = 这三块加起来，见 .wave-row */
+  --wave-h: 280px;
+  --wave-scroll-h: 14px;
+  --word-h: 88px;
 }
 
 * { box-sizing: border-box; }
@@ -131,11 +135,14 @@ button, input, select, textarea {
 
 /* ------------------------------ 主体网格 ------------------------------ */
 
+/* 12-02 三改：主区从上到下两段——舞台行（视频 + 编辑器，通栏）+ 波形行
+ * （左 220px 歌词行 + 右波形/滚动条/字块条）。歌词行不再是整列，而是
+ * 波形行里的一格，高度由右列三块（280 + 14 + 88 + 间距）决定，容纳不下就自身滚动。 */
 .app-main {
   flex: 1 1 auto;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   padding: 8px;
 }
@@ -210,16 +217,10 @@ button, input, select, textarea {
 .line-item.warn { border-left-color: #f0a020; }
 .line-item.warn .li-text { color: #c76a00; }
 
-/* ------------------------------- 中列 ------------------------------- */
+/* --------------------------- 舞台行 / 波形行 --------------------------- */
 
-.center {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-
-/* 顶部舞台行：视频小窗（左上，固定 360×203）+ 右侧歌词文件编辑器，整行吃掉剩余高度 */
+/* 舞台行（12-02 三改）：歌词行收进波形区后本行通栏，视频小窗跟着舞台高度长高变宽，
+ * 右侧编辑器吃掉剩余宽度。 */
 .stage {
   flex: 1 1 auto;
   min-height: 0; /* 窗口过矮时舞台行可压缩，不把字块条挤出视口 */
@@ -230,16 +231,21 @@ button, input, select, textarea {
   overflow: hidden;
 }
 
+/* 视频小窗：宽 = 舞台行高 × 16:9（原来固定 360×203，12-02 三改改为跟高度自适应）。
+ * 宽度上限 = 舞台宽 − 280px（只给编辑器留"能改字"的最小宽度）。这个预留值有两层讲究：
+ *   · 用固定 px 而不是百分比——百分比（试过 52%）在 2K/4K 上先于高度撞顶，把 16:9 压成 1.44；
+ *   · 预留别贪大（试过 560px）——4:3/5:4 窗口（1280×1024、1600×1200）舞台"宽不够高"，560px 会天天触发。
+ * 现在 16:9 / 16:10 / 4:3 / 5:4 这些常规窗口都由高度决定宽度、画面精确 16:9；
+ * 只有"窄而高"（舞台高宽比 > ~0.5，如 1100×1300）才会截断，由 video 的 contain 补黑边。 */
 .video-box {
-  flex: 0 0 360px;
-  width: 360px;
-  height: 203px;
-  max-height: 100%; /* 矮窗口下随舞台压缩（object-fit: contain 兜底） */
+  flex: 0 0 auto;
+  height: 100%;
+  aspect-ratio: 16 / 9;
+  max-width: calc(100% - 280px);
   background: #000;
   border-radius: 6px;
   overflow: hidden;
 }
-.stage.folded .video-box { display: none; }
 
 .video-box video {
   display: block;
@@ -249,23 +255,24 @@ button, input, select, textarea {
   cursor: pointer;
 }
 
-/* 折叠钮：贴着视频小窗右上角垂直居中（舞台行加高后不再整列居中） */
-.fold {
-  flex: 0 0 15px;
-  width: 15px;
-  height: 56px;
-  margin-top: 73px; /* (203 - 56) / 2 */
-  align-self: flex-start;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--panel);
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 13px;
-  line-height: 1;
+/* 波形行（12-02 三改）：左歌词行 + 右波形块。行高由右列三块决定（--wave-h + 4 + --wave-scroll-h + 8 + --word-h），
+ * 左列 stretch 到同高——歌词行高度从此永远等于波形区，多出来的行靠 .line-list 自己滚。
+ * 高度必须写死成 calc：栅格 auto 行会被左列内容的 max-content 撑高（歌词几行就撑多高），
+ * 写死之后左列才真的按行高收缩、滚动条才出现。改波形/字块条高度只改 :root 里的变量。 */
+.wave-row {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+  height: calc(var(--wave-h) + var(--wave-scroll-h) + var(--word-h) + 12px);
 }
-.fold:hover { color: var(--primary); border-color: #c9cdd4; }
+
+.wave-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 
 /* ------------------------ 歌词文件编辑器面板（批 2 可编辑） ------------------------ */
 
@@ -418,10 +425,11 @@ button, input, select, textarea {
 
 .wave-wrap {
   position: relative;
-  /* 定高 280px（= 改版前约 50%），腾出的高度归 .stage；窗口更高时差值也归编辑器 */
-  flex: 0 0 280px;
+  /* 定高 --wave-h（= 改版前约 50%），腾出的高度归 .stage；窗口更高时差值也归编辑器 */
+  flex: 0 0 var(--wave-h);
   min-height: 0;
-  margin-top: 8px;
+  /* 12-02 三改：已挪进 .wave-row 右列，与歌词行顶端对齐，行间距由 .app-main 的 gap 给 */
+  margin-top: 0;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -467,8 +475,8 @@ button, input, select, textarea {
 
 .word-wrap {
   position: relative;
-  flex: 0 0 88px;
-  height: 88px;
+  flex: 0 0 var(--word-h);
+  height: var(--word-h);
   margin-top: 8px;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -479,8 +487,8 @@ button, input, select, textarea {
 /* 波形底部横向滚动条：整条宽度铺满波形区，滑块几何由 main.js 按视图计算 */
 .wave-scroll {
   position: relative;
-  flex: 0 0 14px;
-  height: 14px;
+  flex: 0 0 var(--wave-scroll-h);
+  height: var(--wave-scroll-h);
   margin-top: 4px;
   background: #eef0f4;
   border-radius: 7px;
@@ -536,14 +544,27 @@ canvas.fill {
 
 /* ------------------------------- 播放条 ------------------------------- */
 
+/* 12-02 三改：播放条不再是通栏，改为与波形区同宽同边界的一条卡片。
+ * 用与 .wave-row 相同的两列栅格（左 220 空着 + 右 1fr），播放条落在第二列，
+ * 左右边界因此和波形区逐像素对齐（窗口缩放也自动跟随）。 */
 .player {
   flex: 0 0 56px;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 8px;
+  padding: 0 8px 8px;
+}
+
+.player-bar {
+  grid-column: 2;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 0 12px;
   background: var(--panel);
-  border-top: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: 6px;
 }
 
 .btn.play { min-width: 68px; }

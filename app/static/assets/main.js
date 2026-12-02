@@ -2380,7 +2380,7 @@
     var ids = [
       'projSel', 'btnImport', 'importFile', 'btnFillGaps', 'btnExport', 'saveState',
       'trackSel', 'zoomFit', 'video', 'player',
-      'stage', 'btnFold', 'waveWrap', 'waveCanvas', 'wordWrap', 'wordCanvas',
+      'waveWrap', 'waveCanvas', 'wordWrap', 'wordCanvas',
       'lineList', 'lineCount',
       'waveScroll', 'waveScrollThumb',
       'btnSync', 'btnAddWord', 'btnDelWord',
@@ -2476,11 +2476,6 @@
       setLoopChip();
       if (view) view.draw();
     });
-    el.btnFold.addEventListener('click', function () {
-      el.stage.classList.toggle('folded');
-      el.btnFold.textContent = el.stage.classList.contains('folded') ? '›' : '‹';
-      setTimeout(function () { if (view) view.resize(); }, 180);
-    });
   }
 
   /* 波形区右端竖排按钮条（方案 D12）：#btnSync=波形区同步（保存，Ctrl+S 等价）；
@@ -2523,7 +2518,7 @@
       document.addEventListener('selectionchange', function () {
         if (document.activeElement === el.draftEditor) scheduleDraftHl();
       });
-      /* 宽度一变折行点就全变（窗口缩放、折叠视频小窗）——必须重算 */
+      /* 宽度一变折行点就全变（窗口缩放）——必须重算 */
       if (typeof ResizeObserver !== 'undefined' && el.draftWrap) {
         new ResizeObserver(function () { scheduleDraftHl(); }).observe(el.draftWrap);
       }

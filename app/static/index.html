@@ -49,72 +49,77 @@
 </header>
 
 <main class="app-main">
-  <aside class="side">
-    <div class="side-head">
-      <span>歌词行</span>
-      <span class="muted" id="lineCount">0 行</span>
+  <!-- 上段：舞台行（视频小窗 + 初稿编辑器），通栏 -->
+  <div class="stage" id="stage">
+    <div class="video-box">
+      <video id="video" muted playsinline preload="auto"></video>
     </div>
-    <div class="line-list" id="lineList"></div>
-  </aside>
-
-  <section class="center">
-    <div class="stage" id="stage">
-      <div class="video-box">
-        <video id="video" muted playsinline preload="auto"></video>
+    <div class="editor-panel" id="editorPanel">
+      <div class="editor-head">
+        <span class="editor-name" id="editorFileName" title="工程初稿 txt">—</span>
+        <span class="editor-state" id="editorState" title="初稿编辑器">未载入</span>
+        <button class="btn editor-sync" id="btnEditorSync" disabled title="保存修改（文本区）">保存修改</button>
       </div>
-      <button class="fold" id="btnFold" title="折叠 / 展开视频小窗">‹</button>
-      <div class="editor-panel" id="editorPanel">
-        <div class="editor-head">
-          <span class="editor-name" id="editorFileName" title="工程初稿 txt">—</span>
-          <span class="editor-state" id="editorState" title="初稿编辑器">未载入</span>
-          <button class="btn editor-sync" id="btnEditorSync" disabled title="保存修改（文本区）">保存修改</button>
+      <div class="draft-wrap" id="draftWrap">
+        <div class="draft-hl" id="draftHl" hidden></div>
+        <!-- 度量层：与 textarea 同字同宽，用来量光标所在"视觉行"的 y（软折行会把 1 个逻辑行拆成多行） -->
+        <div class="draft-mirror" id="draftMirror" aria-hidden="true"><span id="draftCaret"></span></div>
+        <textarea class="draft-editor" id="draftEditor" spellcheck="false">载入工程后显示初稿 txt 内容，可直接编辑；点「保存修改」或切到波形区会自动合并时间并写回。</textarea>
+      </div>
+    </div>
+  </div>
+
+  <!-- 下段：波形行（左歌词行 + 右波形/滚动条/字块条），歌词行与波形块等高 -->
+  <div class="wave-row">
+    <aside class="side">
+      <div class="side-head">
+        <span>歌词行</span>
+        <span class="muted" id="lineCount">0 行</span>
+      </div>
+      <div class="line-list" id="lineList"></div>
+    </aside>
+
+    <section class="wave-col">
+      <div class="wave-wrap" id="waveWrap">
+        <canvas id="waveCanvas" class="fill"></canvas>
+        <div class="wave-tools" id="waveTools">
+          <select id="trackSel" class="sel" title="音轨"></select>
+          <button class="wave-tool" id="zoomFit" title="整曲波形：缩放回全曲（双击波形 / F 亦可）">整曲波形</button>
+          <button class="wave-tool" id="btnZoomLine" title="本行波形：缩放到选中字所在行（先选中一个字 / Z）" disabled>本行波形</button>
+          <button class="wave-tool" id="btnAddWord" title="在当前字之前插入一个字 (Insert)" disabled>添字</button>
+          <button class="wave-tool" id="btnDelWord" title="删除当前字 (Delete)" disabled>删字</button>
+          <button class="wave-tool primary save" id="btnSync" title="保存 (Ctrl+S)">保存</button>
         </div>
-        <div class="draft-wrap" id="draftWrap">
-          <div class="draft-hl" id="draftHl" hidden></div>
-          <!-- 度量层：与 textarea 同字同宽，用来量光标所在"视觉行"的 y（软折行会把 1 个逻辑行拆成多行） -->
-          <div class="draft-mirror" id="draftMirror" aria-hidden="true"><span id="draftCaret"></span></div>
-          <textarea class="draft-editor" id="draftEditor" spellcheck="false">载入工程后显示初稿 txt 内容，可直接编辑；点「保存修改」或切到波形区会自动合并时间并写回。</textarea>
-        </div>
       </div>
-    </div>
 
-    <div class="wave-wrap" id="waveWrap">
-      <canvas id="waveCanvas" class="fill"></canvas>
-      <div class="wave-tools" id="waveTools">
-        <select id="trackSel" class="sel" title="音轨"></select>
-        <button class="wave-tool" id="zoomFit" title="整曲波形：缩放回全曲（双击波形 / F 亦可）">整曲波形</button>
-        <button class="wave-tool" id="btnZoomLine" title="本行波形：缩放到选中字所在行（先选中一个字 / Z）" disabled>本行波形</button>
-        <button class="wave-tool" id="btnAddWord" title="在当前字之前插入一个字 (Insert)" disabled>添字</button>
-        <button class="wave-tool" id="btnDelWord" title="删除当前字 (Delete)" disabled>删字</button>
-        <button class="wave-tool primary save" id="btnSync" title="保存 (Ctrl+S)">保存</button>
+      <div class="wave-scroll" id="waveScroll">
+        <div class="wave-scroll-thumb" id="waveScrollThumb"></div>
       </div>
-    </div>
 
-    <div class="wave-scroll" id="waveScroll">
-      <div class="wave-scroll-thumb" id="waveScrollThumb"></div>
-    </div>
-
-    <div class="word-wrap" id="wordWrap">
-      <canvas id="wordCanvas" class="fill"></canvas>
-      <input class="word-edit" id="wordEdit" type="text" maxlength="24" spellcheck="false" autocomplete="off" hidden>
-    </div>
-  </section>
+      <div class="word-wrap" id="wordWrap">
+        <canvas id="wordCanvas" class="fill"></canvas>
+        <input class="word-edit" id="wordEdit" type="text" maxlength="24" spellcheck="false" autocomplete="off" hidden>
+      </div>
+    </section>
+  </div>
 </main>
 
 <footer class="player">
-  <button id="btnPlay" class="btn primary play">播放</button>
-  <span class="time"><span id="timeCur">00:00.0</span><span class="muted"> / </span><span id="timeTotal">00:00.0</span></span>
-  <label class="spd">倍速
-    <select id="speedSel" class="sel small">
-      <option value="1">1.0</option>
-      <option value="0.7">0.7</option>
-      <option value="0.5" selected>0.5</option>
-      <option value="0.3">0.3</option>
-      <option value="0.2">0.2</option>
-    </select>
-  </label>
-  <span class="chip" id="loopChip"></span>
-  <button id="btnLoopClear" class="btn ghost">清除选区</button>
+  <div class="player-bar">
+    <button id="btnPlay" class="btn primary play">播放</button>
+    <span class="time"><span id="timeCur">00:00.0</span><span class="muted"> / </span><span id="timeTotal">00:00.0</span></span>
+    <label class="spd">倍速
+      <select id="speedSel" class="sel small">
+        <option value="1">1.0</option>
+        <option value="0.7">0.7</option>
+        <option value="0.5" selected>0.5</option>
+        <option value="0.3">0.3</option>
+        <option value="0.2">0.2</option>
+      </select>
+    </label>
+    <span class="chip" id="loopChip"></span>
+    <button id="btnLoopClear" class="btn ghost">清除选区</button>
+  </div>
 </footer>
 
 <audio id="player" preload="metadata"></audio>
