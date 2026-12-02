@@ -95,6 +95,29 @@ describe('preBlockText', () => {
       '[字幕] [100,0]甲\n[语音] [90,0]甲(100,0)'
     );
   });
+
+  test('words 缺省：token 串为空', () => {
+    assert.equal(
+      preBlockText({ ocr_start_ms: 0, ocr_end_ms: 0, start_ms: 0, end_ms: 0 }),
+      '[字幕] [0,0]\n[语音] [0,0]'
+    );
+  });
+
+  test('w.char 为 null / undefined：按空串输出，仅剩时间括号', () => {
+    assert.equal(
+      preBlockText({
+        ocr_start_ms: 0,
+        ocr_end_ms: 100,
+        start_ms: 0,
+        end_ms: 100,
+        words: [
+          { char: null, start_ms: 0, end_ms: 50 },
+          { start_ms: 50, end_ms: 100 }
+        ]
+      }),
+      '[字幕] [0,100]\n[语音] [0,100](0,50)(50,50)'
+    );
+  });
 });
 
 // ---------------------------------------------------------------- buildPreText
@@ -208,12 +231,43 @@ describe('parsePreText', () => {
   test('无时间字符残留抛错', () => {
     assert.throws(
       () => parsePreText('[字幕] [0,100]x\n[语音] [0,100]甲(0,50)x', 1),
-      /存在无时间的字符/
+      { message: '第 1 块[语音]行存在无时间的字符：x' }
     );
     assert.throws(
       () => parsePreText('[字幕] [0,100]x\n[语音] [0,100]甲()', 1),
-      /存在无时间的字符|格式破损/
+      { message: '第 1 块[语音]行存在无时间的字符：甲()' }
     );
+  });
+
+  test('块内 3 行及以上抛错', () => {
+    assert.throws(
+      () => parsePreText(
+        '[字幕] [0,100]甲\n[语音] [0,100]甲(0,50)\n多余行',
+        1
+      ),
+      { message: '第 1 块应为 2 行（[字幕] + [语音]），实际 3 行' }
+    );
+  });
+
+  test('块内空白行被过滤，kept 仍为 2 行', () => {
+    const text =
+      '[字幕] [0,100]甲\n[语音] [0,100]甲(0,50)\n\n\n' +
+      '[字幕] [100,100]乙\n[语音] [100,100]乙(100,50)';
+    const blocks = parsePreText(text, 2);
+    assert.equal(blocks.length, 2);
+    assert.equal(blocks[0].text, '甲');
+    assert.equal(blocks[0].start, 0);
+    assert.equal(blocks[1].text, '乙');
+    assert.equal(blocks[1].start, 100);
+    assert.equal(blocks[1].ocrStart, 100);
+    assert.equal(blocks[1].ocrDur, 100);
+    assert.equal(blocks[1].dur, 100);
+  });
+
+  test('ocrText 去掉首尾空白', () => {
+    const blocks = parsePreText('[字幕] [0,100]  甲  \n[语音] [0,100]甲(0,50)', 1);
+    assert.equal(blocks[0].ocrText, '甲');
+    assert.equal(blocks[0].text, '甲');
   });
 
   test('空文本：expectedLines=0 返回空数组，否则块数不符', () => {
@@ -221,9 +275,22 @@ describe('parsePreText', () => {
     assert.throws(() => parsePreText('', 1), /块数 0 与模型行数 1 不一致/);
   });
 
-  test('CRLF / 多余空行容错', () => {
-    const text = '[字幕] [0,100]甲\r\n[语音] [0,100]甲(0,50)\r\n\r\n\r\n';
-    assert.equal(parsePreText(text, 1).length, 1);
+  test('CRLF / 多余空行容错：解析字段完整', () => {
+    const text = '[字幕] [100,250]甲乙\r\n[语音] [120,80]甲(120,30)乙(150,50)\r\n\r\n\r\n';
+    assert.deepEqual(parsePreText(text, 1), [
+      {
+        ocrStart: 100,
+        ocrDur: 250,
+        ocrText: '甲乙',
+        start: 120,
+        dur: 80,
+        words: [
+          { char: '甲', start_ms: 120, end_ms: 150 },
+          { char: '乙', start_ms: 150, end_ms: 200 }
+        ],
+        text: '甲乙'
+      }
+    ]);
   });
 });
 
@@ -251,9 +318,50 @@ describe('preBlockMeta / preBlockAtCaret', () => {
     assert.equal(preBlockAtCaret(0, undefined), -1);
   });
 
+  test('负坐标钳制为 0 后按第 1 块处理，超大坐标返回 -1', () => {
+    assert.equal(preBlockAtCaret(-10, meta), 1);
+    assert.equal(preBlockAtCaret(-1e9, meta), 1);
+    assert.equal(preBlockAtCaret(1e9, meta), -1);
+  });
+
   test('空文本无块', () => {
     assert.deepEqual(preBlockMeta(''), []);
     assert.deepEqual(preBlockMeta(null), []);
+  });
+
+  test('孤立 [字幕] 行：charEnd 为该行行尾', () => {
+    const t = '孤立文本\n[字幕] [0,10]甲\n后面没有语音';
+    assert.deepEqual(preBlockMeta(t), [
+      { block: 1, charStart: t.indexOf('[字幕]'), charEnd: t.indexOf('[字幕]') + '[字幕] [0,10]甲'.length }
+    ]);
+  });
+
+  test('孤立 [语音] 行（前面无 [字幕]）不产生块', () => {
+    const t = '[语音] [0,10]\n[字幕] [0,10]甲\n[语音] [0,10]甲(0,10)';
+    const blocks = preBlockMeta(t);
+    assert.equal(blocks.length, 1);
+    assert.deepEqual(blocks[0], {
+      block: 1,
+      charStart: t.indexOf('[字幕]'),
+      charEnd: t.length
+    });
+  });
+
+  test('非连续块（块间夹无关文本 / 多空行）的块号与范围', () => {
+    const t =
+      '[字幕] [0,10]甲\n[语音] [0,10]甲(0,10)\n\n无关文本\n\n\n' +
+      '[字幕] [10,10]乙\n[语音] [10,10]乙(10,10)';
+    const firstEnd = t.indexOf('\n\n无关文本');
+    const secondStart = t.indexOf('[字幕] [10,10]乙');
+    assert.deepEqual(preBlockMeta(t), [
+      { block: 1, charStart: 0, charEnd: firstEnd },
+      { block: 2, charStart: secondStart, charEnd: t.length }
+    ]);
+  });
+
+  test('预置 [语音] 后的下一块正常编号', () => {
+    const t = '[语音] 噪声\n[字幕] [0,10]甲\n[语音] [0,10]甲(0,10)\n\n[字幕] [10,10]乙\n[语音] [10,10]乙(10,10)';
+    assert.deepEqual(preBlockMeta(t).map((b) => b.block), [1, 2]);
   });
 });
 
@@ -432,6 +540,31 @@ describe('lineQuality', () => {
         words: [{ char: 'a', start_ms: -10, end_ms: 500 }]
       });
       assert.ok(q2.reasons.includes('时间越界'));
+    } finally {
+      restoreS(snap);
+    }
+  });
+
+  test('字 end 恰等于 S.durationMs 不越界；start < 0 越界', () => {
+    const snap = snapS();
+    try {
+      S.durationMs = 1000;
+      assert.deepEqual(
+        lineQuality({
+          start_ms: 0,
+          end_ms: 1000,
+          words: [{ char: 'a', start_ms: 0, end_ms: 1000 }]
+        }),
+        { level: 'ok', reasons: [] }
+      );
+
+      const q = lineQuality({
+        start_ms: 0,
+        end_ms: 1000,
+        words: [{ char: 'a', start_ms: -1, end_ms: 1000 }]
+      });
+      assert.equal(q.level, 'warn');
+      assert.deepEqual(q.reasons, ['时间越界']);
     } finally {
       restoreS(snap);
     }
