@@ -1466,8 +1466,9 @@
         el.trackSel.value = '0';
         /* 提示必须等原音轨真的加载成功再发，否则"已切到原音"后面紧跟一条红字错误会自相矛盾 */
         switchTrack(0, function () {
+          /* 只留"为什么换轨"的说明，不去动状态条：这期间音频/歌词可能已经报错，
+           * 无条件写"就绪"会把真错误盖掉 */
           el.trackSel.title = '音轨（人声轨不可用，已自动切到原音）';
-          setStatus('就绪');
           toast('人声轨不可用，已切到原音');
         });
         return;
@@ -2434,11 +2435,14 @@
   function bindToolbar() {
     el.projSel.addEventListener('change', function () { selectProject(el.projSel.value); });
     el.trackSel.addEventListener('change', function () {
+      el.trackSel.title = '音轨';
       switchTrack(parseInt(el.trackSel.value, 10));
     });
     /* 音频加载失败以前完全静默：波形能画出来却没声音，用户只会以为"这轨是空的" */
     el.player.addEventListener('error', function () {
       if (!S.project) return;
+      /* 旧 src 的错误事件可能切轨后才派发：只认当前音轨那条，否则会报错误号 */
+      if ((el.player.getAttribute('src') || '') !== Api.audioUrl(S.project.id, S.track)) return;
       setStatus('音频加载失败（音轨 ' + (S.track + 1) + '）', true);
       toast('音频加载失败，换条音轨或稍后重试');
     });
