@@ -91,7 +91,7 @@ main    左栏 220px 行列表（跟随波形区冻结/刷新）
           .stage    flex:1 1 auto  视频小窗 360×203（左上，可折叠）
                     └ 右侧整列 = 编辑器面板 #editorPanel（批 2 可编辑）
                        头部：#editorFileName | #editorState 角标 | #btnEditorSync(保存修改)
-                       主体：#draftWrap > #draftHl(光标行高亮层) + #draftEditor（textarea，等宽，可直接编辑）
+                       主体：#draftWrap > #draftHl(光标行高亮层) + #draftMirror(度量层) + #draftEditor（textarea，黑体，可直接编辑）
           .wave-wrap flex:0 0 280px  （定高，约改版前的 50%；12-02 由 340 降到 280）
                     └ 顶部悬浮工具条 #waveTools（贴标尺下方，空白处点击穿透到画布）：
                         左：[#trackSel 音轨] [#zoomFit 整曲波形] [#btnZoomLine 本行波形]
@@ -301,8 +301,10 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 字体 `-apple-system, "Microsoft YaHei", sans-serif`，基准 13px。波形色 `#3d4553`，进度 `#185fa5`。
 视频小窗固定宽 360px（16:9），可折叠为 0（按钮 `#btnFold`）。
 激活区高亮 = 边框主色 + 2px 淡色光圈；"待同步"角标底色 `#fff4e5`、文字 `#c76a00`；脏按钮描边 `#f0a020`。
-初稿编辑器（12-02）：等宽 `Consolas` **13.5px/1.8**、文字近黑 `#1d2129`（原 12px `#4e5969` 对比不足）；
-光标行高亮 = 容器底层 `#draftHl` 铺淡蓝 `#eef4fb`，随 textarea 自身滚动同步。
+初稿编辑器（12-02 两轮调整）：字体用**系统黑体** `var(--font)`（-apple-system / 微软雅黑 / 苹方，与左侧行列表同族）、
+**15px / 行高 1.75**、文字近黑 `#1d2129`（原 12px 等宽 `#4e5969` 对比与易读性都不足——等宽只适合对齐数字，不适合读中文）；
+字体声明必须写在 `.draft-editor, .draft-mirror` 的同一条规则里——分两处写、改字号漏一处，高亮就整行错位；
+光标行高亮 = 容器底层 `#draftHl` 铺淡蓝 `#e2eefa`（初版 `#eef4fb` 实测几乎看不出，已加深一档），随 textarea 自身滚动同步。
 定位**不能按 `\n` 数行**：初稿一行常见上百字，textarea 软折行会把 1 个逻辑行拆成多行（实测 34 逻辑行 → 39 视觉行）。
 做法：`#draftMirror`（同字/同宽/同折行规则的不可见度量层）里插 `#draftCaret`（`inline-block;width:0;height:0;vertical-align:top`，
 否则基线会把 offsetTop 推下 4px），量出逻辑行首/行尾所在视觉行，整段高亮；高度按 `行数×行高` 归一化。

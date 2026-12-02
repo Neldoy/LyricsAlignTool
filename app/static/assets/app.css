@@ -354,8 +354,19 @@ button, input, select, textarea {
   right: 0;
   top: 0;
   height: 0;
-  background: #eef4fb;
+  background: #e2eefa; /* 12-02 二次加深：#eef4fb 在实际屏上几乎看不出 */
   pointer-events: none;
+}
+
+/* 编辑器字体：与左侧行列表同族（系统黑体/苹方），比等宽更好读；
+ * textarea 与度量层 #draftMirror 必须**完全相同**，所以只在这里声明一次——
+ * 分两处写，改字号时漏改一处，高亮就会整行错位（12-02 踩过）。 */
+.draft-editor,
+.draft-mirror {
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.75;
+  tab-size: 4;
 }
 
 /* 度量层：不可见、不可点，只用来量光标所在视觉行的 y。
@@ -375,8 +386,6 @@ button, input, select, textarea {
   white-space: pre-wrap;
   overflow-wrap: break-word;
   word-break: normal;
-  tab-size: 4;
-  font: 13.5px/1.8 Consolas, "Cascadia Mono", "Courier New", monospace;
 }
 
 /* 光标标记：零尺寸 inline-block + vertical-align:top，offsetTop 才落在"行盒顶"。
@@ -398,10 +407,8 @@ button, input, select, textarea {
   border: 0;
   resize: none;
   background: transparent;
-  /* 文字压到近黑（原 #4e5969 对比不足），字号 12→13.5，行高放大便于逐行扫读 */
+  /* 近黑文字 + 系统黑体（原 #4e5969 等宽，中文对比与易读性都不够） */
   color: var(--text);
-  font: 13.5px/1.8 Consolas, "Cascadia Mono", "Courier New", monospace;
-  tab-size: 4;
   outline: none;
 }
 /* 无初稿 / 载入中：只读态灰显（底色走容器 .disabled） */
