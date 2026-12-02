@@ -1,15 +1,35 @@
 # 交接文档（HANDOVER）
 
-> 最后更新：2026-12-02 晚 · 状态：**可用（v2 改造已验收，未提交）**
+> 最后更新：2026-12-03 · 状态：**重构完成（10 个提交，含前置 8c3ea1b）**
 > 12-01 三批改版 + 12-02 波形区重构/编辑器可读性/独立审查修复/布局三改/歌词行号槽/底部布局微调，
-> 以及 12-02 晚的 OCR/ASR 预处理 + 两行结构化编辑器（见 §0 开头）。
+> 12-02 晚的 OCR/ASR 预处理 + 两行结构化编辑器，以及 12-03 的前端 ES Modules / 后端
+> common/storage/lyrics_doc 拆分与统一测试入口（见 §0 开头）。
 > 读者：接手的自己人（含"新开一个会话"的 AI）。读完这份 + `docs/DESIGN.md` 就能上手改。
 
 ---
 
 ## 0. 改版速览（新会话必读）
 
-### 2026-12-02 晚：OCR/ASR 预处理 + 单文本框编辑器（本次，未提交）
+### 2026-12-03：重构完成（10 个提交，含前置 8c3ea1b）
+
+| Commit | 内容 |
+|---|---|
+| `2249662` | 前端转 ES Modules，收拢共享视图引用（`main.js` 不再依赖全局函数） |
+| `43a081b` | 拆分 `wave.js`：`wave-view.js` + `word-bar.js`，公共层收敛到 `canvas.js` |
+| `02cbbd0` | 收敛上传/路径导入的重复尾段（`server._import_project` / `_finish_import`） |
+| `dc55526` | 后端按职责拆分 `lyrics_store.py` 为 `common.py` / `storage.py` / `lyrics_doc.py` |
+| `50b4c34` | 清理重复逻辑与死参数 |
+| `28eae70` | 固化前端冒烟（43 项）与统一测试入口 `scripts/run_tests.py` |
+| `9922245` | 提取预处理文本 codec（`pre_text.js`）并补 Node 单测 |
+| `cf88e61` | 补强前端单测覆盖（49 项） |
+| `fb0a1d0` | 收敛抽轨/预览临时文件逻辑并补音频单测（18 项） |
+
+结果：前端 **19 个 ES 模块**（入口 `main.js`，模块地图见 §3）；后端收敛为
+`common` / `storage` / `lyrics_doc`（`server.py` 只留路由与导入编排）；测试统一入口
+`workenv\python.exe scripts\run_tests.py`（5 步：162/11/18/43/49）。
+更早的 `8c3ea1b` 已先把 `main.js` 拆成 14 个职责单一脚本，本节 9 个提交从 ESM 化起算。
+
+### 2026-12-02 晚：OCR/ASR 预处理 + 单文本框编辑器（历史）
 
 - **新导入链路**：启动页 = 视频 + `*_ocr.txt`（`[字幕]` + `[语音]` 对比文件）。上传后后端
   `app/lyrics_preprocess.py` 做 OCR 分句锚点 + ASR token 落位 + `？` 占位/孤儿 + aligned 同字数替换 +
@@ -117,38 +137,126 @@ run.bat                                                          # 浏览器自�
 
 ## 3. 代码地图
 
+行数均为 `wc -l` 实测（2026-12-03）。
+
+**后端**
+
 | 文件 | 职责 | 规模 |
 |---|---|---|
-| `app/server.py` | Flask 路由：项目列表/上传、音轨流、peaks、歌词读/save、导出 | 约 300 行 |
-| `app/audio.py` | ffmpeg 抽轨（`.cache/aN.m4a`）、容器探测（解析 `ffmpeg -i` 日志，**不用 ffprobe**）、PCM→peaks（频谱已删） | 228 行 |
-| `app/lyrics_store.py` | 项目扫描（只列含 `lyrics_ocr.txt` 的工程）、`lyrics.json` v2 原子写、路径穿越校验、交付 QRC 生成、导出 | 约 420 行 |
+| `app/server.py` | Flask 应用与路由：项目列表/删除、上传/路径导入编排（`_import_project` / `_finish_import`）、音轨流、peaks、歌词读/save/export | 369 行 |
+| `app/audio.py` | ffmpeg 抽轨（`.cache/aN.m4a`）、容器探测（解析 `ffmpeg -i` 日志，**不用 ffprobe**）、PCM→peaks（频谱已删） | 276 行 |
+| `app/common.py` | 通用 I/O：整数规整、ISO 时间戳、JSON 原子读写（`atomic_write` / `read_json_doc`） | 48 行 |
+| `app/storage.py` | 项目与路径：目录约定、路径穿越校验（realpath 前缀）、文件查找、项目扫描与删除 | 198 行 |
+| `app/lyrics_doc.py` | lyrics.json v2 文档：normalize、原子写、交付 QRC 生成/命名、`save_preprocessed`、导出 | 219 行 |
 | `app/lyrics_preprocess.py` | OCR 分句 + ASR token 落位 + `？` 占位/孤儿 + aligned 替换 + 行内一键匹配（纯函数、无 I/O） | 354 行 |
-| `app/lyrics_format.py` | QRC 壳与序列化，导出字节口径唯一来源（已清掉豆包链路残留） | 约 75 行 |
-| `app/tests_preprocess.py` | 预处理单测 11 项（3 个真实夹具 + 合成边界） | — |
-| `app/static/assets/wave.js` | `WaveView`（波形/选区/缩放/滚动条）+ `WordBar`（字块条）；频谱已删 | 945 行 |
-| `app/static/assets/main.js` | 状态 `S`、行列表、单文本框编辑器/三向联动、切轨/加载护栏、编辑操作、撤销栈、键盘、保存、调试钩子 | 约 2480 行 |
-| `app/static/index.html` / `app.css` | 单页结构 + 浅色主题 | — |
-| `app/tests_backend.py` | 后端自测 162 项断言（`workenv\python.exe app\tests_backend.py`） | — |
+| `app/lyrics_format.py` | QRC 壳与序列化，导出字节口径唯一来源（已清掉豆包链路残留） | 77 行 |
+| `app/tests_backend.py` | 后端自测 162 项断言 | 701 行 |
+| `app/tests_preprocess.py` | 预处理单测 11 项（3 个真实夹具 + 合成边界） | 380 行 |
+| `app/tests_audio.py` | 音频纯函数单测 18 项（不调 ffmpeg） | 154 行 |
+
+**前端（19 个 ES 模块，入口 `main.js`）**
+
+| 文件 | 职责 | 规模 |
+|---|---|---|
+| `app/static/assets/main.js` | 薄入口：缓存 DOM、构造 `WaveView`/`WordBar`、绑定工具栏/滚动条/编辑器/区切换、启动与路由 | 164 行 |
+| `app/static/assets/state.js` | 全局应用状态 `S`、DOM 引用 `el`、共享视图 `rt.view` / `rt.bar` | 35 行 |
+| `app/static/assets/util.js` | `$` / `clamp` / `two` / 时间格式化；`pausePlayback`（编辑即暂停） | 42 行 |
+| `app/static/assets/status.js` | toast、编辑器状态角标、脏位 UI（`markDirty` / `preTextDirty`） | 92 行 |
+| `app/static/assets/model.js` | 歌词模型工具：行规范化/重拼、质量检查、快照、文档构造 | 195 行 |
+| `app/static/assets/viewport.js` | 横向滚动条：滑块几何、拖动与滚轮交互 | 80 行 |
+| `app/static/assets/editor.js` | 单文本框编辑器：raw 文本生成/解析/应用、光标行高亮、行号槽、绑定 | 342 行 |
+| `app/static/assets/pre_text.js` | 预处理文本纯 codec：`buildPreText` / `parsePreText` / `preBlockMeta` / `preBlockAtCaret`（无 DOM） | 139 行 |
+| `app/static/assets/lines.js` | 行列表渲染、当前行/选字状态、列表-波形-编辑器三向联动、本行波形 | 251 行 |
+| `app/static/assets/editing.js` | 撤销栈 + 时间/文本编辑 + 字块条就地改字（`commitEdit`） | 340 行 |
+| `app/static/assets/playback.js` | 播放控制、切轨、波形数据加载、歌词加载与 `saveAll` | 430 行 |
+| `app/static/assets/project.js` | 工程切换、启动页列表、`#/p/` 路由、导入与导出 | 332 行 |
+| `app/static/assets/api.js` | 后端 HTTP 接口封装（`Api`，原生 fetch） | 80 行 |
+| `app/static/assets/canvas.js` | WaveView / WordBar 共用的 canvas 工具与主题色 `C` | 87 行 |
+| `app/static/assets/wave-view.js` | `WaveView`：波形/行区间/选区/播放头的渲染与鼠标交互 | 566 行 |
+| `app/static/assets/word-bar.js` | `WordBar`：字块条渲染与鼠标交互（共用波形时间轴） | 304 行 |
+| `app/static/assets/hosts.js` | `WaveView` / `WordBar` 的 host 适配器（视图 ↔ 模型桥接） | 51 行 |
+| `app/static/assets/keyboard.js` | 全局键盘快捷键（`onKeyDown`） | 72 行 |
+| `app/static/assets/debug.js` | 调试钩子 `window.__*`（手工/自动化断言用；多数只读，`__saveAll` 会触发保存） | 121 行 |
+
+**静态页与脚本**
+
+| 文件 | 职责 | 规模 |
+|---|---|---|
+| `app/static/index.html` | 单页结构，只加载一个模块入口 | 125 行 |
+| `app/static/assets/app.css` | 浅色主题与布局 | 775 行 |
+| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，43 项；需要 Node 22+/Chrome/ffmpeg） | 642 行 |
+| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（49 项，无需浏览器） | 633 行 |
+| `scripts/run_tests.py` | 统一测试入口（5 步：162/11/18/43/49；`--backend-only` 只跑 Python） | 140 行 |
+| `scripts/setup_env.ps1` | 一条命令还原运行时 | 98 行 |
+| `package.json` | `{"private":true,"type":"module"}`，让 `.js` 按 ESM 解析 | — |
 | `docs/DESIGN.md` | **接口契约 + 交互规格**。改功能前先读，改完同步更新 | — |
-| `docs/改版方案-布局与文本同步.md` | **12-01 改版决策全记录**（D1–D12、布局规格、一键匹配规则、合并引擎、文件契约、批次验收） | — |
+| `docs/改版方案-布局与文本同步.md` | **12-01 改版决策全记录**（历史；文件已拆分，见本节） | — |
 | `docs/环境还原.md` | workenv / ffmpeg 的来源与重建 | — |
-| `scripts/setup_env.ps1` | 一条命令还原运行时 | — |
+
+### 前端模块与加载
+
+`app/static/index.html` 只有一行模块入口：
+
+```html
+<script type="module" src="/static/assets/main.js"></script>
+```
+
+没有其他 `<script>`、没有全局函数暴露（调试钩子由 `debug.js` 显式挂到 `window.__*`）。
+依赖方向（箭头 = import）：
+
+```
+index.html → main.js
+main.js → state / util / status / lines / editing / editor / playback / project /
+          viewport / hosts / keyboard / debug / api / wave-view / word-bar
+state.js、pre_text.js、canvas.js、api.js：叶子（无 import）
+wave-view.js / word-bar.js → canvas.js
+hosts.js → state / editing / lines / playback
+project.js → api / playback / editor / lines / viewport
+playback.js → api / model / status / editor / lines / editing
+editor.js → state / util / model / status / lines / pre_text
+lines.js → state / util / model / status / editor / pre_text / playback
+editing.js → state / util / model / status / lines
+```
+
+允许存在的模块级循环（全部是**函数级**引用，模块顶层不调用对方、不做初始化）：
+
+- `editor.js ↔ lines.js`：编辑器高亮/行号槽需要行列表的 `refresh/selectLine`，行列表渲染需要编辑器的 `renderPreText/editorValue`；
+- `lines.js ↔ playback.js`：联动要 `seekTo`，播放推进要 `followPlayhead/refresh`；
+- `playback.js → editing.js → lines.js`：保存/切工程要 `pushUndo/markDirty`，编辑提交后要刷新行列表。
+
+共享可变视图只有 `state.js` 的 `rt.view` / `rt.bar`：`main.js` 在 `init()` 里构造 `WaveView`/`WordBar`
+后写入，其他模块只读这两个引用，不得各自缓存视图对象或另算缩放。
 
 ## 4. 一次改动的完整链路
 
-**预处理工程（12-02 晚新增）**：
+**导入（启动页路径）**：
 
 ```
-启动页：视频路径 + 歌词路径（自动带出 *_ocr.txt）→ POST /api/projects/import（本机路径直接复制，不再走上传）
-  → lyrics_preprocess.preprocess_text（片头切线 / 落位 / ？占位 / aligned 替换 / 行内一键匹配）
-  → 写 lyrics.json v2 + <输入名去_ocr>_<首字ms>_qrc.txt（[ti:未知]，过滤无语音占位行）
-编辑（右侧单文本框）：改 [字幕]/[语音] 行 → saveAll()（先 parsePreText 回模型）
-  → POST /api/projects/<id>/lyrics/save → 重写 json + QRC（首字 ms 变化则换名删旧文件）
-导出：GET /api/projects/<id>/lyrics/export（直接返回当前 _qrc.txt，不写 lyrics.txt）
+POST /api/projects/import
+  → server._import_project
+      → server._parse_lyric（lyrics_preprocess.preprocess_text：片头切线 / 落位 / ？占位 / aligned 替换 / 行内一键匹配）
+      → server._new_project / save_video
+      → server._finish_import
+            → common.atomic_write 落 lyrics_ocr.txt（原始字节）
+            → lyrics_doc.save_preprocessed（normalize → lyrics.json + <输入名去_ocr>_<首字ms>_qrc.txt）
 ```
 
-波形区的改字/拖边界仍走 `commitEdit()`（pushUndo → 重拼 line.text → 重算 start/end → 刷新/置脏），
-再与文本框共用 `saveAll()` 落盘。
+**编辑（右侧单文本框）**：
+
+```
+改 [字幕]/[语音] 行
+  → pre_text.parsePreText(text, expectedLines) 先校验（块数/格式不对直接拒存）
+  → editor.applyPreText(text) 回模型
+  → playback.saveAll()
+  → POST /api/projects/<id>/lyrics/save
+  → lyrics_doc.save_preprocessed（首字 ms 变化则换名删旧文件）
+```
+
+**导出**：`GET /api/projects/<id>/lyrics/export` → `lyrics_doc.read_or_write_qrc`
+（直接返回当前 `_qrc.txt`，缺失时由 json 现场生成，不写 `lyrics.txt`）。
+
+**波形区编辑**：改字/拖边界/添删字走 `editing.commitEdit()`（pushUndo → 重拼 line.text →
+重算 start/end → 刷新/置脏），再与文本框共用 `playback.saveAll()` 落盘。
 
 ## 5. 已完成功能
 
@@ -174,19 +282,22 @@ run.bat                                                          # 浏览器自�
 1. **时间一律毫秒，一律 start/end**（不存 duration）；行 `end_ms` = 末字 `end_ms`，保存时重算。
 2. **空字符串字会被后端 `normalize()` 丢掉**，所以插字用占位符 `·`，导出前必须拦截。
 3. **导出与写回都只能走 `lyrics_format.lyrics_to_qrc`**，别就地拼字符串——字节口径要和流水线一致（有测试断言）。
-4. **视图映射只有一份**：`WaveView.viewStartMs / pxPerMs`。字块条、滚动条、命中测试都必须向它取值，**任何地方不得自己再算一遍 scale**。
-5. **所有波形区文本/时间编辑走 `commitEdit()`**，否则撤销栈会漏。`commitEdit` 只清理"无字且无文本"的真空行。
-6. **文本框保存先 `parsePreText` 再 `applyPreText`**：块数必须等于模型行数、格式非法直接拒存（不改模型）；解析通过后 `saveAll()` 统一 `POST /lyrics/save`。
+4. **视图映射只有一份**：`wave-view.js` 的 `WaveView.viewStartMs / pxPerMs`。字块条、滚动条、命中测试都必须向它取值，**任何地方不得自己再算一遍 scale**。
+5. **所有波形区文本/时间编辑走 `editing.js` 的 `commitEdit()`**，否则撤销栈会漏。`commitEdit` 只清理"无字且无文本"的真空行。
+6. **文本框保存先 `pre_text.parsePreText(text, expectedLines)` 再 `editor.applyPreText(text)`**：块数必须等于模型行数、格式非法直接拒存（不改模型）；解析通过后 `saveAll()` 统一 `POST /lyrics/save`。
 7. **唯一脏状态**：`S.dirty || preTextDirty()`；`#btnSync` / `#btnEditorSync` / Ctrl+S 都走 `saveAll()`，不再区分双区。
 8. **模型行扩展字段**（`ocr_text/asr_raw_text/ocr_*/kind/aligned/flags`）在加载、编辑、保存全程保留，别在重建行时丢掉。
 9. **DOM id 只增不改**（`DESIGN.md §3.1` 有清单与已删 id 列表），`launch.py`/后端靠 `/api/ping` 判重。
 10. 改完功能要同步 `docs/DESIGN.md`，那是给下一次改的人看的唯一契约。
+11. **前端保持 ESM + 单一入口**：`index.html` 只加载 `<script type="module" src="/static/assets/main.js">`，不新增普通 `<script>`、不往 `window` 挂业务函数（调试钩子只在 `debug.js` 里显式挂 `window.__*`）。模块图见 §3。
+12. **预处理文本是纯 codec**：`pre_text.js` 无 DOM、无全局状态；块定位用 `preBlockMeta(text)` / `preBlockAtCaret(pos, meta)`，不要在 `editor.js`/`lines.js` 里另写一套解析。
+13. **共享可变视图只在 `state.js` 的 `rt.view` / `rt.bar`**：`main.js` 构造后写入，其他模块只读引用，不得缓存副本或另建视图实例。
 
 ## 7. 踩过的坑（别重踩）
 
 | 坑 | 现象 | 根因 / 结论 |
 |---|---|---|
-| 双击改字打不开 | 单击选中行后双击无反应 | `renderList` 每次 `replaceChildren` 重建节点，第二下落在新节点上。改成行数不变时原地更新 |
+| 双击改字打不开 | 单击选中行后双击无反应 | `lines.js` 的 `renderList` 每次 `replaceChildren` 重建节点，第二下落在新节点上。改成行数不变时原地更新 |
 | 撤销被"撤销掉" | Ctrl+Z 后值又变回去 | 旧 `#wEdit` 挂了 change（失焦提交），撤销后失焦把旧值写回。只保留 Enter 提交（面板已删，入口在字块双击） |
 | 视频小窗"黑屏" | 独立 `chrome --screenshot` 截出来全黑 | 冷启动抓帧时首帧未解码上屏，**不是 bug**。用已开的调试实例按元素 clip 截图是 99.6% 非黑 |
 | 波形被盖成栅栏 | 当前行 7 个字=7 条全高半透明竖带 | 标注应当只留 1px 边界线 + 当前字窄底纹，字标签放字块条里 |
@@ -194,14 +305,14 @@ run.bat                                                          # 浏览器自�
 | 上传同秒撞名（QrcTool） | `Permission denied` | 文件名用 `int(time.time())`，同秒两次上传同名。加 `uuid4().hex[:6]` |
 | 切轨后倍速失效 | 选了 0.5 倍，切人声轨又变回 1 倍 | `player.load()` 触发媒体加载算法，`playbackRate` 被重置回 `defaultPlaybackRate`。设倍速必须同时写两者 |
 | 频谱错位（该功能 12-02 已删除，留作历史） | 颜色带上下颠倒 | 后端是**帧优先** `data[frame*rows+bin]`，bin0=低频；绘制时翻转 |
-| **切轨把人弹回全曲**（12-02 前） | 校到一半切人声/伴奏，缩放丢失、选区被清、音频回 0 秒 | `loadPeaks()` 无条件 `view.fit()` + 切轨时清 `selection/playRange`。现改 `loadPeaks(track, keepView)`，切轨只换数据，播放头靠 `loadedmetadata` 回 seek |
+| **切轨把人弹回全曲**（12-02 前） | 校到一半切人声/伴奏，缩放丢失、选区被清、音频回 0 秒 | `playback.js` 的 `loadPeaks()` 原先无条件 `view.fit()` + 切轨时清 `selection/playRange`。现改 `loadPeaks(track, keepView)`，切轨只换数据，播放头靠 `loadedmetadata` 回 seek |
 | **音频加载失败完全静默**（12-02 审查发现） | 波形画出来了却没声音，用户以为这轨是空的 | `#player` 原先没有任何 error 监听。现补监听，且报错前要过两道：`player.error` 非空（换 src 走 abort，error 为空）+ `getAttribute('src')` 等于当前工程/音轨的 URL（旧 src 的迟到 error 否则会报错误号） |
-| **切工程后波形串台**（12-02 审查发现，潜伏已久） | 从 A 工程切到 B，波形却像 A 的 | `loadPeaks` 只校验 `S.track`、没校验 project id；两个工程都默认"人声"时 track 相同，A 的在途响应就写进了 B。现加 `stale()` 护栏（peaks / lyrics 同款），切工程先让旧响应作废 |
+| **切工程后波形串台**（12-02 审查发现，潜伏已久） | 从 A 工程切到 B，波形却像 A 的 | `playback.js` 的 `loadPeaks` 只校验 `S.track`、没校验 project id；两个工程都默认"人声"时 track 相同，A 的在途响应就写进了 B。现加 `stale()` 护栏（peaks / lyrics 同款），切工程先让旧响应作废 |
 | **高亮缓存等长替换不失效**（12-02 审查发现） | 外部改稿后文本被等长替换，高亮还停在旧位置 | 缓存键原本只有"长度+光标位+宽度"，改成**整串文本 + 光标位 + 内容宽 + 行高**；程序化回显文本处也补了重算 |
-| **高亮行错位**（12-02 实测报障） | 光标下移 2 行，高亮还停在上方正 2 行 | 两个坑叠加：① 只按 `\n` 数行——初稿一行上百字会**软折行**（实测 34 逻辑行排成 39.01 视觉行），折一次高亮就整行上移；② 用普通 inline span 量 `offsetTop` 会被基线推下 4px（24.3px 行高里）。解法：`#draftMirror` 同字同宽同步折行量视觉行，标记 `#draftCaret` 用 `inline-block;width:0;height:0;vertical-align:top`，高度按 `行数×行高` 归一化（别用 topB−topA+lh，offsetTop 取整会累积） |
+| **高亮行错位**（12-02 实测报障） | 光标下移 2 行，高亮还停在上方正 2 行 | 两个坑叠加：① 只按 `\n` 数行——初稿一行上百字会**软折行**（实测 34 逻辑行排成 39.01 视觉行），折一次高亮就整行上移；② 用普通 inline span 量 `offsetTop` 会被基线推下 4px（24.3px 行高里）。解法：`editor.js` 的 `#draftMirror` 同字同宽同步折行量视觉行，标记 `#draftCaret` 用 `inline-block;width:0;height:0;vertical-align:top`，高度按 `行数×行高` 归一化（别用 topB−topA+lh，offsetTop 取整会累积） |
 | **磁盘回灌吞编辑**（12-01）| 加"保存前补行"后，添字/拆行/改字保存即被磁盘旧文本倒回 | 绝不能拿整份磁盘文本做"全量合并"；只能补"真裸行"（`start==end==0` 且无字且模型缺失），带字行以模型为准，且仅波形区直存路径执行 |
-| **legacy 初稿被当成交付文件**（12-02 复核发现） | 现网 5 个工程初稿叫 `..._14560_qrc.txt`，被新工程的 `*_qrc.txt` 排除规则误伤，歌词变空/编辑器禁用 | `find_lyric_draft` 只在 `is_preprocessed(proj)` 时排除 `*_qrc.txt`；legacy 仍兜底任意 txt。已加回归测试 |
-| **待对齐行被连带删除**（12-01） | 编辑器加行后随便删个别的字，保存后该行从 txt 永久消失 | `commitEdit` 的清理只准删"无字无文本"的真空行；拆/并在任一端是待对齐行时拒绝 |
+| **legacy 初稿被当成交付文件**（12-02 复核发现） | 现网 5 个工程初稿叫 `..._14560_qrc.txt`，被新工程的 `*_qrc.txt` 排除规则误伤，歌词变空/编辑器禁用 | `find_lyric_draft`（已随 legacy 链路删除，见 §4.3）只在 `is_preprocessed(proj)` 时排除 `*_qrc.txt`；legacy 仍兜底任意 txt。已加回归测试 |
+| **待对齐行被连带删除**（12-01） | 编辑器加行后随便删个别的字，保存后该行从 txt 永久消失 | `editing.js` 的 `commitEdit` 清理只准删"无字无文本"的真空行；拆/并在任一端是待对齐行时拒绝 |
 | **删字整行删除回归**（12-01） | 单字行删字后行还留着，重载后字复活 | 删空整行必须连行一起删；否则残留"有文本 0 字行"会被加载路径按行级时间重新展开 |
 | **编辑框只改 [ti:] 不落盘**（12-01） | 元数据改动点保存静默无效 | `syncWave` 的"干净短路"必须对 `textSynced` 豁免（meta 变化也要走落盘） |
 | **轮询旧响应误判外部修改**（12-01） | 慢网络下保存后被假 toast、基线被旧 hash 覆盖 | 轮询发起时记录代际 `pollSeq` + 基线 `baseHash`，响应时任一失配即丢弃 |
@@ -240,24 +351,40 @@ run.bat                                                          # 浏览器自�
 
 | 需求 | 改哪 |
 |---|---|
-| 新增快捷键 | `main.js` 的 `onKeyDown`（注意：焦点在 INPUT/TEXTAREA/SELECT 时不拦截） |
-| 新增编辑操作 | `main.js` 的 `opXxx()` + `commitEdit()`，然后 `DESIGN.md §4.5` 补一行 |
+| 新增快捷键 | `keyboard.js` 的 `onKeyDown`（注意：焦点在 INPUT/TEXTAREA/SELECT 时不拦截） |
+| 新增编辑操作 | `editing.js` 的 `opXxx()` + `commitEdit()`，然后 `DESIGN.md §4.5` 补一行 |
 | 改预处理/落位/一键匹配规则 | `app/lyrics_preprocess.py`（契约见算法文档 §2/§3；先跑 `app/tests_preprocess.py`） |
-| 改 v2 保存/QRC 命名/占位过滤 | `app/lyrics_store.py` 的 `save_preprocessed / qrc_text / qrc_filename / first_token_ms` |
-| 改三向联动 / 本行波形 | `main.js` 的 `syncDraftHl` 导航分支 / `highlightPreBlock` / `zoomToLineIndex` / `followPlayhead` / `selectLine` / `zoomToLine`（选中与播放已合并成单一 `S.curLine`；编辑即暂停见 `markDirty` / `pausePlayback`） |
-| 改波形/字块画法 | `wave.js` 的 `draw()` / `WordBar.draw()`，颜色常量在文件顶部 `C` / `WB` |
-| 改编辑器行号槽/分隔线 | `app.css` 的 `--gutter-w`（进 `.draft-editor` 与 `.draft-mirror` 两处 padding-left，必须一起改）+ `main.js` 的 `syncDraftGutter/buildPreGutterRows/measureGutterLines`；分隔线颜色在 `.draft-grid-line` |
+| 改 v2 保存/QRC 命名/占位过滤 | `app/lyrics_doc.py` 的 `save_preprocessed / qrc_text / qrc_filename / first_token_ms`（项目扫描在 `app/storage.py`） |
+| 改三向联动 / 本行波形 | `editor.js` 的 `syncDraftHl` 导航分支 / `lines.js` 的 `highlightPreBlock` / `zoomToLineIndex` / `followPlayhead` / `selectLine` / `zoomToLine`（选中与播放已合并成单一 `S.curLine`；编辑即暂停见 `status.js` 的 `markDirty` / `util.js` 的 `pausePlayback`） |
+| 改波形/字块画法 | `wave-view.js` 的 `WaveView.draw()` / `word-bar.js` 的 `WordBar.draw()`，颜色常量在 `canvas.js` 的 `C` 与 `word-bar.js` 的 `WB` |
+| 改编辑器行号槽/分隔线 | `app.css` 的 `--gutter-w`（进 `.draft-editor` 与 `.draft-mirror` 两处 padding-left，必须一起改）+ `editor.js` 的 `syncDraftGutter/buildPreGutterRows/measureGutterLines`；分隔线颜色在 `.draft-grid-line` |
 | 改波形区高度/布局 | `app.css` 的 `:root` 四个变量 `--wave-h / --wave-scroll-h / --word-h / --player-h`（`.wave-row` 的 height 是它们的 calc 和 + 三处 margin-top 20px，歌词行跟着 stretch 等高，改高度别只改一处）；工具条 `.wave-tools` 绝对定位 `top:22px`（让开 18px 标尺）；视频小窗宽度由 `.video-box` 的 `aspect-ratio: 16/9` + `max-width: calc(100% - 280px)` 决定（别改回百分比上限，2K/4K 会破比例；也别把 280 放大，4:3/5:4 会破比例）；播放条控件居中在 `.player-bar` 的 `justify-content` |
 | 新增接口 | `server.py` 加路由 + `DESIGN.md §2` 补表 |
 | 改导出/写回格式 | `lyrics_format.py`（**会同时影响流水线**，改前先问） |
 
 ## 10. 怎么验证（这套流程是踩坑换来的）
 
-**后端**：`workenv\python.exe app\tests_preprocess.py` → 期望 `11 tests OK`；
-`workenv\python.exe app\tests_backend.py` → 期望 `162 项通过，0 项失败`（个别用例需 `data/e2e` 素材，缺失时 SKIP）。
+**统一入口（优先用这个）**：
+
+```powershell
+workenv\python.exe scripts\run_tests.py        # 5 步：162/11/18/43/49
+workenv\python.exe scripts\run_tests.py --backend-only
+node scripts\frontend_smoke.mjs [--keep] [--verbose]
+node --test scripts\frontend_unit_tests.mjs
+```
+
+- 5 步依次是：后端 162、预处理 11、音频 18、前端冒烟 43、Node 单测 49；任一步失败整体退出码为 1。
+- `--backend-only` 只跑前 3 步 Python 测试（跳过前端，不需要 Node/Chrome/ffmpeg）。
+- 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本用 ffmpeg 现造 20s 测试视频，
+  临时 data / Chrome profile **只写 `%TEMP%`，不碰真实 `data/`**；`--keep` 保留临时目录便于排查。
+- Node 单测只覆盖无 DOM 的纯函数模块（`pre_text.js` / `model.js` / `state.js`），不需要浏览器。
+
+**后端（单独跑）**：`workenv\python.exe app\tests_preprocess.py` → 期望 `11 tests OK`；
+`workenv\python.exe app\tests_backend.py` → 期望 `162 项通过，0 项失败`（个别用例需 `data/e2e` 素材，缺失时 SKIP）；
+`workenv\python.exe app\tests_audio.py` → 期望 `18 tests OK`（不调 ffmpeg）。
 接口手测清单见 `DESIGN.md §2`，重点看 `audio?track=N` 是否 **206 + Content-Range**、`peaks` 点数是否 ≤8000、以及 `spectrum` **应当 404**（该端点 12-02 已删，有断言守着）。
 
-**前端**：无头 Chrome + CDP（Node 22 自带 WebSocket，无需 puppeteer）：
+**前端手工调试**：无头 Chrome + CDP（Node 22 自带 WebSocket，无需 puppeteer）：
 
 ```
 chrome --headless=new --remote-debugging-port=9222 --user-data-dir=<temp> http://127.0.0.1:5002/

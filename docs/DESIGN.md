@@ -9,10 +9,11 @@
 - 框架 **Flask**（不是 FastAPI）。前端**原生 JS + 单个 canvas 自绘**，不引入任何前端库/CDN。
 - 只服务本机：`127.0.0.1`，端口 5002。
 - 文件归属（禁止越界改别人的文件）：
-  - A 负责：`app/server.py` `app/audio.py` `app/lyrics_store.py` `app/tests_backend.py`
+  - A 负责：`app/server.py` `app/audio.py` `app/common.py` `app/storage.py` `app/lyrics_doc.py`
+    `app/lyrics_preprocess.py` `app/lyrics_format.py` `app/tests_*.py`
   - B 负责：`app/static/index.html` `app/static/assets/*`
-  - 公共只读：`app/lyrics_format.py`（从 Lab 原样复制）
-  - 不碰：`workenv/` `ffmpeg/` `data/` `run.bat` `launch.py` `docs/`
+  - 共用：`scripts/*` `package.json` `docs/*`
+  - 不碰：`workenv/` `ffmpeg/` `data/` `run.bat` `launch.py`
 
 ## 1. 数据模型
 
@@ -139,6 +140,20 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 "适配"改名"整曲波形"沿用 `#zoomFit`，"缩放到本行"改名"本行波形"沿用 `#btnZoomLine`）。
 12-02 三改删除的 id：`#btnFold`（视频小窗不再折叠，改按舞台高度自适应宽度）。
 12-02 晚删除的 id：`#btnFillGaps`（一键匹配并入导入预处理，界面不再提供）。
+
+### 3.2 前端模块与加载（2026-12-03）
+
+`app/static/index.html` 只加载一个模块入口：
+`<script type="module" src="/static/assets/main.js">`，没有其他 `<script>`；除 `debug.js` 的 `window.__*` 调试钩子外，没有全局业务函数（其中 `__saveAll` 会触发保存）。
+
+19 个 ES 模块按职责拆分（完整职责与行数见 `HANDOVER.md §3`）：`main.js` 是薄入口；
+`state.js` 持有全局状态 `S`、DOM 引用 `el` 与唯一共享视图引用 `rt.view / rt.bar`；
+`pre_text.js`、`canvas.js`、`api.js` 是无依赖叶子模块。
+
+允许的函数级循环：`editor.js ↔ lines.js`、`lines.js ↔ playback.js`、
+`playback.js → editing.js → lines.js`。这些循环只在函数体内互调，模块顶层不做调用或初始化。
+共享可变视图只能通过 `state.js` 的 `rt.view / rt.bar` 读取：`main.js` 构造 `WaveView` / `WordBar`
+后写入，其他模块不得缓存副本或另算缩放。
 
 ## 4. 交互规格（照 Aegisub）
 

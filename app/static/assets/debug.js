@@ -1,4 +1,4 @@
-/* debug.js — 职责：只读调试钩子（window.__*，供手工/自动化断言）。
+/* debug.js — 职责：调试钩子（window.__*，供手工/自动化断言；多数只读，__saveAll 会触发保存）。
  * 依赖：state.js、model.js、status.js、editor.js、lines.js、playback.js、hosts.js。 */
 'use strict';
 

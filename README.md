@@ -20,19 +20,26 @@ run.bat        # 或 workenv\python.exe launch.py
 ## 目录
 
 ```
-app\server.py          Flask 路由（项目/音轨/peaks/歌词读写/导出/预处理上传）
+app\server.py          Flask 路由（项目/音轨/peaks/歌词读写/导出/导入编排）
 app\audio.py           抽轨、时长、峰值（numpy）
-app\lyrics_store.py    项目扫描、lyrics.json v2 读写、交付 QRC 生成、导出
+app\common.py          通用 I/O（整数/时间戳/JSON 原子读写）
+app\storage.py         项目目录约定、路径穿越校验、项目扫描与删除
+app\lyrics_doc.py      lyrics.json v2 规范化、交付 QRC 生成、保存与导出
 app\lyrics_preprocess.py  OCR 分句 + ASR token 落位 + 一键匹配（纯函数，无 I/O）
 app\lyrics_format.py   导出格式（与 OperaTool-Lab 复用，保字节口径）
 app\tests_preprocess.py  预处理单测（11 项）
 app\tests_backend.py     后端自测（162 项）
-app\static\            前端（原生 JS + canvas 自绘，无第三方库）
+app\tests_audio.py       音频纯函数单测（18 项，不调 ffmpeg）
+app\static\            前端（19 个 ES 模块，入口 assets\main.js，模块地图见 HANDOVER §3）
+scripts\run_tests.py   统一测试入口（5 步：162/11/18/43/49）
+scripts\frontend_smoke.mjs       前端无头冒烟（43 项）
+scripts\frontend_unit_tests.mjs  前端纯函数单测（49 项）
+scripts\setup_env.ps1  环境还原脚本
+package.json           {"type":"module"}（让前端 .js 按 ESM 解析）
 docs\DESIGN.md         接口契约与交互规格 —— 改功能前先读
 docs\预处理-OCR分句与ASR落位.md  歌词预处理算法（OCR 分句锚点 + ASR token 落位 + 一键匹配口径）
 docs\预处理流程与前端展示方案.md  预处理导入流程、v2 数据模型、两行编辑器与播放行高亮方案
 docs\环境还原.md       workenv / ffmpeg 的来源与重建方法
-scripts\setup_env.ps1  环境还原脚本
 data\                  素材（不进 git）
 ```
 
@@ -49,6 +56,11 @@ data\                  素材（不进 git）
 ## 自检
 
 ```powershell
-workenv\python.exe app\tests_preprocess.py  # 11 项断言
-workenv\python.exe app\tests_backend.py     # 162 项断言
+workenv\python.exe scripts\run_tests.py               # 5 步：162/11/18/43/49
+workenv\python.exe scripts\run_tests.py --backend-only  # 只跑 Python：162/11/18
+node scripts\frontend_smoke.mjs [--keep] [--verbose]    # 前端冒烟（43 项）
+node --test scripts\frontend_unit_tests.mjs             # 前端纯函数单测（49 项）
 ```
+
+- 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本自造测试视频，临时素材只写 `%TEMP%`，不碰真实 `data/`。
+- Node 纯函数单测不需要浏览器，覆盖 `pre_text.js` / `model.js` / `state.js`。
