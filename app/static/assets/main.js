@@ -25,6 +25,7 @@
     /* ---- 预处理 v2：单文本框（方案 §5） ---- */
     startAutoLyric: '',      // 启动页上次自动带出的歌词路径（判断用户是否手动改过）
     activeZone: 'wave',      // 当前编辑区：'wave'（波形/字块/列表）| 'editor'（文本框）
+    statusMsg: null,         // 临时状态消息 {text, err, detail}；null 时角标显示持久脏状态
     rev: 0,                  // 模型修订号：每次置脏自增（保存在途期间的新编辑据此避免被回灌覆盖）
     savingAll: null,         // saveAll 在途 promise（防重入）
     preBaseline: null,       // textarea 基线（上次生成/保存的内容）
@@ -76,11 +77,18 @@
     toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1800);
   }
 
+  /* 状态角标（编辑器头部右上角，原顶栏 #saveState 已合并进来）：
+   * 有临时消息就显示消息（保存中 / 保存失败 / 载入…），没有就显示持久脏状态。
+   * 临时消息不会自己过期：文本框一改（旧消息已不代表当前内容）或保存成功/载入完成时清掉。 */
   function setStatus(msg, isErr, detail) {
-    /* 顶栏空间有限：主文本保持短句，完整内容（含时间戳）放 title 里 */
-    el.saveState.textContent = msg;
-    el.saveState.title = detail || msg;
-    el.saveState.classList.toggle('err', !!isErr);
+    S.statusMsg = msg ? { text: msg, err: !!isErr, detail: detail || msg } : null;
+    syncEditorBadge();
+  }
+
+  function clearStatus() {
+    if (!S.statusMsg) return;
+    S.statusMsg = null;
+    syncEditorBadge();
   }
 
   /* 脏状态：模型或 textarea 较上次落盘有改动。两个保存按钮都走 saveAll，
@@ -97,7 +105,7 @@
       el.btnEditorSync.classList.toggle('dirty', pd);
       el.btnEditorSync.title = pd ? '保存修改 · 有未保存的修改' : '保存修改';
     }
-    syncPreState();
+    syncEditorBadge();
   }
 
   /* opts.noPause：保存时把文本框改动并入模型的场景不算“动手编辑”，不打断播放 */
@@ -579,16 +587,27 @@
     refresh(true);
   }
 
-  /* 新模式的 #editorState：只有 已保存 / 有修改 */
-  function syncPreState() {
+  /* 状态角标唯一渲染口：临时消息优先，其次 未载入 / 有修改 / 已保存。 */
+  function syncEditorBadge() {
     if (!el.editorState) return;
-    var dirty = !!S.project && (!!S.dirty || preTextDirty());
-    var text = !S.project ? '未载入' : (dirty ? '有修改' : '已保存');
+    var st = S.statusMsg;
+    var text, cls = '', title;
+    if (st) {
+      text = st.text;
+      if (st.err) cls = 'err';
+      title = st.detail || st.text;
+    } else {
+      var dirty = !!S.project && (!!S.dirty || preTextDirty());
+      text = !S.project ? '未载入' : (dirty ? '有修改' : '已保存');
+      if (dirty) cls = 'warn';
+      title = text === '有修改'
+        ? '有未保存的修改（Ctrl+S 保存）'
+        : (text === '已保存' ? '内容与上次保存一致' : '字幕 / 语音文本框');
+    }
     if (el.editorState.textContent !== text) el.editorState.textContent = text;
-    el.editorState.classList.toggle('warn', text === '有修改');
-    el.editorState.title = text === '有修改'
-      ? '有未保存的修改（Ctrl+S 保存）'
-      : (text === '已保存' ? '内容与上次保存一致' : '字幕 / 语音文本框');
+    el.editorState.classList.toggle('warn', cls === 'warn');
+    el.editorState.classList.toggle('err', cls === 'err');
+    el.editorState.title = title;
   }
 
   /* 编辑器装配：#draftWrap 加 raw-pre 标记，行号槽/分隔线按块显示（每块一个号）。 */
@@ -601,11 +620,6 @@
       el.draftEditor.readOnly = false;
       el.draftEditor.classList.remove('disabled');
       if (el.draftWrap) el.draftWrap.classList.remove('disabled');
-    }
-    if (el.editorFileName) {
-      var pn = S.project ? (S.project.name || S.project.id) : '';
-      el.editorFileName.textContent = pn || '—';
-      el.editorFileName.title = '工程：' + (pn || '—') + ' · 字幕 / 语音文本框';
     }
     renderPreText(true);
     updateDirtyUI();
@@ -686,9 +700,8 @@
       }
       var doc = (res && res.doc) ? res.doc : res;
       applySavedDoc(doc);
-      var extra = res && res.qrc_name ? ('QRC：' + res.qrc_name) : 'lyrics.json 与 QRC 已保存';
-      setStatus('已保存', false, extra);
-      toast('已保存');
+      clearStatus(); /* 成功：角标回到持久状态（已保存），旧错误不再残留 */
+      toast(res && res.qrc_name ? ('已保存 · QRC：' + res.qrc_name) : '已保存');
       return true;
     }).catch(function (e) {
       setStatus('保存失败：' + e.message, true);
@@ -1451,7 +1464,7 @@
     S.redo = [];
     S.dirty = false;
     applyEditorUI(); /* 模型就绪后再生成 textarea，建立本次加载的基线 */
-    el.saveState.classList.remove('err');
+    clearStatus();
     setLoopChip();
     refresh(true);
     if (view) view.fit();
@@ -1464,7 +1477,7 @@
     return Api.lyrics(id).then(function (res) {
       if (!S.project || S.project.id !== id) return null; /* 切工程丢旧响应 */
       applyLyrics(res);
-      setStatus('就绪');
+      clearStatus();
       return null;
     }).catch(function (e) {
       if (!S.project || S.project.id !== id) return;
@@ -1696,10 +1709,6 @@
     S.preGenRev = -1;
     S.lastPreBlock = -1;
     draftHlCache = { val: null, pos: -1, cw: -1, lh: 0, topA: 0, h: 0 };
-    if (el.editorFileName) {
-      el.editorFileName.textContent = '—';
-      el.editorFileName.title = '工程：—';
-    }
     if (el.draftEditor) {
       el.draftEditor.readOnly = true;
       el.draftEditor.classList.add('disabled');
@@ -1750,7 +1759,6 @@
       /* 切换工程前先自动同步；失败则中止切换并报错（§4.2） */
       return flushZones().then(function (ok) {
         if (!ok) {
-          if (S.project) el.projSel.value = S.project.id;
           setStatus('同步失败，已取消切换工程', true);
           toast('同步失败，已取消切换工程');
           return;
@@ -1779,7 +1787,8 @@
     S.undo = [];
     S.redo = [];
     S.dirty = false;
-    el.projSel.value = p.id;
+    el.topTitle.textContent = p.name || p.id;
+    el.topTitle.title = '当前项目：' + (p.name || p.id);
     S.track = pickDefaultTrack(buildTracks(p.tracks));
     el.trackSel.value = String(S.track);
     el.timeTotal.textContent = fmtTime(S.durationMs);
@@ -1795,7 +1804,7 @@
     S.navGuard = 0;
     resetEditor();
     applyEditorUI();
-    el.saveState.classList.remove('err');
+    clearStatus();
     updateDirtyUI();
     setLoopChip();
     setStatus('载入…');
@@ -1940,6 +1949,29 @@
     });
   }
 
+  /* 顶栏“返回”：回启动页（导入 / 项目列表）。按切工程同口径先自动保存；
+   * 保存失败就留在当前工程（角标显示具体错误）——带着坏文本回首页会导致
+   * 既不能改也不能切工程。 */
+  function goHome() {
+    var go = function () {
+      pausePlayback();
+      closeWordEditor();
+      setHashProject('', true);
+      clearStatus();
+      el.topTitle.textContent = '—';
+      el.topTitle.title = '当前项目';
+      el.startMask.classList.remove('hidden');
+    };
+    if (S.project && (S.dirty || preTextDirty())) {
+      flushZones().then(function (ok) {
+        if (!ok) { toast('保存失败，已取消返回首页'); return; }
+        go();
+      });
+      return;
+    }
+    go();
+  }
+
   /* Windows「复制文件地址」会带包裹引号，去掉首尾引号和空白（后端也会再清一次）。 */
   function cleanLocalPath(raw) {
     return String(raw == null ? '' : raw).trim().replace(/^["']+|["']+$/g, '').trim();
@@ -1994,22 +2026,10 @@
 
   function fillProjects(list) {
     S.projects = Array.isArray(list) ? list : [];
-    el.projSel.replaceChildren();
     if (!S.projects.length) {
-      var o = document.createElement('option');
-      o.value = '';
-      o.textContent = '（无项目）';
-      el.projSel.appendChild(o);
       setStatus('还没有项目，先在启动页导入素材', true);
       renderStartList();
       return;
-    }
-    for (var i = 0; i < S.projects.length; i++) {
-      var p = S.projects[i];
-      var opt = document.createElement('option');
-      opt.value = p.id;
-      opt.textContent = p.name || p.id;
-      el.projSel.appendChild(opt);
     }
     renderStartList();
   }
@@ -2119,13 +2139,13 @@
 
   function cacheEls() {
     var ids = [
-      'projSel', 'btnExport', 'saveState',
+      'btnHome', 'topTitle', 'btnExport',
       'trackSel', 'zoomFit', 'video', 'player',
       'waveWrap', 'waveCanvas', 'wordWrap', 'wordCanvas',
       'lineList', 'lineCount',
       'waveScroll', 'waveScrollThumb',
       'btnSync', 'btnAddWord', 'btnDelWord',
-      'editorPanel', 'editorFileName', 'editorState', 'btnEditorSync', 'draftEditor',
+      'editorPanel', 'editorState', 'btnEditorSync', 'draftEditor',
       'draftWrap', 'draftHl', 'draftMirror', 'draftCaret',
       'draftGutter', 'draftGutterInner', 'draftGrid', 'draftGridInner',
       'wordEdit', 'btnZoomLine',
@@ -2185,7 +2205,7 @@
   }
 
   function bindToolbar() {
-    el.projSel.addEventListener('change', function () { enterProject(el.projSel.value); });
+    el.btnHome.addEventListener('click', goHome);
     el.trackSel.addEventListener('change', function () {
       el.trackSel.title = '音轨';
       switchTrack(parseInt(el.trackSel.value, 10));
@@ -2233,6 +2253,7 @@
     el.draftEditor.addEventListener('input', function () {
       pausePlayback();   /* 编辑即暂停 */
       adoptCaretLine();  /* 播放跟随可能把当前行带走，动手时以光标所在块为准 */
+      clearStatus();     /* 内容一变，旧的保存错误/提示就不再代表当前文本 */
       updateDirtyUI();
       scheduleDraftHl();
     });

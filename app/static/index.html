@@ -37,11 +37,9 @@
 </div>
 
 <header class="topbar">
-  <div class="topbar-tools">
-    <select id="projSel" class="sel" title="项目"></select>
-    <button id="btnExport" class="btn" title="导出 QRC 文本">导出 QRC</button>
-  </div>
-  <span class="save-state" id="saveState">就绪</span>
+  <button id="btnHome" class="btn" title="返回首页：导入项目 / 切换项目">返回</button>
+  <div class="top-title" id="topTitle" title="当前项目">—</div>
+  <button id="btnExport" class="btn primary" title="导出 QRC 格式歌词，有未保存修改会先保存"><svg class="btn-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2.5v7m0 0 3-3m-3 3-3-3M3.5 12.5h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>导出歌词</button>
 </header>
 
 <main class="app-main">
@@ -52,7 +50,6 @@
     </div>
     <div class="editor-panel" id="editorPanel">
       <div class="editor-head">
-        <span class="editor-name" id="editorFileName" title="字幕/语音文本框">—</span>
         <span class="editor-state" id="editorState" title="编辑器状态">未载入</span>
         <button class="btn editor-sync" id="btnEditorSync" disabled title="保存修改">保存修改</button>
       </div>

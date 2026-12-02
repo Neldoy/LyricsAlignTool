@@ -69,7 +69,7 @@ kind/aligned/flags` 口径见 `预处理流程与前端展示方案.md` §3.2。
 | GET | `/api/projects/<id>/lyrics/export` | 直接返回当前 `_qrc.txt`（缺失时由 json 现场生成并写盘），不写 `lyrics.txt`；`Content-Disposition: attachment`，下载名同文件名 |
 
 QRC 序列化口径（`lyrics_to_qrc`）：`[ti:未知]`、`[ar:]` 置空、`[al:未知专辑]`、`[by:]` 置空、
-`<QrcHeadInfo SaveTime>` 每次按末行 end 重生成。`GET /lyrics/draft`、`POST /lyrics/sync`、
+`<QrcHeadInfo SaveTime>` 每次按末行 end 重生成（毫秒转秒**向上取整**，避免截掉末字）；`GET /lyrics/draft`、`POST /lyrics/sync`、
 `PUT /lyrics`、`POST /lyrics/import` 已随 legacy 架构删除（返回 404/405）。
 歌词读写/导出接口对缺 `lyrics_ocr.txt` 的旧格式工程一律返回 404，防止直接调 API 把旧目录就地改写成 v2。
 
@@ -84,18 +84,21 @@ QRC 序列化口径（`lyrics_to_qrc`）：`[ti:未知]`、`[ar:]` 置空、`[al
 
 页面加载后先显示**启动输入页**（`#startMask` 覆盖层）：粘贴/输入「视频路径 + 歌词路径」（`[字幕]`+`[语音]` 对比文件，可选项目名）→ 点「导入」→ `POST /api/projects/import` → 直接进入该项目校对界面；或点「已有项目」列表进入（每行右侧「删除」可删掉整个项目目录，弹窗确认）。输入视频路径时，歌词路径按"去掉最后一个后缀 + `_ocr.txt`"自动带出（`ep01.mp4` / `ep01.ts` → `ep01_ocr.txt`）；歌词框被手动改过后不再覆盖。歌词文件必须是 `[字幕]`+`[语音]` 对比文件，旧 QRC 初稿/纯文本会被 400 拒绝。顶栏 `#projSel` 切换项目不受影响。
 
-**地址栏路由**（2026-12-02）：进入工程时把 id 写进 hash `#/p/<id>`（`history.pushState`，不触发额外 hashchange）；刷新 / 前进后退 / 直接粘贴链接都会按地址恢复工程，工程列表加载完成（`fillProjects`）后由 `applyRoute()` 校验 id 存在再进入。hash 为空（`/`）显示启动页；hash 指向的工程不存在或已删除 → `replaceState` 清 hash、回启动页并 toast「项目不存在或已删除」；删除当前工程先清 hash 再 `location.reload()`。切换工程失败（切换前同步失败）时地址回滚到原工程。下拉 `#projSel` 切换也走 `enterProject`，保证 hash 同步。
+**地址栏路由**（2026-12-02）：进入工程时把 id 写进 hash `#/p/<id>`（`history.pushState`，不触发额外 hashchange）；刷新 / 前进后退 / 直接粘贴链接都会按地址恢复工程，工程列表加载完成（`fillProjects`）后由 `applyRoute()` 校验 id 存在再进入。hash 为空（`/`）显示启动页；hash 指向的工程不存在或已删除 → `replaceState` 清 hash、回启动页并 toast「项目不存在或已删除」；删除当前工程先清 hash 再 `location.reload()`。切换工程失败（切换前同步失败）时地址回滚到原工程。顶栏「返回」回启动页（先自动保存，失败则留在工程并报错）；启动页项目列表进入工程走 `enterProject`，保证 hash 同步。
 
 ```
 启动页  覆盖层   视频路径/歌词路径/项目名（文本框）+ 「导入」 + 已有项目列表（含删除）
-header  48px   项目下拉 | 导出 QRC | 状态
+header  48px   [返回 #btnHome] | 项目名 #topTitle（居中加粗） | [导出歌词 #btnExport]
+               （12-02 顶栏改造：取消项目下拉；返回 = 回启动页，自动保存后切换）
                （「一键匹配时间」按钮 2026-12-02 删除：一键匹配已并入导入预处理）
                （12-02 起音轨/缩放/频谱全部移出顶栏，见下面的波形区工具条）
+               （状态文字移出顶栏：并入编辑器头部 #editorState 角标，见下）
 main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
         上段 .stage  flex:1 1 auto，**通栏**；视频小窗（左）与编辑器（右）stretch 等高
           .video-box  高度撑满舞台行，宽按 16:9 自适应（宽度上限 = 舞台宽 − 280px；原固定 360×203）
           .editor-panel 吃掉剩余宽度 = 编辑器面板 #editorPanel（批 2 可编辑）
-                        头部：#editorFileName | #editorState 角标 | #btnEditorSync(保存修改)
+                        头部：#editorState 角标（持久脏状态 + 临时状态消息合并） | #btnEditorSync(保存修改)
+                              （#editorFileName 已删：项目名只在顶栏居中显示）
                         主体：#draftWrap > #draftGrid(块分隔线) + #draftHl(光标行高亮层)
                               + #draftGutter(块行号槽) + #draftMirror(度量层) + #draftEditor（textarea，等宽可编辑）
         下段 .wave-row  display:grid，列 220px + minmax(0,1fr)，行高写死
@@ -115,11 +118,11 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 
 ### 3.1 DOM id（B 必须用这些 id，A 不关心）
 
-`#projSel #btnImport #importFile #btnExport #saveState #trackSel #zoomFit
+`#btnHome #topTitle #btnImport #importFile #btnExport #trackSel #zoomFit
 #btnZoomLine #video #stage
 #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
 #wordWrap #wordCanvas #wordEdit #lineList #lineCount
-#editorPanel #editorFileName #editorState #btnEditorSync #draftWrap #draftHl
+#editorPanel #editorState #btnEditorSync #draftWrap #draftHl
 #draftMirror #draftCaret #draftEditor #draftGutter #draftGutterInner #draftGrid #draftGridInner
 #btnPlay #player #timeCur #timeTotal #speedSel #loopChip #btnLoopClear #toast(动态创建)
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
@@ -249,6 +252,10 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
 - **保存链路**：`#btnSync` / `#btnEditorSync` / `Ctrl+S` 统一 `saveAll()` →
   `POST /api/projects/<id>/lyrics/save` → 响应 `doc` 回灌并重建 textarea 基线；只有一个脏
   状态（`#editorState` = 已保存/有修改）；导出前若脏先保存。
+- **状态角标**（12-02 合并）：编辑器头部 `#editorState` 同时承担持久状态（未载入/有修改/
+  已保存）与临时消息（保存中 / 保存失败 / 载入…），原顶栏 `#saveState` 已删除。临时消息
+  在文本框改动、保存成功、载入完成时清除——否则“保存失败”会一直留着，哪怕之后文本已改回
+  合法/已保存。
 - **切换编辑区自动保存**（D6）：文本区 ↔ 波形区（文本框/编辑器面板 vs 波形/字块条/左列表/
   横向滚动条）切换时，离开区若脏（`S.dirty || preTextDirty()`）先走同一个 `saveAll()`；
   失败由 `saveAll` 报错，不阻塞切换。

@@ -21,8 +21,8 @@ def _as_int(value: object) -> int:
 
 
 def qrc_wrap(content: str, duration_ms: int) -> str:
-    """加 XML 壳；`SaveTime` 为总时长秒数（向下取整）。"""
-    save_time = max(0, int(duration_ms) // 1000)
+    """加 XML 壳；`SaveTime` 为总时长秒数（毫秒转秒向上取整，绝不短于内容）。"""
+    save_time = max(0, int(duration_ms + 999) // 1000)
     return (
         "<QrcInfos>\n"
         f'<QrcHeadInfo SaveTime="{save_time}" Version="100"/>\n'

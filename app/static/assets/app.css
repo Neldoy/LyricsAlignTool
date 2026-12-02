@@ -50,9 +50,12 @@ button, input, select, textarea {
 
 /* ----------------------------- 顶部工具栏 ----------------------------- */
 
+/* 顶栏三段：返回（左）/ 项目名居中加粗 / 导出歌词（右）。
+ * 用 1fr auto 1fr 保证中间的标题相对整条顶栏真正居中，不受两侧按钮宽度差影响。 */
 .topbar {
   flex: 0 0 48px;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 8px;
   padding: 0 12px;
@@ -62,18 +65,31 @@ button, input, select, textarea {
   white-space: nowrap;
 }
 
-/* 左侧工具组独立横滚：窄窗口下按钮可横向拖动，右侧状态永远留在可视区 */
-.topbar-tools {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
+#btnHome { justify-self: start; }
+/* 导出是项目级最重要的动作：顶栏唯一实心主按钮（比其他按钮高/厚一点 + 下载图标） */
+#btnExport {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  gap: 5px;
+  height: 30px;
+  padding: 0 14px;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(24, 95, 165, .28);
+  justify-self: end;
 }
-.topbar-tools::-webkit-scrollbar { display: none; }
+#btnExport:hover { box-shadow: 0 2px 5px rgba(24, 95, 165, .32); }
+.btn-ico { flex: 0 0 auto; }
+
+.top-title {
+  justify-self: center;
+  min-width: 0;
+  max-width: 60vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
 
 .btn {
   flex: 0 0 auto;
@@ -106,7 +122,6 @@ button, input, select, textarea {
 
 .sel.small { height: 24px; }
 
-#projSel { min-width: 150px; }
 /* 音轨下拉已移到波形区工具条（12-02）：与 .wave-tool 同高，窄一点但装得下 4 字 */
 #trackSel {
   pointer-events: auto;
@@ -117,17 +132,8 @@ button, input, select, textarea {
   font-size: 12px;
 }
 
-.save-state {
-  flex: 0 0 auto;
-  max-width: 40%;
-  padding-left: 2px;
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.save-state.err { color: var(--warn); }
+/* 状态角标已并到编辑器头部 #editorState（原顶栏 #saveState 删除）：错误态红字 */
+.editor-state.err { background: #fdecea; color: #d93025; }
 
 /* ------------------------------ 主体网格 ------------------------------ */
 
@@ -290,20 +296,10 @@ button, input, select, textarea {
   flex: 0 0 34px;
   display: flex;
   align-items: center;
+  justify-content: flex-end; /* 项目名在顶栏居中显示，这里只放状态角标 + 保存按钮 */
   gap: 8px;
   padding: 0 8px 0 10px;
   border-bottom: 1px solid var(--border);
-}
-
-.editor-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--sub);
 }
 
 .editor-state {
