@@ -20,8 +20,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import common  # noqa: E402
+import lyrics_doc  # noqa: E402
 import lyrics_format  # noqa: E402
-import lyrics_store as store  # noqa: E402
+import storage as store  # noqa: E402
 import server  # noqa: E402
 
 DATA = os.path.join(ROOT, "data")
@@ -82,13 +84,13 @@ def test_roundtrip(tmp: str) -> None:
         ],
     }
     path = os.path.join(tmp, "lyrics.json")
-    saved = store.write_json_doc(path, doc)
+    saved = lyrics_doc.write_json_doc(path, doc)
     check("version = 2", saved["version"] == 2, str(saved["version"]))
     check("行 end 重算成末字 end", saved["lines"][0]["end_ms"] == 600,
           str(saved["lines"][0]["end_ms"]))
     check("text 由 words 重算", saved["lines"][0]["text"] == "你好", saved["lines"][0]["text"])
     check("写入时间戳", bool(saved["meta"]["updated_at"]))
-    back = store.read_json_doc(path)
+    back = lyrics_doc.read_json_doc(path)
     check("往返行数一致", len(back["lines"]) == 1)
     check("往返文本一致", back["lines"][0]["text"] == "你好")
     check("往返字时间一致", back["lines"][0]["words"] == doc["lines"][0]["words"])
@@ -97,7 +99,7 @@ def test_roundtrip(tmp: str) -> None:
     # 缺 text 时用字拼回；缺 album/source 补默认
     doc2 = {"meta": {"title": ""}, "lines": [{"start_ms": 0, "end_ms": 0, "words":
                                               [{"char": "甲", "start_ms": 0, "end_ms": 5}]}]}
-    s2 = store.normalize(doc2)
+    s2 = lyrics_doc.normalize(doc2)
     check("缺 text 自动拼回", s2["lines"][0]["text"] == "甲", s2["lines"][0]["text"])
     check("缺 album 补未知专辑", s2["meta"]["album"] == "未知专辑", str(s2["meta"]))
     check("缺 source 补 ocr+asr", s2["meta"]["source"] == "ocr+asr", str(s2["meta"]))
@@ -105,12 +107,12 @@ def test_roundtrip(tmp: str) -> None:
                                                 "aligned", "flags"}, str(sorted(s2["lines"][0])))
 
     # 旧版 v1 输入按 v2 落盘（不再有 v1 口径）
-    v1 = store.normalize({"version": 1, "meta": {"title": "x"},
+    v1 = lyrics_doc.normalize({"version": 1, "meta": {"title": "x"},
                           "lines": [{"start_ms": 0, "end_ms": 5, "text": "甲", "words": []}]})
     check("v1 输入升级为 v2", v1["version"] == 2, str(v1["version"]))
 
     # 导出走 lyrics_format
-    qrc = store.qrc_text(back)
+    qrc = lyrics_doc.qrc_text(back)
     check("导出带 <QrcInfos> 壳", qrc.startswith("<QrcInfos>"))
     check("导出行前缀 [100,500]", "[100,500]" in qrc, qrc[:200])
     check("导出头固定 [ti:未知]", "[ti:未知]" in qrc)
@@ -187,7 +189,7 @@ def test_http(tmp: str) -> None:
     case("4. HTTP 冒烟（ping/projects/save/export）")
     proj = os.path.join(tmp, "样例")
     _write_ocr(proj)
-    saved = store.save_preprocessed(proj, _sample_doc())
+    saved = lyrics_doc.save_preprocessed(proj, _sample_doc())
     old_name = saved["qrc_name"]
 
     app = server.create_app(tmp)
@@ -287,7 +289,7 @@ def test_legacy_and_v1(tmp: str) -> None:
     check("v1 读取版本升到 2", got.get("version") == 2, str(got.get("version")))
     check("v1 读取补扩展字段", "kind" in (got.get("lines") or [{}])[0],
           str((got.get("lines") or [{}])[0]))
-    check("v1 读取不改磁盘", store.read_json_doc(os.path.join(v1proj, "lyrics.json")).get("version") == 1)
+    check("v1 读取不改磁盘", lyrics_doc.read_json_doc(os.path.join(v1proj, "lyrics.json")).get("version") == 1)
 
     # 缺 lyrics_ocr.txt 的旧工程：列表过滤 + 歌词接口 404（防止就地改写成 v2）
     legacy = os.path.join(tmp, "旧格式接口")
@@ -474,7 +476,7 @@ def test_preprocessed_upload(tmp: str) -> None:
     check("video.mp4 落盘", os.path.isfile(os.path.join(proj, "video.mp4")))
     with open(os.path.join(proj, "lyrics_ocr.txt"), "rb") as fh:
         check("lyrics_ocr.txt 字节与上传一致", fh.read() == raw)
-    doc = store.read_json_doc(os.path.join(proj, "lyrics.json"))
+    doc = lyrics_doc.read_json_doc(os.path.join(proj, "lyrics.json"))
     check("lyrics.json version = 2", doc.get("version") == 2, str(doc.get("version")))
     check("meta.title = 项目名", doc["meta"].get("title") == "预处理样例", str(doc["meta"]))
     check("meta.ocr_filename = 上传文件名", doc["meta"].get("ocr_filename") == _MUGUI,
@@ -549,7 +551,7 @@ def test_preprocessed_save(tmp: str) -> None:
     check("first_ms = 20000", saved.get("first_ms") == 20000, str(saved.get("first_ms")))
     check("新 QRC 文件存在", os.path.isfile(os.path.join(proj, new_name)))
     check("旧 QRC 已删除", not os.path.isfile(os.path.join(proj, old_name)), old_name)
-    disk = store.read_json_doc(os.path.join(proj, "lyrics.json"))
+    disk = lyrics_doc.read_json_doc(os.path.join(proj, "lyrics.json"))
     check("json 落盘首字 = 测/20000",
           (disk["lines"][0]["words"][0]["char"], disk["lines"][0]["words"][0]["start_ms"]) == ("测", 20000),
           str(disk["lines"][0]["words"][0]))
@@ -624,7 +626,7 @@ def test_upload_failures(tmp: str) -> None:
     check("无 [语音] qrc_name 首字 0", body.get("qrc_name") == "novoice_0_qrc.txt",
           str(body.get("qrc_name")))
     proj = os.path.join(tmp, "无语音样例")
-    disk = store.read_json_doc(os.path.join(proj, "lyrics.json"))
+    disk = lyrics_doc.read_json_doc(os.path.join(proj, "lyrics.json"))
     check("无 [语音] 行 kind = placeholder", disk["lines"][0].get("kind") == "placeholder",
           str(disk["lines"][0].get("kind")))
     with open(os.path.join(proj, "novoice_0_qrc.txt"), "r", encoding="utf-8") as fh:

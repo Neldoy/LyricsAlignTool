@@ -14,8 +14,10 @@ import urllib.parse
 from flask import Flask, Response, jsonify, request, send_file
 
 import audio
+import common
+import lyrics_doc as lyrics
 import lyrics_preprocess
-import lyrics_store as store
+import storage as store
 
 MAX_UPLOAD = 4 * 1024 ** 3  # 4GB，单段视频足够
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -164,11 +166,11 @@ def _import_project(root, base_name, raw, lyric_name, save_video, error_prefix="
 def _finish_import(proj, final, raw, lyric_filename, pre_doc, stats, warning):
     """视频已落盘后写歌词/预处理结果，返回响应 payload。"""
     # 原始字节原样落盘（含 BOM/CRLF），永不修改
-    store._atomic_write(os.path.join(proj, store.OCR_NAME), raw)
+    common.atomic_write(os.path.join(proj, store.OCR_NAME), raw)
     meta = pre_doc.setdefault("meta", {})
     meta["title"] = final
     meta["ocr_filename"] = os.path.basename(lyric_filename)
-    saved = store.save_preprocessed(proj, pre_doc)
+    saved = lyrics.save_preprocessed(proj, pre_doc)
     payload = {
         "id": final,
         "qrc_name": saved["qrc_name"],
@@ -313,7 +315,7 @@ def create_app(data_dir: str) -> Flask:
     def get_lyrics(pid):
         proj = _project(root, pid)
         _require_preprocessed(proj)
-        return jsonify(store.load_lyrics(proj, pid))
+        return jsonify(lyrics.load_lyrics(proj, pid))
 
     @app.post("/api/projects/<pid>/lyrics/save")
     @_api
@@ -326,18 +328,18 @@ def create_app(data_dir: str) -> Flask:
             raise ValueError("请求体必须是 JSON 对象")
         if not isinstance(doc.get("lines"), list):
             raise ValueError("lines 必须是数组")
-        return jsonify(store.save_preprocessed(proj, doc))
+        return jsonify(lyrics.save_preprocessed(proj, doc))
 
     @app.get("/api/projects/<pid>/lyrics/export")
     @_api
     def export_lyrics(pid):
         proj = _project(root, pid)
         _require_preprocessed(proj)
-        doc = store.load_lyrics(proj, pid)
+        doc = lyrics.load_lyrics(proj, pid)
         if not (doc.get("lines") or []):
             raise ValueError("还没有歌词可导出（先导入对比文件或保存一遍）")
         # 直接用当前交付 QRC（缺失时用 json 现场生成），不写 lyrics.txt
-        name, text = store.read_or_write_qrc(proj, doc)
+        name, text = lyrics.read_or_write_qrc(proj, doc)
         return _attachment(text, name)
 
     # ------------------------------------------------------------ 兜底错误
