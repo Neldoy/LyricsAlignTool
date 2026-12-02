@@ -1393,6 +1393,7 @@
       el.trackSel.appendChild(o);
     }
     el.trackSel.value = String(S.track || 0);
+    el.trackSel.title = '音轨';
     return list;
   }
 
@@ -1411,7 +1412,7 @@
 
   /* 切轨（12-02 D14）：只换音频与波形数据，保留 pxPerMs/viewStart/选区/循环/播放头/播放状态。
    * #trackSel change 与"默认轨加载失败回退"共用此入口。 */
-  function switchTrack(t) {
+  function switchTrack(t, onOk) {
     t = parseInt(t, 10);
     if (!isFinite(t)) t = 0;
     if (t === S.track) return;
@@ -1438,10 +1439,10 @@
     el.player.addEventListener('loadedmetadata', onMeta);
     el.player.src = Api.audioUrl(S.project.id, t);
     el.player.load();
-    loadPeaks(t, true);
+    loadPeaks(t, true, onOk);
   }
 
-  function loadPeaks(track, keepView) {
+  function loadPeaks(track, keepView, onOk) {
     if (!S.project) return Promise.resolve();
     var id = S.project.id;
     /* 护栏：切工程后旧工程的在途响应必须丢掉，否则 A 轨的波形会画到 B 工程上 */
@@ -1456,16 +1457,19 @@
       if (!view) return;
       /* 切轨走 keepView：保住当前缩放和视口，别把人弹回全曲（12-02 D14） */
       if (keepView) view.draw(); else view.fit();
+      if (typeof onOk === 'function') onOk();
     }).catch(function (e) {
       if (stale()) return;
       /* 默认轨（人声）抽不出来时退回原音，别让人开工程就空着无波形。
        * 回退是"已自救"而不是"失败"，状态别留成红字（回退那条若也失败会走到下面报错）。 */
       if (!keepView && track !== 0) {
-        /* 状态条随后会被 lyrics 的"就绪"覆盖，所以把原因同时钉在下拉框 title 上 */
-        toast('人声轨不可用，已切到原音');
-        el.trackSel.title = '音轨（人声轨不可用，已自动切到原音）';
         el.trackSel.value = '0';
-        switchTrack(0);
+        /* 提示必须等原音轨真的加载成功再发，否则"已切到原音"后面紧跟一条红字错误会自相矛盾 */
+        switchTrack(0, function () {
+          el.trackSel.title = '音轨（人声轨不可用，已自动切到原音）';
+          setStatus('就绪');
+          toast('人声轨不可用，已切到原音');
+        });
         return;
       }
       setStatus('波形加载失败：' + e.message, true);
@@ -2431,6 +2435,12 @@
     el.projSel.addEventListener('change', function () { selectProject(el.projSel.value); });
     el.trackSel.addEventListener('change', function () {
       switchTrack(parseInt(el.trackSel.value, 10));
+    });
+    /* 音频加载失败以前完全静默：波形能画出来却没声音，用户只会以为"这轨是空的" */
+    el.player.addEventListener('error', function () {
+      if (!S.project) return;
+      setStatus('音频加载失败（音轨 ' + (S.track + 1) + '）', true);
+      toast('音频加载失败，换条音轨或稍后重试');
     });
     el.btnImport.addEventListener('click', function () { el.importFile.click(); });
     el.importFile.addEventListener('change', function (e) {
