@@ -6,7 +6,8 @@ import { S, el, rt } from './state.js';
 import { clamp, fmtDur } from './util.js';
 import { curWord, lineQuality, findPlayingLine } from './model.js';
 import { updateDirtyUI } from './status.js';
-import { renderPreText, preBlockMeta, preBlockAtCaret, draftRowTop, scheduleDraftHl } from './editor.js';
+import { renderPreText, editorValue, draftRowTop, scheduleDraftHl } from './editor.js';
+import { preBlockMeta, preBlockAtCaret } from './pre_text.js';
 import { seekTo } from './playback.js';
 
 var rafId = 0;
@@ -105,7 +106,7 @@ function zoomToLineIndex(i) {
  * 并刷新 #draftHl；同时记录块号，让下一帧 editor 同步不反过来触发导航。 */
 export function highlightPreBlock(i) {
   if (!S.lines[i] || !el.draftEditor) return;
-  var meta = preBlockMeta();
+  var meta = preBlockMeta(editorValue());
   var b = meta[i];
   if (!b) return;
   var ta = el.draftEditor;
@@ -153,7 +154,7 @@ export function followPlayhead(ms) {
 export function adoptCaretLine() {
   if (!el.draftEditor || !S.lines.length) return;
   var pos = el.draftEditor.selectionStart == null ? 0 : el.draftEditor.selectionStart;
-  var b = preBlockAtCaret(pos);
+  var b = preBlockAtCaret(pos, preBlockMeta(editorValue()));
   if (b <= 0 || b > S.lines.length) return;
   S.lastPreBlock = b;
   if (b - 1 !== S.curLine) selectLine(b - 1, { seek: true });
