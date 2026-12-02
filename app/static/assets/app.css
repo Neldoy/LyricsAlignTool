@@ -337,23 +337,46 @@ button, input, select, textarea {
 /* 文本区脏：保存修改钮描橙圈（与波形区 #btnSync.dirty 同款） */
 .editor-sync.dirty { border-color: #f0a020; box-shadow: 0 0 0 2px rgba(240, 160, 32, .35); color: #c76a00; }
 
-.draft-editor {
+/* 编辑框容器：底下一层光标行高亮 + 上面透明 textarea（12-02）
+ * 高亮靠 main.js 按行高算 translateY，随 textarea 自身滚动同步。 */
+.draft-wrap {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
+  background: #fbfcfd;
+  overflow: hidden;
+}
+.draft-wrap:focus-within { background: #fff; }
+.draft-wrap.disabled { background: #f7f8fa; }
+
+.draft-hl {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 0;
+  background: #eef4fb;
+  pointer-events: none;
+}
+
+.draft-editor {
+  position: absolute;
+  inset: 0;
   width: 100%;
+  height: 100%;
   margin: 0;
   padding: 8px 10px;
   border: 0;
   resize: none;
-  background: #fbfcfd;
-  color: var(--sub);
-  font: 12px/1.7 Consolas, "Cascadia Mono", "Courier New", monospace;
+  background: transparent;
+  /* 文字压到近黑（原 #4e5969 对比不足），字号 12→13.5，行高放大便于逐行扫读 */
+  color: var(--text);
+  font: 13.5px/1.8 Consolas, "Cascadia Mono", "Courier New", monospace;
   tab-size: 4;
   outline: none;
 }
-.draft-editor:focus { background: #fff; }
-/* 无初稿 / 载入中：只读态灰显 */
-.draft-editor.disabled { color: var(--muted); background: #f7f8fa; cursor: default; }
+/* 无初稿 / 载入中：只读态灰显（底色走容器 .disabled） */
+.draft-editor.disabled { color: var(--muted); cursor: default; }
 
 /* 波形 / 字块条：canvas 绝对定位铺满容器，尺寸由 JS 设成 容器×dpr */
 

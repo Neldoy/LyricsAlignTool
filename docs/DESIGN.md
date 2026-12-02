@@ -25,7 +25,7 @@ data/<项目名>/
   lyrics_qrc_<ms>.txt.backup  # 初稿首次写回前的原文备份（只建一次，已存在永不覆盖）
   lyrics.json           # 校对中间态（本工具写）
   lyrics.txt            # 导出产物（本工具写；与初稿同名时先备份 .bak）
-  .cache/               # 抽轨缓存（m4a/peaks/spectrum），可随时删
+  .cache/               # 抽轨缓存（m4a/peaks），可随时删
 ```
 
 项目 id = 目录名（URL 里 `quote` 编码）。**路径穿越必须校验**（realpath 前缀判断）。
@@ -61,7 +61,6 @@ data/<项目名>/
 | GET | `/api/projects/<id>/video` | Range 流式返回原 mp4（小窗播放用） |
 | GET | `/api/projects/<id>/audio?track=<n>` | 抽第 n 条音轨，缓存为 `.cache/a<n>.m4a`，Range 流式 |
 | GET | `/api/projects/<id>/peaks?track=<n>` | `{duration_ms, points:[0..1 × ≤8000]}`（分桶取峰值） |
-| GET | `/api/projects/<id>/spectrum?track=<n>` | `{duration_ms, cols, rows, hop_ms, data:"<base64 uint8>"}`，**帧优先**：矩阵形状 (cols, rows)，`data[frame*rows + bin]`，bin 0 = 最低频，值 0..255 为归一化能量 |
 | GET | `/api/projects/<id>/lyrics` | 返回 lyrics.json；不存在则从 txt 解析（不落盘）；纯文本时带 `raw_text` |
 | PUT | `/api/projects/<id>/lyrics` | body = 1.2 结构；规范化后原子写 lyrics.json，回写规范化结果 |
 | POST | `/api/projects/<id>/lyrics/import` | `{text, duration_ms}` → 按行/字均分重建时间轴，写 lyrics.json + lyrics_raw.txt |
@@ -80,17 +79,19 @@ data/<项目名>/
 
 ```
 启动页  覆盖层   视频/歌词/项目名 + 「导入并开始校对」 + 已有项目列表
-header  48px   项目下拉 | 导入初稿 | 音轨下拉 | 波形/频谱 | 缩放 -/适配/+ | 缩放到本行
-               | 一键匹配时间 | 导出 QRC | 状态（无"保存"按钮、无"未保存修改"字样）
+header  48px   项目下拉 | 导入初稿 | 一键匹配时间 | 导出 QRC | 状态
+               （12-02 起音轨/缩放/频谱全部移出顶栏，见下面的波形区工具条）
 main    左栏 220px 行列表（跟随波形区冻结/刷新）
         中列：
           .stage    flex:1 1 auto  视频小窗 360×203（左上，可折叠）
                     └ 右侧整列 = 编辑器面板 #editorPanel（批 2 可编辑）
                        头部：#editorFileName | #editorState 角标 | #btnEditorSync(保存修改)
-                       主体：#draftEditor（textarea，等宽字体，显示磁盘原文，可直接编辑）
-          .wave-wrap flex:0 0 340px  （定高，约改版前的 60%）
-                    └ 右端叠加竖排按钮条 #waveTools：
-                        #btnSync(保存) / #btnAddWord(添字) / #btnDelWord(删字)
+                       主体：#draftWrap > #draftHl(光标行高亮层) + #draftEditor（textarea，等宽，可直接编辑）
+          .wave-wrap flex:0 0 280px  （定高，约改版前的 50%；12-02 由 340 降到 280）
+                    └ 顶部悬浮工具条 #waveTools（贴标尺下方，空白处点击穿透到画布）：
+                        左：[#trackSel 音轨] [#zoomFit 整曲波形] [#btnZoomLine 本行波形]
+                            [#btnAddWord 添字] [#btnDelWord 删字]
+                        右：[#btnSync 保存]（margin-left:auto 永远贴右端）
           .wave-scroll 14px   波形底部横向滚动条
           .word-wrap  88px    字块条
 footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 清除选区
@@ -98,17 +99,20 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 
 ### 3.1 DOM id（B 必须用这些 id，A 不关心）
 
-`#projSel #btnImport #btnExport #saveState #trackSel #btnMode #zoomIn #zoomOut #zoomFit
+`#projSel #btnImport #btnExport #saveState #trackSel #zoomFit
 #btnZoomLine #btnFillGaps #video #stage #btnFold
 #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
 #wordWrap #wordCanvas #wordEdit #lineList #lineCount
-#editorPanel #editorFileName #editorState #btnEditorSync #draftEditor
+#editorPanel #editorFileName #editorState #btnEditorSync #draftWrap #draftHl #draftEditor
 #btnPlay #timeCur #timeTotal #speedSel #loopChip #btnLoopClear
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
 
 批 1/2 已删除的 id（不得再引用）：`#btnSave #wChar #wStart #wEnd #wDur #ws-50 #ws-10 #ws10 #ws50
 #we-50 #we-10 #we10 #we50 #wsHead #weHead #wEdit #lineText #btnApplyText #lineTimeInfo
 #offsetInput #btnApplyOffset`（起止时间改拖动/快捷键，行文本改右侧编辑器，字改双击/Enter）。
+
+12-02 已删除的 id（不得再引用）：`#btnMode #zoomIn #zoomOut`（频谱整体下线；缩放只剩滚轮。
+"适配"改名"整曲波形"沿用 `#zoomFit`，"缩放到本行"改名"本行波形"沿用 `#btnZoomLine`）。
 
 ## 4. 交互规格（照 Aegisub）
 
@@ -187,8 +191,13 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 ### 4.6 缩放
 
 - 滚轮：以光标为锚点缩放（**向上滚放大**），范围 `[适配全曲, 最小 8 汉字/屏]`；Shift+滚轮横向平移。
-- 双击波形 = 适配全曲。
-- **`Z` 键 / 工具栏「缩放到本行」= 把可见区间设成当前行 ±0.3s**（校对长素材时最常用的跳转+放大二合一）。
+  **12-02 起滚轮是唯一的放大/缩小入口**（顶部 −/+ 按钮已删）。
+- 双击波形 / `F` 键 / 波形工具条「整曲波形」= 适配全曲。
+- **`Z` 键 / 波形工具条「本行波形」= 把可见区间设成选中字所在行 ±0.3s**（跳转+放大二合一）。
+  12-02 起语义收紧：**必须先选中一个字**，没有选中字时按钮置灰、`Z` 无效
+  （原先直接用 `S.curLine`，与"是否选中"脱节）。
+- 切轨**不重置视图**（12-02 D14）：`pxPerMs/viewStart`、选区、循环区间、播放头位置与播放状态全部保留，
+  只换音轨数据与 peaks；新 peaks 到位前按空态画，避免旧轨波形配新轨声音。
 
 ### 4.7 播放与倍速
 
@@ -286,11 +295,13 @@ footer  56px   播放/暂停 | 时间 00:00.0/00:00.0 | 倍速 | 循环提示 | 
 字体 `-apple-system, "Microsoft YaHei", sans-serif`，基准 13px。波形色 `#3d4553`，进度 `#185fa5`。
 视频小窗固定宽 360px（16:9），可折叠为 0（按钮 `#btnFold`）。
 激活区高亮 = 边框主色 + 2px 淡色光圈；"待同步"角标底色 `#fff4e5`、文字 `#c76a00`；脏按钮描边 `#f0a020`。
+初稿编辑器（12-02）：等宽 `Consolas` **13.5px/1.8**、文字近黑 `#1d2129`（原 12px `#4e5969` 对比不足）；
+光标行高亮 = 容器底层 `#draftHl` 铺淡蓝 `#eef4fb`，随 textarea 自身滚动同步（行高/内边距取 computed style，不写死）。
 "外部已修改"角标底色 `#fdecea`、文字 `#d4380d`（红，与"待同步"黄明确区分）。
 
 ## 6. 验收（集成时我按这个测）
 
-1. 放入真实 4 音轨片段 + QRC 初稿 → 列表出现、时长正确、4 轨可切、波形与频谱都能画。
+1. 放入真实 4 音轨片段 + QRC 初稿 → 列表出现、时长正确、4 轨可切、波形能画（频谱已于 12-02 下线）。
 2. 拖边界改字时长 → 保存 → 重开页面值一致；导出 txt 与 Lab 的 `lyrics_to_qrc` 字节口径一致。
 3. 键盘 12 条全生效；撤销/重做正确。
 4. 纯文本初稿 → 自动均分 → 可编辑 → 导出。

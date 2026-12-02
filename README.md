@@ -18,8 +18,8 @@ run.bat        # 或 workenv\python.exe launch.py
 ## 目录
 
 ```
-app\server.py          Flask 路由（项目/音轨/peaks/频谱/歌词读写/导出）
-app\audio.py           抽轨、时长、峰值、频谱（numpy rfft）
+app\server.py          Flask 路由（项目/音轨/peaks/歌词读写/导出）
+app\audio.py           抽轨、时长、峰值（numpy）
 app\lyrics_store.py    项目扫描、QRC 解析、lyrics.json 读写、导出
 app\lyrics_format.py   导出格式（与 OperaTool-Lab 复用，保字节口径）
 app\static\            前端（原生 JS + canvas 自绘，无第三方库）

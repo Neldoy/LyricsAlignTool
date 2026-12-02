@@ -1544,7 +1544,9 @@
     if (el.draftEditor) {
       el.draftEditor.readOnly = false;
       el.draftEditor.classList.remove('disabled');
+      if (el.draftWrap) el.draftWrap.classList.remove('disabled');
       el.draftEditor.value = S.lastDiskText;
+      syncDraftHl();
     }
     updateDirtyUI();
     startDraftPolling(); /* 工程载入成功 → 启动外部修改监听（DESIGN §4.8.2） */
@@ -1559,10 +1561,34 @@
     if (el.draftEditor) {
       el.draftEditor.readOnly = true;
       el.draftEditor.classList.add('disabled');
+      if (el.draftWrap) el.draftWrap.classList.add('disabled');
       el.draftEditor.value = msg || NO_DRAFT_HINT;
+      syncDraftHl();
     }
     stopDraftPolling();
     updateDirtyUI();
+  }
+
+  /* 光标行高亮（12-02）：算出 textarea 光标所在行的 y，喂给底下那层 #draftHl。
+   * 行高/内边距一律取 computed style，别在这里写死，否则改字号就会错行。 */
+  function syncDraftHl() {
+    var ta = el.draftEditor;
+    var hl = el.draftHl;
+    var wrap = el.draftWrap;
+    if (!ta || !hl || !wrap) return;
+    if (ta.readOnly || !ta.value) { hl.hidden = true; return; }
+    var val = ta.value;
+    var pos = ta.selectionStart == null ? 0 : ta.selectionStart;
+    if (pos > val.length) pos = val.length;
+    var line = pos > 0 ? val.slice(0, pos).split('\n').length - 1 : 0;
+    var cs = window.getComputedStyle(ta);
+    var lh = parseFloat(cs.lineHeight);
+    if (!isFinite(lh) || lh <= 0) lh = (parseFloat(cs.fontSize) || 13.5) * 1.8;
+    var top = (parseFloat(cs.paddingTop) || 0) + line * lh - (ta.scrollTop || 0);
+    if (top + lh < 0 || top > wrap.clientHeight) { hl.hidden = true; return; }
+    hl.hidden = false;
+    hl.style.height = lh + 'px';
+    hl.style.transform = 'translateY(' + Math.round(top) + 'px)';
   }
 
   /* 切换工程时先清空编辑器（载入完成前不可编辑） */
@@ -1577,7 +1603,9 @@
     if (el.draftEditor) {
       el.draftEditor.readOnly = true;
       el.draftEditor.classList.add('disabled');
+      if (el.draftWrap) el.draftWrap.classList.add('disabled');
       el.draftEditor.value = '载入中…';
+      syncDraftHl();
     }
     stopDraftPolling();
     updateDirtyUI();
@@ -2245,6 +2273,7 @@
       'waveScroll', 'waveScrollThumb',
       'waveTools', 'btnSync', 'btnAddWord', 'btnDelWord',
       'editorPanel', 'editorFileName', 'editorState', 'btnEditorSync', 'draftEditor',
+      'draftWrap', 'draftHl',
       'wordEdit', 'btnZoomLine',
       'btnPlay', 'timeCur', 'timeTotal', 'speedSel', 'loopChip', 'btnLoopClear',
       'startMask', 'startVideo', 'startLyric', 'startName', 'btnStartUpload', 'startStatus', 'startList'
@@ -2382,7 +2411,15 @@
     if (el.draftEditor) {
       el.draftEditor.addEventListener('focus', toEditor);
       /* 编辑框内容变化 → 文本区脏位/角标/按钮 */
-      el.draftEditor.addEventListener('input', function () { updateDirtyUI(); });
+      el.draftEditor.addEventListener('input', function () { updateDirtyUI(); syncDraftHl(); });
+      /* 光标行高亮：点、敲、选、滚 都要重算（补 document 级 selectionchange 兜住方向键） */
+      ['keyup', 'mouseup', 'click', 'select', 'scroll'].forEach(function (ev) {
+        el.draftEditor.addEventListener(ev, syncDraftHl);
+      });
+      el.draftEditor.addEventListener('focus', syncDraftHl);
+      document.addEventListener('selectionchange', function () {
+        if (document.activeElement === el.draftEditor) syncDraftHl();
+      });
     }
     var waveEls = [el.waveWrap, el.wordWrap, el.lineList, el.waveScroll];
     for (var i = 0; i < waveEls.length; i++) {
