@@ -9,6 +9,10 @@
  *   editing.js  撤销 + 时间/文本编辑 + 就地改字
  *   playback.js 播放 / 音轨 / 波形数据 / 歌词加载与保存
  *   project.js  工程切换 / 启动页 / 路由 / 导入导出
+ *   api.js      后端 HTTP 接口封装（Api）
+ *   canvas.js   WaveView / WordBar 共用的 canvas 工具与主题色
+ *   wave-view.js 波形视图（WaveView）
+ *   word-bar.js 字块条视图（WordBar）
  *   hosts.js    WaveView / WordBar host 适配器
  *   keyboard.js 全局快捷键
  *   debug.js    只读调试钩子（window.__*）
@@ -16,7 +20,9 @@
 'use strict';
 
 import { S, el, rt } from './state.js';
-import { Api, WaveView, WordBar } from './deps.js';
+import { Api } from './api.js';
+import { WaveView } from './wave-view.js';
+import { WordBar } from './word-bar.js';
 import { $ } from './util.js';
 import { setStatus, toast, preTextDirty } from './status.js';
 import { renderPanel, zoomToLine, bindLineList } from './lines.js';

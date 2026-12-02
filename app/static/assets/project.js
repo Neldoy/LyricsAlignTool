@@ -1,10 +1,10 @@
 /* project.js — 职责：工程切换、启动页列表、URL 路由（#/p/）、导入与导出。
- * 依赖：state.js（S/el/rt）、deps.js（Api）、util.js、status.js、editor.js、lines.js、
+ * 依赖：state.js（S/el/rt）、api.js（Api）、util.js、status.js、editor.js、lines.js、
  *       playback.js、editing.js、viewport.js。 */
 'use strict';
 
 import { S, el, rt } from './state.js';
-import { Api } from './deps.js';
+import { Api } from './api.js';
 import { fmtTime, fmtDur, pausePlayback } from './util.js';
 import { toast, setStatus, clearStatus, updateDirtyUI, preTextDirty } from './status.js';
 import { applyEditorUI, resetEditor } from './editor.js';

@@ -1,10 +1,10 @@
 /* playback.js — 职责：播放控制、音轨切换、波形数据、歌词加载与保存。
- * 依赖：state.js（S/el/rt）、deps.js（Api）、util.js、model.js、status.js、editor.js、
+ * 依赖：state.js（S/el/rt）、api.js（Api）、util.js、model.js、status.js、editor.js、
  *       lines.js、editing.js。 */
 'use strict';
 
 import { S, el, rt } from './state.js';
-import { Api } from './deps.js';
+import { Api } from './api.js';
 import { clamp, fmtTime } from './util.js';
 import { normLine, curLine, curWord, buildDoc } from './model.js';
 import { toast, setStatus, clearStatus, updateDirtyUI, preTextDirty } from './status.js';
