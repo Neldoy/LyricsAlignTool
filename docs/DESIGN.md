@@ -91,7 +91,8 @@ main    .app-main  纵向两段（12-02 三改：歌词行从整列收进波形�
           .video-box  高度撑满舞台行，宽按 16:9 自适应（宽度上限 = 舞台宽 − 280px；原固定 360×203）
           .editor-panel 吃掉剩余宽度 = 编辑器面板 #editorPanel（批 2 可编辑）
                         头部：#editorFileName | #editorState 角标 | #btnEditorSync(保存修改)
-                        主体：#draftWrap > #draftHl(光标行高亮层) + #draftMirror(度量层) + #draftEditor（textarea，等宽可编辑）
+                        主体：#draftWrap > #draftGrid(逻辑行分隔线) + #draftHl(光标行高亮层)
+                              + #draftGutter(歌词行号槽) + #draftMirror(度量层) + #draftEditor（textarea，等宽可编辑）
         下段 .wave-row  display:grid，列 220px + minmax(0,1fr)，行高写死
                         行高 = --wave-h(280) + 4 + --wave-scroll-h(14) + 8 + --word-h(88) = 394px
           左 .side  220px 歌词行列表（高度 = 行高，stretch；行多时 .line-list 自身滚动）
@@ -114,7 +115,7 @@ footer  56px   播放条卡片 .player-bar：与波形区同宽、左右边界�
 #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
 #wordWrap #wordCanvas #wordEdit #lineList #lineCount
 #editorPanel #editorFileName #editorState #btnEditorSync #draftWrap #draftHl
-#draftMirror #draftCaret #draftEditor
+#draftMirror #draftCaret #draftEditor #draftGutter #draftGutterInner #draftGrid #draftGridInner
 #btnPlay #player #timeCur #timeTotal #speedSel #loopChip #btnLoopClear #toast(动态创建)
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
 
@@ -311,13 +312,29 @@ footer  56px   播放条卡片 .player-bar：与波形区同宽、左右边界�
     3440×1440 带鱼屏反而不触发——"超宽屏才封顶"这个说法本身就是错的；
   · 预留别贪大（试过 560px）：4:3/5:4 窗口（1280×1024、1600×1200、1100×900）舞台"宽不够高"，天天触发。
 触发条件（近似，实测拟合）：`H > 0.5625 × (W − 296) + 522` 时宽度上限才会生效——**又宽又矮永不触发，高而窄才触发**。
-12-02 复核 v3 实测（16 档，脚本在 `%TEMP%/review3/`）：
+12-02 复核 v3 实测（20 档，脚本在 `%TEMP%/review3/`）：
   · 精确 16:9、黑边 0：1024×768、1280×720、1280×800、1280×1024、1366×768、1440×900、1440×1080、1600×900、
     1600×1200、1920×1080、2560×1440、3440×1440、3840×2160、800×600；
   · 轻微截断：1920×1440 → 1624×918（上下各 2.25px，肉眼看不出）；
   · 明显黑边（都是"高而窄"或大 4:3/5:4）：1600×1280 → 各 12.25px、2560×1920 → 各 62px、1100×1300 → 804×778 各 163px、
     900×1400 → 各 269px、600×1300 → 各 304px。
 撞上限时编辑器固定剩 272px（内容宽 242，约 15 个汉字/行）——这是"视频优先、编辑器保底"的取舍。
+
+初稿编辑器左侧有**歌词行号槽**（`#draftGutter`，宽 `--gutter-w: 38px`，12-02 批 6）：
+只给**歌词行**编号 1..N（口径与左列表、字块条的"第 N/19 行"一致），QRC 壳行与元信息行留空。
+"哪行算歌词行"必须与 `parseDraftText` 同口径——非空、不是 `<` 开头的壳行、不是 `[ti:/ar:/al:/offset:/by:]`、
+不是半截的 `[` 破损行（其余都算，含纯文本"待对齐行"），并且行首必须落在 `LyricContent="…"` 区间内，
+否则壳的收尾行 `"/>` 会被当成待对齐行多编一个号（实测多出第 20 号）。
+位置不许按 `行号 × 行高` 算：初稿有软折行（1 个逻辑行排成 2~3 个视觉行），一律由 `#draftMirror` 逐行插
+零尺寸标记（`.ln-mark`，和 `#draftCaret` 同款）读 `offsetTop`；滚动只 `translateY(-scrollTop)`，与 `#draftHl` 同步。
+配套三条：光标所在行的号变主色加粗（`#draftHl` 的底纹铺满整行、号也落在底纹上）；编辑框有未保存内容时号淡化
+（这套号是从编辑框文本算的，还没跟模型同步）；编辑器 <380px 宽时整列隐藏并把左内边距还原成 10px
+（撞视频上限的窗口只剩 272px）。**改 `--gutter-w` 会同时改 `.draft-editor` 与 `.draft-mirror` 的左内边距**，
+两处必须逐项一致，否则光标行高亮与行号一起错位。
+
+同一趟测量还画**逻辑行分隔线**（`#draftGrid`，12-02 批 6）：每个逻辑行之间一条 `1px #eef0f4` 横线（类似网格线，
+贯穿行号列与正文），画在"本行最后一个视觉行"的下边界——软折行的行中间不断线；末行下不画。
+与行号、`#draftHl` 共用同一套 tops 缓存与 `translateY(-scrollTop)`，窄模式（<380px）下号列隐藏但分隔线保留。
 video 的 `object-fit: contain` 兜住比例不合的情况。
 **不再提供折叠**（`#btnFold` 已删，video 用 `object-fit: contain` 兜底比例不合的情况）。
 布局三改的尺寸口径：歌词行高度 = 波形区三块之和（`--wave-h` + 4 + `--wave-scroll-h` + 8 + `--word-h` = 394px），
