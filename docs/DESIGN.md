@@ -75,7 +75,7 @@ kind/aligned/flags` 口径见 `预处理流程与前端展示方案.md` §3.2。
 | GET | `/api/projects/<id>/audio?track=<n>` | 抽第 n 条音轨，缓存为 `.cache/a<n>.m4a`，Range 流式 |
 | GET | `/api/projects/<id>/peaks?track=<n>` | `{duration_ms, points:[0..1 × ≤8000]}`（分桶取峰值） |
 | GET | `/api/projects/<id>/lyrics` | 返回 lyrics.json；不存在则返回空 v2 文档（不落盘） |
-| POST | `/api/projects/<id>/lyrics/save` | body = v2 文档；normalize → 写 lyrics.json → 重写 `<输入名去_ocr>_<首字ms>_qrc.txt`（过滤无语音占位行、`[ti:未知]`）→ 返回 `{doc, qrc_name, first_ms, warnings}`。`warnings` 是后端镜像体检（L1/L2 + 插字占位符 `·`，只报警不阻断，防前端 JS bug）；唯一保存入口 |
+| POST | `/api/projects/<id>/lyrics/save` | body = v2 文档；normalize → 写 lyrics.json → 重写 `<输入名去_ocr>_<首字ms>_qrc.txt`（过滤无语音占位行、`[ti:未知]`）→ 返回 `{doc, qrc_name, first_ms, warnings}`。`warnings` 是后端镜像体检（L1/L2 + 插字占位符 `※`，只报警不阻断，防前端 JS bug）；唯一保存入口 |
 | GET | `/api/projects/<id>/lyrics/export` | 直接返回当前 `_qrc.txt`（缺失时由 json 现场生成并写盘），不写 `lyrics.txt`；`Content-Disposition: attachment`，下载名同文件名 |
 
 QRC 序列化口径（`lyrics_to_qrc`）：`[ti:未知]`、`[ar:]` 置空、`[al:未知专辑]`、`[by:]` 置空、
@@ -118,7 +118,7 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
             .wave-wrap flex:0 0 280px（定高，约改版前的 50%；12-02 由 340 降到 280）
                       └ 顶部悬浮工具条 #waveTools（贴标尺下方，空白处点击穿透到画布）：
                           左：[#trackSel 音轨] [#zoomFit 整曲波形] [#btnZoomLine 本行波形]
-                              [#btnAddWord 添字] [#btnDelWord 删字]
+                              [#btnAddWordPrev 前添字] [#btnAddWordNext 后添字] [#btnDelWord 删字]
                           右：[#btnSync 保存]（margin-left:auto 永远贴右端）
             .wave-scroll 14px   波形底部横向滚动条
             .word-wrap  88px    字块条
@@ -130,7 +130,7 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 
 `#btnHome #topTitle #btnExport #trackSel #zoomFit
 #btnZoomLine #video #stage
-#waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
+#waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWordPrev #btnAddWordNext #btnDelWord
 #wordWrap #wordCanvas #wordEdit #lineList #lineCount
 #editorPanel #editorState #btnEditorSync #lintSummary #lintPop #lintPopList
 #draftLint #draftWrap #draftHl
@@ -222,8 +222,8 @@ Node 单测直接覆盖）；`pre_text.js`、`draft.js`、`canvas.js`、`api.js`
   相邻字不交叉/不倒挂（`prev.end <= cur.start`）。
 - **L2 行间**：按文本顺序相邻两行 `a.end > b.start` 即阻断（同时抓重叠与行序倒挂；
   首尾相接 `==` 放行）。
-- L0 语法（解析）与插字占位符 `·` 阻断**文本路径**；纯波形路径（文本不脏）保存时只由后端
-  `warnings` 提示，`·` 由导出前的无条件体检阻断（两条路径都拦，只是拦截时点不同）。
+- L0 语法（解析）与插字占位符 `※` 阻断**文本路径**；纯波形路径（文本不脏）保存时只由后端
+  `warnings` 提示，占位符由导出前的无条件体检阻断（两条路径都拦，只是拦截时点不同）。
 
 只提示、不阻断的（左列表行 `title`）：
 
@@ -248,7 +248,8 @@ Node 单测直接覆盖）；`pre_text.js`、`draft.js`、`canvas.js`、`api.js`
 |---|---|---|
 | 改字 | 双击字块条上的字块；或快捷键 `Enter`（选中字后就地输入） | 输入 1 个字 = 替换；输入 N>1 个字 = 把该字拆成 N 个字，时间在 `[start, end]` 内均分（不改动后续字） |
 | 改整行文本 | **右侧文本框 `#draftEditor`**：直接改 `[字幕]` / `[语音]` 行 → `#btnEditorSync` / `Ctrl+S` | 保存 = 提交：L0 语法 → 结构合并 → L1 行内 → L2 行间全过才落盘。`[语音]` 的逐字时间以文本为准，其括号是权威窗口 `win_*`；`[字幕]` 只更新 `ocr_*`，不参与校验 |
-| 插字 | 波形区竖条「添字」按钮（`#btnAddWord`）；快捷键 `Insert` | 在当前字**之前**插入一个占位字（`·`）：前字与当前字间隙 **≥50ms** → 新字**填满空隙**；间隙 **<50ms**（含贴合产生的 `前字end+1`）或行首 → 空隙连同当前字前 40% 一起给新字，当前字保留后 60% |
+| 前添字 | 波形区竖条「前添字」按钮（`#btnAddWordPrev`）；快捷键 `Insert` | 在当前字**之前**插入一个占位字（`※`；`？` 是无语音占位行/普通字，不算插字占位符）：前字与当前字间隙 **≥50ms** → 新字**填满空隙**；间隙 **<50ms**（含贴合产生的 `前字end+1`）或行首 → 空隙连同当前字前 40% 一起给新字，当前字保留后 60% |
+| 后添字 | 波形区竖条「后添字」按钮（`#btnAddWordNext`） | 在当前字**之后**插入一个占位字（`※`），是前添字的**完全镜像**：后面空隙 **≥50ms** → 新字填满空隙（前后字都不动）；空隙 **<50ms**（含贴合）或当前字是行末字 → 分走当前字**后 40%**（新字吸收那段小空隙），当前字保留前 60%；行末**不占用**窗口余量（与"前添字行首不用窗口余量"镜像） |
 | 删字 | 波形区竖条「删字」按钮（`#btnDelWord`）；快捷键 `Delete` | 删除当前字；若该行只剩这一个字，整行一起删 |
 | 拆分行 / 并入 | `Ctrl+Enter` / `Ctrl+M` / `Ctrl+Shift+M` | 暂不支持（会丢失 OCR/ASR 对照字段），按键只提示；需要改块结构请重新生成对比文件并导入 |
 | 增删块 | 文本框里加/删 `[语音]` 行（`[字幕]` 可选） | **支持**（改版方案 D6/D11）：一条 `[语音]` 行 = 一行歌词，文本语音行数可与模型行数不等；提交时按逐字文本签名做 LCS 锚定合并，锚点间剩余行按顺序配对（只改字的行保留 `kind/asr_raw_text/flags/aligned`），多出的旧行进本次会话回收站。新增行时间必须手写完整（不做顺延/均分） |

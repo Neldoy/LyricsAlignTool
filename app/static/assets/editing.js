@@ -10,6 +10,10 @@ import { refresh, scheduleRefresh, renderPanel } from './lines.js';
 
 var UNDO_LIMIT = 60;
 
+/* 插字占位符：新插入的字默认用「※」，在字块条/文本框里比「·」醒目，且真实唱词里几乎不会出现。
+ * 「？」不是插字占位符：单个「？」成行是合法的无语音占位行，多字行里的「？」就是普通字。 */
+var PLACEHOLDER_CHAR = '※';
+
 /* 字块条上正在就地编辑的字序号（-1 = 无） */
 var editingWord = -1;
 
@@ -225,32 +229,25 @@ function opReplaceWord(idx, chars) {
   return { line: S.curLine, word: idx };
 }
 
-/* 插字：在当前字之前插入占位字。
+/* 插字：在 idx 位置（该字之前）插入占位字「※」。
  * 前面空隙 ≥50ms：新字填满整个空隙；
  * 空隙 <50ms（含拖动贴合的 end+1 状态）或行首：空隙连同当前字前 40% 一起给新字，
  * 当前字保留后 60%。50ms 以下单独成字没有意义，视为紧贴。
  * 新字与当前字都至少 1ms（§4.1 连带修复）：放不下就不插。 */
 function opInsertWord(idx) {
   var l = curLine();
-  if (!l || !l.words || !l.words.length) return null;
-  idx = clamp(idx, 0, l.words.length);
+  if (!l || !l.words || !l.words[idx]) return null;
+  var cur = l.words[idx];
   var prev = idx > 0 ? l.words[idx - 1] : null;
-  var cur = l.words[idx] || null;
   var w;
-  if (cur && prev && cur.start_ms - prev.end_ms >= 50) {
-    w = { char: '·', start_ms: prev.end_ms, end_ms: cur.start_ms };
-  } else if (cur) {
+  if (prev && cur.start_ms - prev.end_ms >= 50) {
+    w = { char: PLACEHOLDER_CHAR, start_ms: prev.end_ms, end_ms: cur.start_ms };
+  } else {
     var from = prev ? prev.end_ms : cur.start_ms;
     var cut = clamp(Math.round(cur.start_ms + (cur.end_ms - cur.start_ms) * 0.4), from + 1, cur.end_ms - 2);
     if (cut < from + 1 || cut > cur.end_ms - 2) return null; /* 当前字太短，分不出两段 */
-    w = { char: '·', start_ms: from, end_ms: cut };
+    w = { char: PLACEHOLDER_CHAR, start_ms: from, end_ms: cut };
     cur.start_ms = cut + 1; /* 与相邻字至少留 1ms 贴合间隙 */
-  } else {
-    /* 行末：撑到本行窗口终点（D14）；没有余量就不插 */
-    var t = prev ? prev.end_ms : l.start_ms;
-    var we = Number(l.win_end_ms);
-    if (!(we > t)) return null;
-    w = { char: '·', start_ms: t, end_ms: we };
   }
   l.words.splice(idx, 0, w);
   return { line: S.curLine, word: idx };
@@ -270,8 +267,6 @@ function opDeleteWord(idx) {
   return { line: S.curLine, word: Math.max(0, Math.min(idx, l.words.length - 1)) };
 }
 
-var PLACEHOLDER_CHAR = '·';
-
 /* 输入 1 个字 = 替换；N>1 = 拆字；空 = 删除该字（等价于删字操作） */
 function editWordText(idx, chars) {
   if (!chars || !chars.length) {
@@ -282,10 +277,42 @@ function editWordText(idx, chars) {
   commitEdit(function () { return opReplaceWord(idx, chars); });
 }
 
+/* 前添字：在当前选中字之前插占位字（快捷键 Insert） */
 export function insertWord() {
   if (waveLocked(true)) return;
   if (S.curWord < 0) { toast('先选中一个字再插字'); return; }
   if (!commitEdit(function () { return opInsertWord(S.curWord); })) toast('无法插字（相邻字太短，分不出 1ms）');
+}
+
+/* 后添字：前添字的完全镜像（时间轴左右翻转）。
+ * 后面空隙 ≥50ms：新字填满整个空隙；
+ * 空隙 <50ms（含贴合）或行末：分走当前字后 40%（新字吸收那段小空隙），
+ * 当前字保留前 60%。50ms 以下单独成字没有意义，视为紧贴。
+ * 新字与当前字都至少 1ms：放不下就不插。行末不占用窗口余量（与"前添字行首不用窗口余量"镜像）。 */
+function opInsertWordAfter(idx) {
+  var l = curLine();
+  if (!l || !l.words || !l.words[idx]) return null;
+  var cur = l.words[idx];
+  var next = idx < l.words.length - 1 ? l.words[idx + 1] : null;
+  var w;
+  if (next && next.start_ms - cur.end_ms >= 50) {
+    w = { char: PLACEHOLDER_CHAR, start_ms: cur.end_ms, end_ms: next.start_ms };
+  } else {
+    var to = next ? next.start_ms : cur.end_ms;
+    var cut = clamp(Math.round(cur.end_ms - (cur.end_ms - cur.start_ms) * 0.4), cur.start_ms + 2, to - 1);
+    if (cut < cur.start_ms + 2 || cut > to - 1) return null; /* 当前字太短，分不出两段 */
+    w = { char: PLACEHOLDER_CHAR, start_ms: cut, end_ms: to };
+    cur.end_ms = cut - 1; /* 与相邻字至少留 1ms 贴合间隙 */
+  }
+  l.words.splice(idx + 1, 0, w);
+  return { line: S.curLine, word: idx + 1 };
+}
+
+/* 后添字按钮入口 */
+export function insertWordAfter() {
+  if (waveLocked(true)) return;
+  if (S.curWord < 0) { toast('先选中一个字再插字'); return; }
+  if (!commitEdit(function () { return opInsertWordAfter(S.curWord); })) toast('无法插字（当前字太短，分不出 1ms）');
 }
 
 export function deleteWord() {

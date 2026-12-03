@@ -198,11 +198,12 @@ export function adoptCaretLine() {
 }
 
 /* 右侧面板是字幕/语音文本框（#editorPanel / #draftEditor）。
- * 这里只刷新随选中状态联动的东西：竖条"添字/删字"可用性、脏位/角标/按钮。 */
+ * 这里只刷新随选中状态联动的东西：竖条"前/后添字、删字"可用性、脏位/角标/按钮。 */
 export function renderPanel() {
   var w = curWord();
   var hasWord = !!w;
-  if (el.btnAddWord) el.btnAddWord.disabled = !hasWord;
+  if (el.btnAddWordPrev) el.btnAddWordPrev.disabled = !hasWord;
+  if (el.btnAddWordNext) el.btnAddWordNext.disabled = !hasWord;
   if (el.btnDelWord) el.btnDelWord.disabled = !hasWord;
   /* 本行波形：按当前句（S.curLine）展开，不要求选中字。 */
   if (el.btnZoomLine) {

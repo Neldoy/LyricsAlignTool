@@ -599,7 +599,7 @@ button, input, select, textarea {
   overflow: hidden;
 }
 
-/* 波形区顶部悬浮工具条（12-02）：左侧音轨+三个视图按钮，右侧保存。
+/* 波形区顶部悬浮工具条（12-02）：左侧音轨+视图/前添字/后添字/删字，右侧保存。
  * 落在标尺（18px）下方的空白带里，不遮刻度；空白处 pointer-events 穿透到画布。 */
 .wave-tools {
   position: absolute;

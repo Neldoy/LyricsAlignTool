@@ -26,7 +26,7 @@ import { WordBar } from './word-bar.js';
 import { $ } from './util.js';
 import { setStatus, toast } from './status.js';
 import { renderPanel, zoomToLine, bindLineList } from './lines.js';
-import { insertWord, deleteWord, bindWordEditor } from './editing.js';
+import { insertWord, insertWordAfter, deleteWord, bindWordEditor } from './editing.js';
 import { bindEditor } from './editor.js';
 import { togglePlay, setLoopChip, switchTrack, saveAll, flushZones, tryCommitForZone, applyRate, bindMedia, loop } from './playback.js';
 import { applyRoute, goHome, cleanLocalPath, onStartVideoInput, startImport, loadProjects, exportQrc } from './project.js';
@@ -44,7 +44,7 @@ function cacheEls() {
     'waveWrap', 'waveCanvas', 'wordWrap', 'wordCanvas',
     'lineList', 'lineCount',
     'waveScroll', 'waveScrollThumb',
-    'btnSync', 'btnAddWord', 'btnDelWord',
+    'btnSync', 'btnAddWordPrev', 'btnAddWordNext', 'btnDelWord',
     'editorPanel', 'editorState', 'btnEditorSync', 'lintSummary', 'lintPop', 'lintPopList',
     'draftEditor', 'draftLint',
     'draftWrap', 'draftHl', 'draftMirror', 'draftCaret',
@@ -88,13 +88,14 @@ function bindToolbar() {
 }
 
 /* 波形区右端竖排按钮条（方案 D12）：#btnSync / #btnEditorSync 都走 saveAll；
- * #btnAddWord/#btnDelWord = 现有 opInsertWord/opDeleteWord，作用于当前选中字，无选中时禁用。 */
+ * #btnAddWordPrev/#btnAddWordNext = 在当前字前/后插入占位字，无选中时禁用。 */
 function bindWaveTools() {
   el.btnSync.addEventListener('click', function () { saveAll(); });
   if (el.btnEditorSync) {
     el.btnEditorSync.addEventListener('click', function () { saveAll(); });
   }
-  el.btnAddWord.addEventListener('click', insertWord);
+  el.btnAddWordPrev.addEventListener('click', insertWord);
+  el.btnAddWordNext.addEventListener('click', insertWordAfter);
   el.btnDelWord.addEventListener('click', deleteWord);
 }
 

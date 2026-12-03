@@ -15,8 +15,8 @@ import lyrics_format
 import storage
 from common import read_json_doc  # noqa: F401  （再导出）
 
-PLACEHOLDER_CHAR = "？"                                # 预处理合成的占位字（不是 ASR 文本）
-DOT_PLACEHOLDER = "·"                                  # 编辑器插字占位符（导出前必须拦）
+PLACEHOLDER_CHAR = "？"                                # 无语音占位行（不是插字占位符）
+INSERT_PLACEHOLDER = "※"                              # 编辑器插字占位符（导出前必须拦）
 
 
 # ---------------------------------------------------------------- 规范化 / 读写
@@ -142,8 +142,9 @@ def validate_v2_doc(doc: dict) -> list:
             prev = None
             continue
         for k, w in enumerate(words):
-            if str(w.get("char") or "") == DOT_PLACEHOLDER:
-                warnings.append(f"第 {no} 块第 {k + 1} 字还是插字占位符「·」，先改成真正的字")
+            # 「※」是编辑器插字占位符，任何位置都拦；「？」是无语音占位行/普通字，不在此列
+            if str(w.get("char") or "") == INSERT_PLACEHOLDER:
+                warnings.append(f"第 {no} 块第 {k + 1} 字还是插字占位符「※」，先改成真正的字")
 
         win_s, win_e = _line_window(ln)
         first, last = words[0], words[-1]

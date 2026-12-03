@@ -325,7 +325,7 @@ function triggerExport() {
 export function exportQrc() {
   if (!S.project) return;
   /* /lyrics/export 读磁盘 _qrc.txt。有未保存修改时先保存，保存成功（且期间没有新修改）才下载；
-   * 然后无条件跑一次只读体检（含干净工程，防磁盘历史脏数据 / 残留「·」占位），有问题阻止下载。
+   * 然后无条件跑一次只读体检（含干净工程，防磁盘历史脏数据 / 残留「※」占位），有问题阻止下载。
    * 下载名仍由 Content-Disposition 决定（方案 §3.3）。 */
   var health = function () {
     var issues = checkModel(S.lines);

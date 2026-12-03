@@ -7,7 +7,7 @@
 //   用 ffmpeg 生成 20s / 640x360 / 4 条音轨的测试视频（缓存在系统临时目录），
 //   起一个空数据目录的临时后端和无头 Chrome，通过 CDP 走完整流程：
 //   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 复制块被拦/修对/重载
-//   -> 快捷键 -> 切轨 -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 87 项断言。
+//   -> 快捷键 -> 切轨 -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 96 项断言。
 //
 // 选项:
 //   --repo <path>   仓库根目录（默认：本脚本所在目录的上一级）
@@ -810,6 +810,135 @@ async function main() {
     const k2 = await evaluate(`__editState()`);
     check('Ctrl+Z 撤销添字', k2.words === k0.words, `${k1.words} -> ${k2.words}`);
     check('撤销栈已减少', k2.undo < k1.undo, `${k1.undo} -> ${k2.undo}`);
+
+    // ---------- 前/后添字按钮：默认占位符 = 「※」 ----------
+    const addPrev = await evaluate(`(() => {
+      const lines = __lyricsState();
+      let li = lines.findIndex(l => l.words && l.words.length >= 2);
+      if (li < 0) li = 0;
+      const st = __editState();
+      if (!(st.line === li && st.word === 0)) __barClickWord(li, 0);
+      const btn = document.getElementById('btnAddWordPrev');
+      const before = __lyricsState()[li].words.map(w => w.char);
+      /* 先补 mousedown（真实点击会先派发），清掉可能残留的"吞点击"标记 */
+      btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      btn.click();
+      const ws = __lyricsState()[li].words;
+      return { li, enabled: !btn.disabled, before, chars: ws.map(w => w.char), sel: __editState() };
+    })()`);
+    check('前添字按钮可用', addPrev.enabled === true, JSON.stringify(addPrev));
+    check('前添字：字数 +1 且插入「※」',
+      addPrev.chars.length === addPrev.before.length + 1 && addPrev.chars[0] === '※', JSON.stringify(addPrev));
+    check('前添字后选中新字', addPrev.sel.line === addPrev.li && addPrev.sel.word === 0, JSON.stringify(addPrev.sel));
+    await press('z', 'KeyZ', { ctrlKey: true });
+    await sleep(250);
+
+    /* 后添字·有空隙（gap≥50）：新字填满空隙，当前字与后字时间都不动。
+     * 导入预处理会把句内空隙压到 1ms，先用 Shift+; 把首字尾巴提前 3×50ms 造出空隙。 */
+    const gapSetup = await evaluate(`(() => {
+      const lines = __lyricsState();
+      const li = lines.findIndex(l => l.words && l.words.length >= 2);
+      const st = __editState();
+      if (!(st.line === li && st.word === 0)) __barClickWord(li, 0);
+      return { li };
+    })()`);
+    for (let i = 0; i < 3; i++) { await press(';', 'Semicolon', { shiftKey: true }); await sleep(120); }
+    const addNext = await evaluate(`(() => {
+      const li = ${gapSetup.li};
+      const st = __editState();
+      if (!(st.line === li && st.word === 0)) __barClickWord(li, 0);
+      const btn = document.getElementById('btnAddWordNext');
+      const before = JSON.parse(JSON.stringify(__lyricsState()[li].words));
+      const gap = before[1].start_ms - before[0].end_ms;
+      if (gap < 50) return { error: '造空隙失败 gap=' + gap };
+      btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      btn.click();
+      const after = JSON.parse(JSON.stringify(__lyricsState()[li].words));
+      return { li, wi: 0, gap, enabled: !btn.disabled, before, after, sel: __editState() };
+    })()`);
+    check('后添字按钮可用', addNext.enabled === true, JSON.stringify(addNext).slice(0, 400));
+    check('后添字（有空隙）：新字填满空隙，前后字时间不动',
+      !addNext.error && addNext.after.length === addNext.before.length + 1 &&
+      addNext.after[addNext.wi + 1].char === '※' &&
+      addNext.after[addNext.wi].start_ms === addNext.before[addNext.wi].start_ms &&
+      addNext.after[addNext.wi].end_ms === addNext.before[addNext.wi].end_ms &&
+      addNext.after[addNext.wi + 1].start_ms === addNext.before[addNext.wi].end_ms &&
+      addNext.after[addNext.wi + 1].end_ms === addNext.before[addNext.wi + 1].start_ms &&
+      addNext.after[addNext.wi + 2].start_ms === addNext.before[addNext.wi + 1].start_ms &&
+      addNext.after[addNext.wi + 2].end_ms === addNext.before[addNext.wi + 1].end_ms,
+      JSON.stringify(addNext).slice(0, 600));
+    check('后添字后选中新字', addNext.sel.line === addNext.li && addNext.sel.word === addNext.wi + 1, JSON.stringify(addNext.sel));
+    /* 撤销插入 + 3 次字尾微调，回到原模型 */
+    for (let i = 0; i < 4; i++) { await press('z', 'KeyZ', { ctrlKey: true }); await sleep(120); }
+
+    /* 后添字·紧贴（gap<50）：分当前字后 40%（镜像前添字），后字完全不动 */
+    const addTight = await evaluate(`(() => {
+      const lines = __lyricsState();
+      let li = -1, wi = -1;
+      for (let i = 0; i < lines.length && li < 0; i++) {
+        const ws = lines[i].words || [];
+        for (let k = 0; k + 1 < ws.length; k++) {
+          if (ws[k + 1].start_ms - ws[k].end_ms < 50 && ws[k].end_ms - ws[k].start_ms >= 3) { li = i; wi = k; break; }
+        }
+      }
+      if (li < 0) return { error: '找不到紧贴的字对' };
+      const st = __editState();
+      if (!(st.line === li && st.word === wi)) __barClickWord(li, wi);
+      const btn = document.getElementById('btnAddWordNext');
+      const before = JSON.parse(JSON.stringify(__lyricsState()[li].words));
+      btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      btn.click();
+      const after = JSON.parse(JSON.stringify(__lyricsState()[li].words));
+      return { li, wi, before, after, sel: __editState() };
+    })()`);
+    check('后添字（紧贴）：分当前字后 40%，后字时间不动',
+      !addTight.error && addTight.after.length === addTight.before.length + 1 &&
+      addTight.after[addTight.wi + 1].char === '※' &&
+      addTight.after[addTight.wi].start_ms === addTight.before[addTight.wi].start_ms &&
+      addTight.after[addTight.wi].end_ms < addTight.before[addTight.wi].end_ms &&
+      addTight.after[addTight.wi].end_ms + 1 === addTight.after[addTight.wi + 1].start_ms &&
+      addTight.after[addTight.wi + 1].end_ms === addTight.before[addTight.wi + 1].start_ms &&
+      addTight.after[addTight.wi + 2].start_ms === addTight.before[addTight.wi + 1].start_ms &&
+      addTight.after[addTight.wi + 2].end_ms === addTight.before[addTight.wi + 1].end_ms,
+      JSON.stringify(addTight).slice(0, 600));
+    await press('z', 'KeyZ', { ctrlKey: true });
+    await sleep(250);
+
+    /* 行末后添字：分走末字后 40%，不占窗口余量（前添字行首不用窗口余量的镜像） */
+    const addTail = await evaluate(`(() => {
+      const lines = __lyricsState();
+      let li = lines.findIndex(l => l.words && l.words.length >= 2);
+      if (li < 0) li = 0;
+      const last = __lyricsState()[li].words.length - 1;
+      const st = __editState();
+      if (!(st.line === li && st.word === last)) __barClickWord(li, last);
+      const btn = document.getElementById('btnAddWordNext');
+      const lineBefore = __lyricsState()[li];
+      const before = JSON.parse(JSON.stringify(lineBefore.words));
+      btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      btn.click();
+      const lineAfter = __lyricsState()[li];
+      return {
+        li, last, lineEndBefore: lineBefore.end_ms, lineEndAfter: lineAfter.end_ms,
+        winEndBefore: lineBefore.win_end_ms, winEndAfter: lineAfter.win_end_ms,
+        before, after: JSON.parse(JSON.stringify(lineAfter.words)), sel: __editState()
+      };
+    })()`);
+    check('行末后添字：分末字后 40%，行/窗口终点不变',
+      addTail.after.length === addTail.before.length + 1 &&
+      addTail.after[addTail.last + 1].char === '※' &&
+      addTail.after[addTail.last].start_ms === addTail.before[addTail.last].start_ms &&
+      addTail.after[addTail.last].end_ms + 1 === addTail.after[addTail.last + 1].start_ms &&
+      addTail.after[addTail.last + 1].end_ms === addTail.before[addTail.last].end_ms &&
+      addTail.lineEndAfter === addTail.lineEndBefore &&
+      addTail.winEndAfter === addTail.winEndBefore,
+      JSON.stringify(addTail).slice(0, 600));
+    check('行末后添字后选中新字',
+      addTail.sel.line === addTail.li && addTail.sel.word === addTail.last + 1, JSON.stringify(addTail.sel));
+    await press('z', 'KeyZ', { ctrlKey: true });
+    await sleep(250);
+    /* 恢复后续用例的前提：当前选中 = 第 0 行第 0 字 */
+    await evaluate(`(() => { const st = __editState(); if (!(st.line === 0 && st.word === 0)) __barClickWord(0, 0); })()`);
 
     /* 改字入口不能输入 ASCII 括号：QRC 用 `字(start,dur)` 分隔，括号会破坏导出/回解析 */
     const parenBefore = await evaluate(`(() => {

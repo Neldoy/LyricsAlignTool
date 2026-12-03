@@ -8,7 +8,7 @@
 
 import { lineWindow } from './pre_text.js';
 
-var PLACEHOLDER_MARK = '·';
+var PLACEHOLDER_MARK = '※';          /* 插字占位符（任何位置都拦；「？」是无语音占位行/普通字） */
 
 /* 解析出来的块（parsePreText）→ 校验用的最小行结构 */
 export function blocksToLines(blocks) {
@@ -129,14 +129,15 @@ export function issueWhere(issue) {
   return lo === hi ? '第 ' + lo + ' 块' : '第 ' + lo + '–' + hi + ' 块';
 }
 
-/* 导出体检：在 L1/L2 之上再拦插字占位符「·」（HANDOVER §6.2：导出前必须拦截） */
+/* 导出体检：在 L1/L2 之上再拦插字占位符「※」（HANDOVER §6.2：导出前必须拦截）。
+ * 「？」是无语音占位行/普通字，不当作插字占位符。 */
 export function checkModel(lines) {
   var out = [];
   for (var i = 0; i < lines.length; i++) {
     var w = (lines[i] && lines[i].words) || [];
     for (var k = 0; k < w.length; k++) {
       if (w[k].char === PLACEHOLDER_MARK) {
-        out.push({ code: 'DOT', block: i + 1, blocks: [i + 1], message: '第 ' + (i + 1) + ' 块第 ' + (k + 1) + ' 字还是插字占位符「·」，先改成真正的字' });
+        out.push({ code: 'DOT', block: i + 1, blocks: [i + 1], message: '第 ' + (i + 1) + ' 块第 ' + (k + 1) + ' 字还是插字占位符「※」，先改成真正的字' });
       }
     }
   }

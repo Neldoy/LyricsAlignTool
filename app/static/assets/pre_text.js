@@ -12,7 +12,7 @@
 var PRE_WORD_RE = /([^()]*)\((\d+),(\d+)\)/g;
 var TAG_RE = /^\[(字幕|语音)\]\s*(.*)$/;
 var BRACKET_RE = /^\[(\d+),(\d+)\](.*)$/;
-var PLACEHOLDER_MARK = '·';
+var PLACEHOLDER_MARK = '※';          /* 插字占位符（任何位置都拦；「？」是无语音占位行/普通字） */
 export var L0_MAX_ERRORS = 5;
 
 function r0(v) { return Math.round(Number(v) || 0); }
@@ -155,10 +155,11 @@ export function parsePreText(text) {
     var dot = -1;
     for (var wi = 0; wi < words.length; wi++) {
       textOut += words[wi].char;
+      /* 「※」是插字占位符，任何位置都拦；「？」是普通字/无语音占位行，不拦 */
       if (dot < 0 && words[wi].char === PLACEHOLDER_MARK) dot = wi;
     }
     if (dot >= 0) {
-      err(no, '第 ' + no + ' 块第 ' + (dot + 1) + ' 字是插字占位符「' + PLACEHOLDER_MARK + '」，先改成真正的字');
+      err(no, '第 ' + no + ' 块第 ' + (dot + 1) + ' 字是插字占位符「' + words[dot].char + '」，先改成真正的字');
       pending = null;
       continue;
     }

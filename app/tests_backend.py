@@ -213,8 +213,13 @@ def test_validate_v2() -> None:
     check("零窗口行仍参与 L2（与前端一致）",
           any("行时长为 0ms" in w for w in zero_win) and any("第 2 块与第 1 块" in w for w in zero_win),
           str(zero_win))
-    dot = warnings([line([("甲", 0, 100), ("·", 100, 200)], (0, 200))])
-    check("插字占位符「·」-> 报警", len(dot) == 1 and "插字占位符" in dot[0], str(dot))
+    qmark = warnings([line([("甲", 0, 100), ("※", 100, 200)], (0, 200))])
+    check("插字占位符「※」-> 报警",
+          len(qmark) == 1 and "插字占位符「※」" in qmark[0], str(qmark))
+    real_q = warnings([line([("甲", 0, 100), ("？", 100, 200)], (0, 200))])
+    check("真实「？」按普通字，不报警", real_q == [], str(real_q))
+    single_q = warnings([line([("？", 0, 200)], (0, 200))])
+    check("单个「？」无语音占位行 -> 不报警", single_q == [], str(single_q))
     nowords = warnings([{"start_ms": 0, "end_ms": 1000, "words": []}])
     check("无字行 -> 报警", len(nowords) == 1 and "没有任何字" in nowords[0], str(nowords))
     check("空文档 -> 报警", warnings([]) == ["文档里没有任何歌词行"], str(warnings([])))

@@ -17,7 +17,7 @@
 `docs/改版方案-编辑区提交与行时间校验.md`（已复核成立；实施时另补 4 点：D16 的
 `stopPropagation` 拦不住 `#lineList` click / `#waveScroll` 同元素监听 → 加
 `stopImmediatePropagation` + click 捕获；`wave-view.js` 边界拖拽也要过锁；波形路径
-`win_*` 重算必须放在 L1 **之前**；`·` 占位只在文本路径 L0 拦、波形路径靠导出体检拦）。
+`win_*` 重算必须放在 L1 **之前**；`※` 占位只在文本路径 L0 拦、波形路径靠导出体检拦）。
 
 | 项 | 结果 |
 |---|---|
@@ -25,9 +25,9 @@
 | P2 L1/L2 `checks.js` + 提交管线 `commitText → saveAll` + 锁定守卫 + 切区失败作废点击 + 脏期联动门 + `#draftLint` + 行号槽红点 + 草稿暂存 `draft.js` + 还原 + 连带修复（最小 1ms、D17 加载丢弃无字行、导入体检） | ✅ 浏览器冒烟通过 |
 | 后端 `_line_ext` 加 `win_start_ms/win_end_ms`、`validate_v2_doc`、save 响应 `warnings`（只报警不阻断） | ✅ |
 | 单测 `frontend_unit_tests.mjs` | ✅ 129 项（含 text_sync / checks / §8.2 故障注入） |
-| 冒烟 `frontend_smoke.mjs` | ✅ 87 项（改 `[语音]` 块数口径 + 复制块→被拦（磁盘未写）→修对→重载场景） |
+| 冒烟 `frontend_smoke.mjs` | ✅ 96 项（改 `[语音]` 块数口径 + 复制块→被拦（磁盘未写）→修对→重载场景） |
 | 文档 DESIGN §1.2/§3.1/§4.3/§4.5/§4.9、HANDOVER §3/§8.1 | ✅ |
-| 全量 `run_tests.py` + 子智能体独立复核 | ✅ 188/11/18/87/129 全绿 |
+| 全量 `run_tests.py` + 子智能体独立复核 | ✅ 190/11/18/96/129 全绿 |
 
 **使用反馈补充（12-03 傍晚）**：右上角新增 `#lintSummary` / `#lintPop` / `#lintPopList`，
 预检和提交被拦都直接写出「第 N 块 · 问题类型」（语法错误 / 字块重叠 / 行时间重叠·倒挂 /
@@ -73,7 +73,7 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 
 结果：前端 **19 个 ES 模块**（入口 `main.js`，模块地图见 §3；这是**当时的快照**，当前为 22 个）；
 后端收敛为 `common` / `storage` / `lyrics_doc`（`server.py` 只留路由与导入编排）；测试统一入口
-`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 188/11/18/87/129）。
+`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 190/11/18/96/129）。
 更早的 `8c3ea1b` 已先把 `main.js` 拆成 14 个职责单一脚本，本节 9 个提交从 ESM 化起算。
 
 ### 2026-12-02 晚：OCR/ASR 预处理 + 单文本框编辑器（历史）
@@ -194,10 +194,10 @@ run.bat                                                          # 浏览器自�
 | `app/audio.py` | ffmpeg 抽轨（`.cache/aN.m4a`）、容器探测（解析 `ffmpeg -i` 日志，**不用 ffprobe**）、PCM→peaks（频谱已删） | 276 行 |
 | `app/common.py` | 通用 I/O：整数规整、ISO 时间戳、JSON 原子读写（`atomic_write` / `read_json_doc`） | 48 行 |
 | `app/storage.py` | 项目与路径：目录约定、路径穿越校验（realpath 前缀）、文件查找、项目扫描与删除 | 198 行 |
-| `app/lyrics_doc.py` | lyrics.json v2 文档：normalize（含 `win_*` 保留）、原子写、交付 QRC 生成/命名、`save_preprocessed`、`validate_v2_doc`（只报警）、导出 | 328 行 |
+| `app/lyrics_doc.py` | lyrics.json v2 文档：normalize（含 `win_*` 保留）、原子写、交付 QRC 生成/命名、`save_preprocessed`、`validate_v2_doc`（只报警）、导出 | 329 行 |
 | `app/lyrics_preprocess.py` | OCR 分句 + ASR token 落位 + `？` 占位/孤儿 + aligned 替换 + 行内一键匹配（纯函数、无 I/O） | 354 行 |
 | `app/lyrics_format.py` | QRC 壳与序列化，导出字节口径唯一来源（已清掉豆包链路残留） | 77 行 |
-| `app/tests_backend.py` | 后端自测 188 项断言 | 805 行 |
+| `app/tests_backend.py` | 后端自测 190 项断言 | 810 行 |
 | `app/tests_preprocess.py` | 预处理单测 11 项（3 个真实夹具 + 合成边界） | 380 行 |
 | `app/tests_audio.py` | 音频纯函数单测 18 项（不调 ffmpeg） | 164 行 |
 
@@ -205,19 +205,19 @@ run.bat                                                          # 浏览器自�
 
 | 文件 | 职责 | 规模 |
 |---|---|---|
-| `app/static/assets/main.js` | 薄入口：缓存 DOM、构造 `WaveView`/`WordBar`、绑定工具栏/滚动条/编辑器/区切换、启动与路由 | 194 行 |
+| `app/static/assets/main.js` | 薄入口：缓存 DOM、构造 `WaveView`/`WordBar`、绑定工具栏/滚动条/编辑器/区切换、启动与路由 | 195 行 |
 | `app/static/assets/state.js` | 全局应用状态 `S`（含 `precheck/commitIssues/lineBin`）、DOM 引用 `el`、共享视图 `rt.view` / `rt.bar` | 40 行 |
 | `app/static/assets/util.js` | `$` / `clamp` / `two` / 时间格式化；`pausePlayback`（编辑即暂停） | 42 行 |
 | `app/static/assets/status.js` | toast、状态角标、脏位 UI、波形区锁定（`waveLocked`）、`#draftLint` 文案、右上角问题摘要/浮层 | 186 行 |
 | `app/static/assets/model.js` | 歌词模型工具：行规范化/重拼、质量检查、快照、文档构造 | 199 行 |
 | `app/static/assets/viewport.js` | 横向滚动条：滑块几何、拖动与滚轮交互 | 80 行 |
 | `app/static/assets/editor.js` | 单文本框编辑器：raw 文本生成、`commitText`（L0→合并→L1/L2）、切行预检、行号槽、草稿暂存、问题浮层交互、绑定 | 551 行 |
-| `app/static/assets/pre_text.js` | 预处理文本纯 codec：`buildPreText` / `parsePreText`（按 `[语音]` 行配对、L0 收集式、多字 token）/ `preBlockMeta`（无 DOM） | 228 行 |
+| `app/static/assets/pre_text.js` | 预处理文本纯 codec：`buildPreText` / `parsePreText`（按 `[语音]` 行配对、L0 收集式、多字 token）/ `preBlockMeta`（无 DOM） | 229 行 |
 | `app/static/assets/text_sync.js` | 结构合并：逐字签名 LCS 锚定 + 段内配对 + 回收站（无 DOM） | 152 行 |
-| `app/static/assets/checks.js` | L1 行内 / L2 行间校验、导出体检（`·` 占位）、问题分类/位置文案（无 DOM） | 145 行 |
+| `app/static/assets/checks.js` | L1 行内 / L2 行间校验、导出体检（`※` 占位）、问题分类/位置文案（无 DOM） | 146 行 |
 | `app/static/assets/draft.js` | 编辑器草稿暂存（localStorage，按工程 id） | 29 行 |
-| `app/static/assets/lines.js` | 行列表渲染、当前行/选字状态、三向联动、脏期联动门 | 288 行 |
-| `app/static/assets/editing.js` | 撤销栈 + 时间/文本编辑 + 字块条就地改字（`commitEdit`，锁定期全拦；行区间变了就 `syncLineWindow` 立即同步 D14 窗口） | 380 行 |
+| `app/static/assets/lines.js` | 行列表渲染、当前行/选字状态、三向联动、脏期联动门 | 289 行 |
+| `app/static/assets/editing.js` | 撤销栈 + 时间/文本编辑 + 字块条就地改字（`commitEdit`，锁定期全拦；行区间变了就 `syncLineWindow` 立即同步 D14 窗口） | 407 行 |
 | `app/static/assets/playback.js` | 播放控制、切轨、波形数据加载、歌词加载与 `saveAll`（唯一提交入口，按工程去重） | 554 行 |
 | `app/static/assets/project.js` | 工程切换、启动页列表、`#/p/` 路由、导入与导出（导出前体检） | 345 行 |
 | `app/static/assets/api.js` | 后端 HTTP 接口封装（`Api`，原生 fetch） | 80 行 |
@@ -232,11 +232,11 @@ run.bat                                                          # 浏览器自�
 
 | 文件 | 职责 | 规模 |
 |---|---|---|
-| `app/static/index.html` | 单页结构，只加载一个模块入口 | 133 行 |
+| `app/static/index.html` | 单页结构，只加载一个模块入口 | 134 行 |
 | `app/static/assets/app.css` | 浅色主题与布局（含 `#draftLint`、行号槽红点、右上角问题摘要/浮层） | 877 行 |
-| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，87 项；需要 Node 22+/Chrome/ffmpeg） | 942 行 |
-| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（129 项，无需浏览器） | 1560 行 |
-| `scripts/run_tests.py` | 统一测试入口（5 步：188/11/18/87/129；`--backend-only` 只跑 Python） | 158 行 |
+| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，96 项；需要 Node 22+/Chrome/ffmpeg） | 1071 行 |
+| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（129 项，无需浏览器） | 1571 行 |
+| `scripts/run_tests.py` | 统一测试入口（5 步：190/11/18/96/129；`--backend-only` 只跑 Python） | 158 行 |
 | `scripts/setup_env.ps1` | 一条命令还原运行时 | 98 行 |
 | `package.json` | `{"private":true,"type":"module"}`，让 `.js` 按 ESM 解析 | — |
 | `docs/DESIGN.md` | **接口契约 + 交互规格**。改功能前先读，改完同步更新 | — |
@@ -327,27 +327,27 @@ POST /api/projects/import
 
 **打轴**：开关式选中——字块条点字块选中（再点/`Esc` 取消）；波形点击（左右键）只移播放头、**永不改字**；**只有选中字的边界可拖**；起止用拖动/键盘（数字输入面板已随"当前字"面板删除）。
 
-**编辑**：改字（字块双击/`Enter`）、添字/删字（竖条按钮 + `Insert`/`Delete`）、**`[字幕]/[语音]` 单文本框编辑**（含增删行、三向联动、切行预检、草稿暂存）、撤销/重做（≥60 步，仅波形区）。拆行/并行已不支持（只提示），一键匹配并入预处理。
+**编辑**：改字（字块双击/`Enter`）、前添字/后添字/删字（竖条按钮 + `Insert`（前添字）/`Delete`；新插入的占位字默认 `※`）、**`[字幕]/[语音]` 单文本框编辑**（含增删行、三向联动、切行预检、草稿暂存）、撤销/重做（≥60 步，仅波形区）。拆行/并行已不支持（只提示），一键匹配并入预处理。
 
 **持久化**：`lyrics.json` + 交付 QRC 双写。保存 = 提交：L0 语法 → 结构合并 → L1 行内 →
 L2 行间全过才落盘；文本语音行数**可与模型行数不等**（一条 `[语音]` 行 = 一行歌词）。空模型
 拒绝提交。提交前波形区锁定；失败时 `#draftLint` 常驻第一条问题并可定位。不再有初稿 txt 绑定、
 `.backup` 或外部文件轮询。
 
-**质量检查**：**阻断保存**的是 L0（语法/`·` 占位）、L1（行窗口正时长、首末字在窗口内、
+**质量检查**：**阻断保存**的是 L0（语法/`※` 占位）、L1（行窗口正时长、首末字在窗口内、
 每字正时长、相邻字不交叉）、L2（相邻行 `a.end > b.start`，文本顺序不排序）；只提示不阻断的
-是行时长 <500ms 与时间越出整片 `[0, duration_ms]`（左列表 `title`）。纯波形路径的 `·` 占位
+是行时长 <500ms 与时间越出整片 `[0, duration_ms]`（左列表 `title`）。纯波形路径的 `※` 占位
 保存时会成功、由后端 warnings 与导出前体检兜住（文本路径由 L0 直接拦）。
 
 **导出**：无语音占位行（`？`）在生成 QRC 时由后端过滤；有未保存修改先 `saveAll()`，然后
-**无条件**跑一次只读体检（含干净工程，拦 `·`/L1/L2），有问题阻止下载。
+**无条件**跑一次只读体检（含干净工程，拦 `※` 插字占位符/L1/L2），有问题阻止下载。
 
 **快捷键**：空格播放、`Tab`/`Shift+Tab` 走字、`←→`（Shift ×5）、`[ ]` 字头 ±10、`; '` 字尾 ±10、`I`/`O` 取播放头、`S` 播行、`Q/W/E/D` 试听五连、`Ctrl+S` 提交保存（不跳行）、`Ctrl+Z/Y`（文本框内为原生撤销）、`F` 适配、`↑↓` 换行、`Z` 缩放到当前行（不要求选中字）、`Enter` 改字、`Insert`/`Delete`、`Ctrl+Enter` 拆行、`Ctrl+M` / `Ctrl+Shift+M` 并行。文本未提交时改模型的键全部失效（波形区锁定）。
 
 ## 6. 改代码必须遵守的约定
 
 1. **时间一律毫秒，一律 start/end**（不存 duration）；行 `end_ms` = 末字 `end_ms`，保存时重算。
-2. **空字符串字会被后端 `normalize()` 丢掉**，所以插字用占位符 `·`，导出前必须拦截。
+2. **空字符串字会被后端 `normalize()` 丢掉**，所以插字用占位符 `※`，导出前必须拦截。
 3. **导出与写回都只能走 `lyrics_format.lyrics_to_qrc`**，别就地拼字符串——字节口径要和流水线一致（有测试断言）。
 4. **视图映射只有一份**：`wave-view.js` 的 `WaveView.viewStartMs / pxPerMs`。字块条、滚动条、命中测试都必须向它取值，**任何地方不得自己再算一遍 scale**。
 5. **所有波形区文本/时间编辑走 `editing.js` 的 `commitEdit()`**，否则撤销栈会漏。D17 后模型里不存在"有文本、无字"的行，`commitEdit` 清理所有 `words` 为空的残留行。
@@ -446,7 +446,7 @@ L2 行间全过才落盘；文本语音行数**可与模型行数不等**（一�
 **统一入口（优先用这个）**：
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 5 步：188/11/18/87/129
+workenv\python.exe scripts\run_tests.py        # 5 步：190/11/18/96/129
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
@@ -461,7 +461,7 @@ node --test scripts\frontend_unit_tests.mjs
   `state.js`）与 `editor.js` 的 `commitText`（用 `el.draftEditor` 桩），不需要浏览器。
 
 **后端（单独跑）**：`workenv\python.exe app\tests_preprocess.py` → 期望 `11 tests OK`；
-`workenv\python.exe app\tests_backend.py` → 期望 `188 项通过，0 项失败`（个别用例需 `data/e2e` 素材，缺失时 SKIP）；
+`workenv\python.exe app\tests_backend.py` → 期望 `190 项通过，0 项失败`（个别用例需 `data/e2e` 素材，缺失时 SKIP）；
 `workenv\python.exe app\tests_audio.py` → 期望 `18 tests OK`（不调 ffmpeg）。
 接口手测清单见 `DESIGN.md §2`，重点看 `audio?track=N` 是否 **206 + Content-Range**、`peaks` 点数是否 ≤8000、以及 `spectrum` **应当 404**（该端点 12-02 已删，有断言守着）。
 

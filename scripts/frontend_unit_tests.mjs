@@ -463,11 +463,18 @@ describe('parsePreText', () => {
     assert.match(parsed2.errors[0].message, /无时间的字符：甲\(\)/);
   });
 
-  test('插字占位符「·」阻断（L0）', () => {
-    const parsed = parsePreText('[语音] [0,10]甲(0,5)·(5,5)');
-    assert.equal(parsed.errors.length, 1);
-    assert.match(parsed.errors[0].message, /插字占位符/);
-    assert.equal(parsed.blocks.length, 0);
+  test('插字占位符「※」阻断（L0），「？」按普通字放行', () => {
+    const bad = parsePreText('[语音] [0,10]甲(0,5)※(5,5)');
+    assert.equal(bad.errors.length, 1);
+    assert.match(bad.errors[0].message, /插字占位符「※」/);
+    assert.equal(bad.blocks.length, 0);
+    /* 「？」不是插字占位符：多字行里是普通字，单个成行是无语音占位行 */
+    const q = parsePreText('[语音] [0,1000]甲(0,500)？(500,500)');
+    assert.equal(q.errors.length, 0);
+    assert.equal(q.blocks.length, 1);
+    const ph = parsePreText('[语音] [0,1000]？(0,1000)');
+    assert.equal(ph.errors.length, 0);
+    assert.equal(ph.blocks.length, 1);
   });
 
   test('空行只是排版，不要求块内恰好两行', () => {
@@ -1227,13 +1234,17 @@ describe('checks：checkLines / checkModel', () => {
     assert.ok(issues.some((i) => i.code === 'L2'));
   });
 
-  test('checkModel 拦插字占位符「·」，并带 L1/L2', () => {
+  test('checkModel 拦插字占位符「※」，并带 L1/L2；「？」放行', () => {
     const issues = checkModel([
-      mkModel('甲·', 0, 1000)
+      mkModel('甲※', 0, 1000)
     ]);
     assert.equal(issues.length, 1);
     assert.equal(issues[0].code, 'DOT');
-    assert.match(issues[0].message, /插字占位符/);
+    assert.match(issues[0].message, /插字占位符「※」/);
+    const q = checkModel([mkModel('甲？', 0, 1000)]);
+    assert.equal(q.length, 0);
+    const ph = checkModel([mkModel('？', 0, 1000)]);
+    assert.equal(ph.length, 0);
   });
 });
 
@@ -1449,11 +1460,11 @@ describe('commitText：L0 / 合并 / L1 / L2 串联', () => {
     assert.deepEqual(l2[0].blocks, [1, 2]);
   });
 
-  test('文本里出现插字占位符「·」：L0 拦', () => {
-    const r = commitWith('[语音] [0,1000]甲(0,500)·(500,500)', []);
+  test('文本里出现插字占位符「※」：L0 拦', () => {
+    const r = commitWith('[语音] [0,1000]甲(0,500)※(500,500)', []);
     assert.equal(r.ok, false);
     assert.equal(r.stage, 'L0');
-    assert.match(r.issues[0].message, /插字占位符/);
+    assert.match(r.issues[0].message, /插字占位符「※」/);
   });
 
   test('文本不脏：原样使用模型，不重写未编辑行的宽窗口', () => {
