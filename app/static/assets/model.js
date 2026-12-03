@@ -40,14 +40,10 @@ export function normLine(raw) {
     for (var j = 0; j < words.length; j++) buf += words[j].char;
     text = buf;
   }
-  /* v2 行：行 start 以文档的 start_ms 为准（raw 文本框 [语音] 括号 start），
-   * 行 end 取末字 end。 */
+  /* v2 行：行 start 取首字 start、行 end 取末字 end（不变量：括号 start 只是
+   * 展示值，手改文本/括号后一律以首字为准）。 */
   var start = words.length ? words[0].start_ms : Math.round(Number(raw && raw.start_ms) || 0);
-  var end = words.length ? words[0].end_ms : Math.round(Number(raw && raw.end_ms) || 0);
-  if (words.length) {
-    if (raw.start_ms != null) start = Math.round(Number(raw.start_ms) || 0);
-    end = words[words.length - 1].end_ms;
-  }
+  var end = words.length ? words[words.length - 1].end_ms : Math.round(Number(raw && raw.end_ms) || 0);
   /* 只有行文本、没有逐字数据、且行起止有效时，按行起止均分出字块，保证可编辑。
    * 0 时长（start==end==0）的"待对齐"行保持 words 空，不伪造从 0 开始的假字块。 */
   if (!words.length && text && end > start) {
@@ -175,14 +171,15 @@ export function buildDoc() {
   var stamp = now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate()) +
     'T' + two(now.getHours()) + ':' + two(now.getMinutes()) + ':' + two(now.getSeconds());
   /* v2 文档。行字段（words/text/start/end + ocr/asr 扩展字段）原样带上；
-   * text 由 words 拼接、行 end = 末字 end；行 start 保留模型值
-   * （raw 文本框的 [语音] 括号 start 是行起点，不按首字重推）。 */
+   * text 由 words 拼接、行 start = 首字 start、行 end = 末字 end（不变量，
+   * 覆盖波形拖拽等所有编辑路径）。 */
   for (i = 0; i < S.lines.length; i++) {
     var pl = S.lines[i];
     if (pl.words && pl.words.length) {
       var buf = '';
       for (var wi = 0; wi < pl.words.length; wi++) buf += pl.words[wi].char;
       pl.text = buf;
+      pl.start_ms = pl.words[0].start_ms;
       pl.end_ms = pl.words[pl.words.length - 1].end_ms;
     }
   }

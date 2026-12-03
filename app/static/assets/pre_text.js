@@ -60,7 +60,9 @@ export function parsePreWords(body, blockNo) {
 
 /* 解析 textarea：空行分隔块，每块恰好 [字幕] + [语音] 两行。
  * 先整体校验，任何错误都抛错（调用方不改模型、不落盘）。
- * expectedLines 非 null 时校验块数（与模型行数一致）。 */
+ * expectedLines 非 null 时校验块数（与模型行数一致）。
+ * 行 start 以首字 start 为准（[语音] 括号只是展示，手改文本后不参与）；
+ * [语音] 行没有任何字（空行）视为格式错误，阻止保存。 */
 export function parsePreText(text, expectedLines) {
   var src = String(text == null ? '' : text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   var rawBlocks = src.split(/\n[ \t]*\n/);
@@ -83,13 +85,14 @@ export function parsePreText(text, expectedLines) {
     if (first[1] !== '字幕') throw new Error('第 ' + no + ' 块第 1 行必须是 [字幕]');
     if (second[1] !== '语音') throw new Error('第 ' + no + ' 块第 2 行必须是 [语音]');
     var words = parsePreWords(second[4], no);
+    if (!words.length) throw new Error('第 ' + no + ' 块[语音]行为空');
     var textOut = '';
     for (var wi = 0; wi < words.length; wi++) textOut += words[wi].char;
     blocks.push({
       ocrStart: parseInt(first[2], 10),
       ocrDur: parseInt(first[3], 10),
       ocrText: first[4].trim(),
-      start: parseInt(second[2], 10),
+      start: words[0].start_ms,
       dur: parseInt(second[3], 10),
       words: words,
       text: textOut

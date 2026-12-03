@@ -41,15 +41,15 @@ export function renderPreText(force) {
 }
 
 /* textarea → 模型（不落盘）。[字幕] 只改 ocr_text / OCR 窗口；
- * [语音] 的逐字时间完全以文本框为准（words 直接替换），行 start 取括号 start，
- * 行 end 取末字 end；扩展字段（asr_raw_text/kind/flags 等）保留。 */
+ * [语音] 的逐字时间完全以文本框为准（words 直接替换），行 start 取首字 start，
+ * 行 end 取末字 end（括号 start 只是展示，不参与）。扩展字段保留。 */
 export function applyPreText(text) {
   var blocks = parsePreText(text, S.lines.length); /* 先整体校验，失败不改模型 */
   var model = [];
   for (var i = 0; i < S.lines.length; i++) {
     var l = S.lines[i];
     var b = blocks[i];
-    var lineEnd = b.words.length ? b.words[b.words.length - 1].end_ms : b.start + Math.max(0, b.dur);
+    var lineEnd = b.words[b.words.length - 1].end_ms;
     var merged = copyLineExtras({
       start_ms: b.start,
       end_ms: lineEnd,

@@ -19,6 +19,7 @@ import {
   preBlockText
 } from '../app/static/assets/pre_text.js';
 import {
+  buildDoc,
   copyWords,
   findPlayingLine,
   lineQuality,
@@ -196,6 +197,22 @@ describe('parsePreText', () => {
     assert.equal(parsePreText(TWO_BLOCK_TEXT, null).length, 2);
   });
 
+  test('行 start 以首字为准（括号 start 不参与）', () => {
+    const blocks = parsePreText(
+      '[字幕] [66100,6000]原来纱帽罩哇罩嫦娥哪\n' +
+      '[语音] [73280,4260]我(72720,560)考(73280,679)',
+      1
+    );
+    assert.equal(blocks[0].start, 72720);
+  });
+
+  test('空 [语音] 行抛错', () => {
+    assert.throws(
+      () => parsePreText('[字幕] [0,100]x\n[语音] [0,100]', 1),
+      { message: '第 1 块[语音]行为空' }
+    );
+  });
+
   test('块只有 1 行抛错', () => {
     assert.throws(
       () => parsePreText('[字幕] [0,500]甲', 1),
@@ -368,7 +385,7 @@ describe('preBlockMeta / preBlockAtCaret', () => {
 // ---------------------------------------------------------------- model
 
 describe('model：normLine', () => {
-  test('有 words：取整、行 start 用文档值、end 用末字 end', () => {
+  test('有 words：取整、行 start 用首字 start、end 用末字 end', () => {
     const out = normLine({
       start_ms: 1000,
       end_ms: 9999,
@@ -383,7 +400,7 @@ describe('model：normLine', () => {
       { char: '甲', start_ms: 1111, end_ms: 1501 },
       { char: '乙', start_ms: 2000, end_ms: 2500 }
     ]);
-    assert.equal(out.start_ms, 1000);
+    assert.equal(out.start_ms, 1111);
     assert.equal(out.end_ms, 2500);
     assert.equal(out.text, '甲乙');
     assert.equal(out.ocr_text, 'OCR');
@@ -419,6 +436,30 @@ describe('model：normLine', () => {
     assert.equal(out.start_ms, 10);
     assert.equal(out.end_ms, 20);
     assert.equal(out.text, '甲');
+  });
+});
+
+describe('model：buildDoc', () => {
+  test('行 start/end/text 按首字/末字重算（覆盖旧括号值）', () => {
+    const snap = snapS();
+    try {
+      S.lines = [{
+        start_ms: 73280,
+        end_ms: 77940,
+        text: '旧',
+        words: [
+          { char: '我', start_ms: 72720, end_ms: 73280 },
+          { char: '考', start_ms: 73280, end_ms: 73959 }
+        ]
+      }];
+      const doc = buildDoc();
+      assert.equal(doc.version, 2);
+      assert.equal(doc.lines[0].start_ms, 72720);
+      assert.equal(doc.lines[0].end_ms, 73959);
+      assert.equal(doc.lines[0].text, '我考');
+    } finally {
+      restoreS(snap);
+    }
   });
 });
 

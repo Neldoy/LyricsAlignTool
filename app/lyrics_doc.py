@@ -50,7 +50,7 @@ def _line_ext(ln: dict) -> dict:
 
 
 def normalize(doc: dict) -> dict:
-    """规范化 v2 文档：毫秒取整、行 end 重算为末字 end、text 由 words 重算，
+    """规范化 v2 文档：毫秒取整、行 start/end 重算为首字/末字、text 由 words 重算，
     补齐扩展字段、album/source 与 updated_at。"""
     doc = doc or {}
     meta_in = doc.get("meta") or {}
@@ -85,6 +85,7 @@ def normalize(doc: dict) -> dict:
         end = max(0, common.as_int(ln.get("end_ms")))
         text_line = str(ln.get("text") or "")
         if words:
+            start = words[0]["start_ms"]        # 行 start = 首字 start（契约）
             end = words[-1]["end_ms"]           # 行 end = 末字 end（契约）
             text_line = "".join(w["char"] for w in words)  # v2：text 恒由 words 重算
         out = {"start_ms": start, "end_ms": end, "text": text_line, "words": words}

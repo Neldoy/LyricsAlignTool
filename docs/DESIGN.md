@@ -47,8 +47,9 @@ data/<项目名>/
            "aligned":false,"flags":[]}]}
 ```
 
-时间一律**毫秒**，一律存 start/end。行 `end_ms` = 行内最后一字 `end_ms`（保存时重算），
-行 `text` 恒由 `words` 拼接。每行扩展字段 `ocr_text/asr_raw_text/ocr_start_ms/ocr_end_ms/
+时间一律**毫秒**，一律存 start/end。行 `start_ms` = 行内第一字 `start_ms`、行 `end_ms` =
+行内最后一字 `end_ms`（保存时重算），行 `text` 恒由 `words` 拼接。每行扩展字段
+`ocr_text/asr_raw_text/ocr_start_ms/ocr_end_ms/
 kind/aligned/flags` 口径见 `预处理流程与前端展示方案.md` §3.2。`meta.ocr_filename` 只用于
 派生 QRC 交付名，不进入 QRC 内容。旧 v1 文档读入后按 v2 规范化落盘。
 
@@ -221,7 +222,8 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 | 拆分行 / 并入 | `Ctrl+Enter` / `Ctrl+M` / `Ctrl+Shift+M` | 暂不支持（会丢失 OCR/ASR 对照字段），按键只提示；需要改块结构请重新生成对比文件并导入 |
 | 增删块 | 文本框里加/删 `[字幕]`+`[语音]` 块 | 暂不支持：保存要求块数等于模型行数，块数不一致会报错且不落盘 |
 
-行级 `end_ms` 恒为末字 `end_ms`，`text` 恒由 `words` 拼接（保存时由后端 normalize 统一重算）。
+行级 `start_ms` 恒为首字 `start_ms`、`end_ms` 恒为末字 `end_ms`，`text` 恒由 `words`
+拼接（保存时由前端重建 + 后端 normalize 统一重算）。
 
 ### 4.6 缩放
 
@@ -262,8 +264,9 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
 - **保存**：保存时解析 textarea：空行分块，每块必须两行且匹配
   `^\[(字幕|语音)\]\s*\[(\d+),(\d+)\](.*)$`，块数必须等于模型行数；`[字幕]` 只更新
   `ocr_text/ocr_start_ms/ocr_end_ms`；`[语音]` 用 `字(start,dur)` 重建 words（时间以文本
-  为准），text=字拼接、行 start 取括号 start、end=末字 end；扩展字段保留。格式错误报错、
-  不落盘。
+  为准），text=字拼接、**行 start=首字 start、end=末字 end**（`[语音]` 括号只是展示值，
+  手改文本后不参与；前后端保存链路都按此不变量重算）；`[语音]` 行没有任何字视为格式
+  错误。格式错误报错、不落盘。
 - **保存链路**：`#btnSync` / `#btnEditorSync` / `Ctrl+S` 统一 `saveAll()` →
   `POST /api/projects/<id>/lyrics/save` → 响应 `doc` 回灌并重建 textarea 基线；只有一个脏
   状态（`#editorState` = 已保存/有修改）；导出前若脏先保存。

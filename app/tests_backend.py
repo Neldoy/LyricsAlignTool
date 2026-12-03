@@ -110,6 +110,16 @@ def test_roundtrip(tmp: str) -> None:
                           "lines": [{"start_ms": 0, "end_ms": 5, "text": "甲", "words": []}]})
     check("v1 输入升级为 v2", v1["version"] == 2, str(v1["version"]))
 
+    # 行 start 恒 = 首字 start（手改文本后括号 start 可能是旧值）
+    stale = lyrics_doc.normalize({"version": 2, "lines": [{
+        "start_ms": 73280, "end_ms": 73959,
+        "words": [{"char": "我", "start_ms": 72720, "end_ms": 73280},
+                  {"char": "考", "start_ms": 73280, "end_ms": 73959}]}]})
+    check("行 start 重算成首字 start", stale["lines"][0]["start_ms"] == 72720,
+          str(stale["lines"][0]["start_ms"]))
+    check("QRC 行头用首字 start", "[72720," in lyrics_format.lyrics_to_qrc(stale),
+          lyrics_format.lyrics_to_qrc(stale))
+
     # 导出走 lyrics_format
     qrc = lyrics_doc.qrc_text(back)
     check("导出带 <QrcInfos> 壳", qrc.startswith("<QrcInfos>"))
