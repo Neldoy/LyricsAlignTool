@@ -10,6 +10,27 @@
 
 ## 0. 改版速览（新会话必读）
 
+### ⚠️ 进行中（12-03 14:55 暂停）：「编辑区提交与行时间校验」改版，代码在分支 `wip/commit-lint`
+
+需求：编辑区加一行歌词保存报「块数 N 与模型行数 M 不一致」。方案 = `docs/改版方案-编辑区提交与行时间校验.md`（已复核成立，
+实施时另补 4 点：D16 的 `stopPropagation` 拦不住 `#lineList` click / `#waveScroll` 同元素监听 → 加 `stopImmediatePropagation` + click 捕获；
+`wave-view.js` 边界拖拽也要过锁；波形路径 `win_*` 重算必须放在 L1 **之前**；`·` 占位只在文本路径 L0 拦、波形路径靠导出体检拦）。
+**主干未含这些代码，仍可用；接手时 `git checkout wip/commit-lint`。**
+
+| 项 | 状态 |
+|---|---|
+| P1 解析按 `[语音]` 行配对（D11/D14）+ L0 收集式 + 结构合并 `text_sync.js`（LCS 锚定/配对/回收站） | ✅ 代码完成 |
+| P2 L1/L2 `checks.js` + 提交管线 `commitText → saveAll`（候选行先校验再进内存；失败重生成文本解锁；空模型保护）+ 锁定守卫（editing/keyboard/hosts/两视图/main）+ 切区失败作废点击 + 脏期联动门 + `#draftLint` + 行号槽红点 + 草稿暂存 `draft.js` + 还原 + 连带修复（`editWordAt`/`opReplaceWord`/`opInsertWord`/`normLine` 最小 1ms、D17 加载丢弃无字行、导入体检） | ✅ 代码完成，**未跑过浏览器** |
+| 后端 `_line_ext` 加 `win_start_ms/win_end_ms`、`validate_v2_doc`、save 响应 `warnings` | ❌ 未做（前端已兼容：缺字段按首末字兜底并报"后端未重启"） |
+| 单测 `frontend_unit_tests.mjs` | ❌ 现状 25/52：`parsePreText` 结构性旧断言（块数/两行/先字幕后语音）要按 §8.1 重写；新增 text_sync / checks / §8.2 故障注入 |
+| 冒烟 `frontend_smoke.mjs` | ❌ 未改：`blockCount` 的 `^\[字幕\]` 正则要改 `[语音]`；角标文案 `有修改` → `未提交 · 波形区已锁定`；加"复制块→保存被拦→修对→保存"场景 |
+| 文档 DESIGN §1.2/§3.1/§4.3/§4.5/§4.9、HANDOVER §3 模块地图与 §8.1 | ❌ 未做 |
+| 全量 `run_tests.py` + 子智能体独立复核 | ❌ 未做 |
+
+接手顺序：先 `node --test` 把单测改绿 → 改冒烟 → 后端白名单 → 跑全量 → 独立复核 → 合回 master。
+注意 `parsePreText(text)` 不再收 `expectedLines`、返回 `{blocks, errors, errorTotal}`；`preBlockMeta` 的块多了 `voiceStart`；
+`applyPreText` 已删（改 `editor.commitText`）；`lineQuality` 只剩 warn（0 时长/字交叉升为 L1 阻断）。
+
 ### 2026-12-03：重构完成（10 个提交，含前置 8c3ea1b）
 
 | Commit | 内容 |
