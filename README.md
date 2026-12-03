@@ -28,12 +28,12 @@ app\lyrics_doc.py      lyrics.json v2 规范化、交付 QRC 生成、保存与�
 app\lyrics_preprocess.py  OCR 分句 + ASR token 落位 + 一键匹配（纯函数，无 I/O）
 app\lyrics_format.py   导出格式（与 OperaTool-Lab 复用，保字节口径）
 app\tests_preprocess.py  预处理单测（11 项）
-app\tests_backend.py     后端自测（162 项）
+app\tests_backend.py     后端自测（188 项）
 app\tests_audio.py       音频纯函数单测（18 项，不调 ffmpeg）
-app\static\            前端（19 个 ES 模块，入口 assets\main.js，模块地图见 HANDOVER §3）
-scripts\run_tests.py   统一测试入口（5 步：162/11/18/54/49）
-scripts\frontend_smoke.mjs       前端无头冒烟（54 项）
-scripts\frontend_unit_tests.mjs  前端纯函数单测（49 项）
+app\static\            前端（22 个 ES 模块，入口 assets\main.js，模块地图见 HANDOVER §3）
+scripts\run_tests.py   统一测试入口（5 步：188/11/18/79/126）
+scripts\frontend_smoke.mjs       前端无头冒烟（79 项）
+scripts\frontend_unit_tests.mjs  前端纯函数单测（126 项）
 scripts\setup_env.ps1  环境还原脚本
 package.json           {"type":"module"}（让前端 .js 按 ESM 解析）
 docs\DESIGN.md         接口契约与交互规格 —— 改功能前先读
@@ -56,11 +56,12 @@ data\                  素材（不进 git）
 ## 自检
 
 ```powershell
-workenv\python.exe scripts\run_tests.py               # 5 步：162/11/18/54/49
-workenv\python.exe scripts\run_tests.py --backend-only  # 只跑 Python：162/11/18
-node scripts\frontend_smoke.mjs [--keep] [--verbose]    # 前端冒烟（54 项）
-node --test scripts\frontend_unit_tests.mjs             # 前端纯函数单测（49 项）
+workenv\python.exe scripts\run_tests.py               # 5 步：188/11/18/79/126
+workenv\python.exe scripts\run_tests.py --backend-only  # 只跑 Python：188/11/18
+node scripts\frontend_smoke.mjs [--keep] [--verbose]    # 前端冒烟（79 项）
+node --test scripts\frontend_unit_tests.mjs             # 前端纯函数单测（126 项）
 ```
 
 - 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本用 ffmpeg 自造测试视频（复用前校验 1 视频 + 4 音轨 / 约 20s），临时素材只写 `%TEMP%`，不碰真实 `data/`。
-- Node 纯函数单测不需要浏览器，覆盖 `pre_text.js` / `model.js` / `state.js`。
+- Node 纯函数单测不需要浏览器，覆盖 `pre_text.js` / `text_sync.js` / `checks.js` / `model.js` /
+  `state.js`，以及 `editor.js` 的 `commitText`（用 `el.draftEditor` 桩）。

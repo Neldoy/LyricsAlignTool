@@ -1,16 +1,19 @@
 /* playback.js — 职责：播放控制、音轨切换、波形数据、歌词加载与保存。
  * 依赖：state.js（S/el/rt）、api.js（Api）、util.js、model.js、status.js、editor.js、
- *       lines.js、editing.js。 */
+ *       lines.js、editing.js、checks.js（导出体检）、text_sync.js（mapCurrent）、draft.js。 */
 'use strict';
 
 import { S, el, rt } from './state.js';
 import { Api } from './api.js';
 import { clamp, fmtTime } from './util.js';
 import { normLine, curLine, curWord, buildDoc } from './model.js';
-import { toast, setStatus, clearStatus, updateDirtyUI, preTextDirty } from './status.js';
-import { renderPreText, applyPreText, applyEditorUI, editorValue } from './editor.js';
-import { refresh, followPlayhead } from './lines.js';
+import { toast, setStatus, clearStatus, updateDirtyUI, preTextDirty, showLint, hideLint, resetBlockHint, markDirty } from './status.js';
+import { renderPreText, applyEditorUI, editorValue, commitText, cancelStash, maybeRestoreDraft, invalidateGutter, locateBlock } from './editor.js';
+import { refresh, followPlayhead, syncLineCount } from './lines.js';
 import { closeWordEditor } from './editing.js';
+import { checkModel } from './checks.js';
+import { mapCurrent } from './text_sync.js';
+import { clearDraft } from './draft.js';
 
 /* 已触发“首帧解码 seek”的视频 src：同一 src 只做一次，避免每次播放都 seek 干扰同步 */
 var videoPrimedSrc = '';
@@ -275,11 +278,26 @@ export function loadPeaks(track, keepView, onOk) {
   });
 }
 
-/* 逐行规范化为新数组（不改入参）。 */
+/* 逐行规范化为新数组（不改入参）。D17 加载迁移：跑完 normLine 后 words 仍为空的行直接丢弃
+ * （"有文本、无字"的待对齐行在 UI 上没法编辑，也不给 L0/L1/L2 开例外）。
+ * 返回 { lines, dropped }。 */
 function normalizeLines(list) {
   var out = [];
-  for (var i = 0; i < list.length; i++) out.push(normLine(list[i]));
-  return out;
+  var dropped = 0;
+  for (var i = 0; i < list.length; i++) {
+    var l = normLine(list[i]);
+    if (!l.words.length) { dropped++; continue; }
+    out.push(l);
+  }
+  return { lines: out, dropped: dropped };
+}
+
+/* 导入 / 载入后的只读体检（§8.4）：不阻断，但让人知道"这份数据一保存就会被拦" */
+function reportHealth(lines) {
+  var issues = checkModel(lines);
+  if (!issues.length) return;
+  setStatus('数据体检：' + issues[0].message + (issues.length > 1 ? '（还有 ' + (issues.length - 1) + ' 条）' : ''), true,
+    issues.map(function (i) { return i.message; }).join('\n'));
 }
 
 function applyLyrics(res) {
@@ -287,7 +305,9 @@ function applyLyrics(res) {
   closeWordEditor();
   S.meta = Object.assign({ title: '', artist: '', offset_ms: 0 }, res.meta || {});
   S.offsetApplied = Number(S.meta.offset_ms) || 0;
-  S.lines = normalizeLines(res.lines || []);
+  S.winDirty = false; /* 刚加载：窗口与文本一致，没有待重算的波形编辑 */
+  var norm = normalizeLines(res.lines || []);
+  S.lines = norm.lines;
   S.curLine = S.lines.length ? 0 : -1;
   S.curWord = -1; /* 打开项目默认不选中字：点击波形只移播放轴 */
   S.selection = null;
@@ -297,11 +317,14 @@ function applyLyrics(res) {
   S.dirty = false;
   applyEditorUI(); /* 模型就绪后再生成 textarea，建立本次加载的基线 */
   clearStatus();
+  if (norm.dropped) toast('已丢弃 ' + norm.dropped + ' 行无字行');
+  reportHealth(S.lines);
   setLoopChip();
   refresh(true);
   if (rt.view) rt.view.fit();
   /* 歌词到位后对齐音频：元数据未就绪时由 pendingAudioSeekMs 兜底 */
   seekTo(S.lines.length ? S.lines[0].start_ms : 0, true);
+  maybeRestoreDraft(); /* 有未提交草稿且与已保存内容不同 → 问是否恢复（§6.4） */
 }
 
 export function loadLyrics() {
@@ -310,7 +333,7 @@ export function loadLyrics() {
   return Api.lyrics(id).then(function (res) {
     if (!S.project || S.project.id !== id) return null; /* 切工程丢旧响应 */
     applyLyrics(res);
-    clearStatus();
+    /* 不要再 clearStatus：applyLyrics 里的 reportHealth 刚把“数据体检”错误写进状态 */
     return null;
   }).catch(function (e) {
     if (!S.project || S.project.id !== id) return;
@@ -321,13 +344,20 @@ export function loadLyrics() {
 /* ------------------------------- 保存（方案 §5.5） ------------------------------- */
 
 /* 保存响应回灌：doc = v2 文档（normalize 后的权威版本）。 */
-function applySavedDoc(doc) {
+function applySavedDoc(doc, hadWin) {
+  S.winDirty = false; /* 落盘文档的窗口就是权威值，文本随后按它重生成 */
   if (!doc) { S.dirty = false; updateDirtyUI(); return; }
   S.meta = Object.assign({ title: '', artist: '', offset_ms: 0 }, doc.meta || {});
   S.offsetApplied = Number(S.meta.offset_ms) || 0;
   var list = doc.lines || [];
-  S.lines = normalizeLines(list);
+  var norm = normalizeLines(list);
+  S.lines = norm.lines;
   S.dirty = false;
+  /* 后端白名单没带 win_*（旧进程没重启）：响应会缺字段，前端回灌时就把窗口丢掉、
+   * 静默退回首末字。报一次错，别让人以为"改了没生效"。 */
+  if (hadWin && norm.lines.length && list.length && !('win_start_ms' in (list[0] || {}))) {
+    setStatus('后端未重启：响应缺少 win_* 字段，行窗口按首末字兜底。请重启后端再保存一次', true);
+  }
   if (!S.lines.length) {
     S.curLine = -1;
     S.curWord = -1;
@@ -337,33 +367,78 @@ function applySavedDoc(doc) {
     var maxW = l.words && l.words.length ? l.words.length - 1 : 0;
     S.curWord = S.curWord < 0 ? -1 : clamp(S.curWord, 0, maxW);
   }
-  renderPreText(true); /* 基线随响应 doc 重置 */
+  S.commitIssues = null;
+  S.lastBlockSig = undefined;
+  cancelStash();
+  if (S.project) clearDraft(S.project.id);
+  hideLint();
+  renderPreText(true); /* 基线随响应 doc 重置；文本规范化重排 + 解锁 */
   refresh(true);
+  syncLineCount();
   followPlayhead(S.playhead); /* 时间行变了也要让当前行跟播放头一致 */
   updateDirtyUI();
 }
 
-/* 新工程唯一保存入口：#btnSync / #btnEditorSync / Ctrl+S / 导出前都走这里。
- * 1) textarea 脏就先解析并更新模型（解析失败直接中止，不改模型）；
- * 2) 记下修订号（S.rev）后 POST /lyrics/save；
- * 3) 响应回来时若期间模型或文本又变了，不回灌、不清脏。 */
+/* 提交被拦：#draftLint 常驻第一条（+ 还有 N 条）、角标、红点、光标定位；toast 只在问题集合变化时弹。
+ * 内存模型与文本框都保持原样。 */
+function reportCommitFailure(r) {
+  S.commitIssues = r.issues;
+  S.precheck = r.issues.length ? r.issues : null;
+  showLint(r.issues, r.total || r.issues.length);
+  invalidateGutter();
+  updateDirtyUI();
+  var sig = JSON.stringify(r.issues.map(function (i) { return i.message; }));
+  if (S.lastBlockSig !== sig) {
+    S.lastBlockSig = sig;
+    toast('保存被拦：' + (r.issues.length ? r.issues[0].message : '') + (r.issues.length > 1 ? '（还有 ' + (r.issues.length - 1) + ' 条）' : ''));
+  }
+  var first = r.issues[0];
+  if (first && first.block > 0) locateBlock(first.block);
+}
+
+/* 唯一提交入口（改版方案 §3）：#btnSync / #btnEditorSync / Ctrl+S / 切区 / 切工程 / 导出前都走这里。
+ *  1. commitText() 在临时数组上完成 L0 → 合并 → L1 → L2，任何一条不过：模型与文本框都不动，只报错；
+ *  2. 全过：S.lines = 候选行（文本路径按锚点映射当前行），记下修订号后 POST /lyrics/save；
+ *  3. 响应回来时若期间模型或文本又变了，不回灌、不清脏；
+ *  4. 网络/后端失败：模型已是合并结果 → 重生成文本并解锁，再按普通"保存失败"提示，重按保存即可。 */
 export function saveAll() {
   if (!S.project) return Promise.resolve(false);
-  if (S.savingAll) return S.savingAll;
-  if (preTextDirty()) {
-    try {
-      applyPreText(editorValue());
-    } catch (e) {
-      setStatus('保存失败：' + e.message, true);
-      toast('保存失败，内容未保存：' + e.message);
-      return Promise.resolve(false);
-    }
-  }
   var id = S.project.id;
+  /* 只对同一工程的在途保存去重：切工程后旧 promise 不能挡住新工程的保存 */
+  if (S.savingAll && S.savingAll.projectId === id) return S.savingAll;
+  var r = commitText();
+  if (!r.ok) {
+    reportCommitFailure(r);
+    return Promise.resolve(false);
+  }
+  if (r.textDirty) {
+    var oldCur = S.curLine;
+    S.lines = r.lines;
+    S.winDirty = false; /* 文本里的 [语音] 括号是权威窗口，已随候选行落定 */
+    S.lineBin = r.bin || S.lineBin; /* 校验通过后才提交回收站副本（失败不污染会话状态） */
+    /* 文本框提交没进模型撤销栈，旧快照一旦撤销就会把刚提交的模型改回去 */
+    S.undo = [];
+    S.redo = [];
+    /* 当前行保持（§5 第 8 条）：用户正在编辑的块优先，其次旧当前行按锚点映射 */
+    S.curLine = (S.lastPreBlock > 0 && S.lastPreBlock <= r.lines.length)
+      ? S.lastPreBlock - 1
+      : mapCurrent(r.map, oldCur);
+    if (!(S.curLine >= 0)) S.curLine = r.lines.length ? 0 : -1;
+    markDirty({ noPause: true }); /* 模型已变；随后 saveAll 把模型写盘 */
+    hideLint();
+    refresh(true);
+    syncLineCount();
+  } else if (r.winChanged) {
+    S.lines = r.lines; /* 纯波形路径：窗口按首末字重算，括号跟上 */
+    S.winDirty = false;
+    renderPreText(false);
+  }
   var rev = S.rev;               /* 本次请求对应的模型版本 */
   var submitted = editorValue(); /* 本次请求对应的文本框内容（防在途输入被覆盖） */
+  var hadWin = S.lines.some(function (l) { return l.win_start_ms != null; });
+  resetBlockHint();
   setStatus('保存中…');
-  S.savingAll = Api.savePreprocessed(id, buildDoc()).then(function (res) {
+  var p = Api.savePreprocessed(id, buildDoc()).then(function (res) {
     if (!S.project || S.project.id !== id) return false;
     if (S.rev !== rev || editorValue() !== submitted) {
       /* 保存在途期间又有新修改：磁盘是旧版本，内存更新。
@@ -373,23 +448,50 @@ export function saveAll() {
       return false;
     }
     var doc = (res && res.doc) ? res.doc : res;
-    applySavedDoc(doc);
-    clearStatus(); /* 成功：角标回到持久状态（已保存），旧错误不再残留 */
+    clearStatus(); /* 先清掉“保存中…”；applySavedDoc 若发现后端没重启还会再写错误状态 */
+    applySavedDoc(doc, hadWin);
+    var warns = (res && Array.isArray(res.warnings)) ? res.warnings : [];
+    if (warns.length) {
+      /* 后端镜像只报警、不阻断（§3）：防前端 JS bug，不是第二道闸门 */
+      showLint(warns.map(function (m) { return { code: 'BE', block: 0, blocks: [], message: '后端体检：' + m }; }), warns.length, { warn: true });
+    }
     toast(res && res.qrc_name ? ('已保存 · QRC：' + res.qrc_name) : '已保存');
     return true;
   }).catch(function (e) {
+    /* 旧工程的失败请求不得作用到新工程 */
+    if (!S.project || S.project.id !== id) return false;
+    /* 请求在途期间用户又改了文本：保留用户输入与脏态，不能用合并模型覆盖 */
+    if (S.rev !== rev || editorValue() !== submitted) {
+      setStatus('保存失败：' + e.message + '（保存期间有新修改，文本已保留）', true);
+      toast('保存失败：' + e.message);
+      return false;
+    }
+    /* 模型已是合并结果：先把文本重生成到与模型一致（解锁），再报失败 */
+    renderPreText(true);
+    syncLineCount();
+    updateDirtyUI();
     setStatus('保存失败：' + e.message, true);
     toast('保存失败：' + e.message);
     return false;
   }).finally(function () {
-    S.savingAll = null;
+    if (S.savingAll === p) S.savingAll = null;
   });
-  return S.savingAll;
+  p.projectId = id;
+  S.savingAll = p;
+  return p;
 }
 
-/* 切工程前把脏区落盘（文本区优先：先合并文本再整模型写盘，避免互相覆盖） */
+/* 切工程前把脏区落盘（文本区优先：先提交文本再整模型写盘，避免互相覆盖） */
 export function flushZones() {
   return (S.dirty || preTextDirty()) ? saveAll() : Promise.resolve(true);
+}
+
+/* 切区用（main.js activateZone，D16）：同步跑一次提交检测，不过就报错并返回 false（这次点击作废）。 */
+export function tryCommitForZone() {
+  var r = commitText();
+  if (r.ok) return true;
+  reportCommitFailure(r);
+  return false;
 }
 
 export function applyRate() {

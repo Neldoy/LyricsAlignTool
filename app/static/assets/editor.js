@@ -1,26 +1,30 @@
-/* editor.js — 职责：单文本框编辑器（raw 文本生成 / 解析 / 应用、光标行高亮、行号槽、绑定）。
- * 依赖：state.js（S/el）、util.js（pausePlayback）、model.js（copyLineExtras / copyWords）、
- *       status.js（markDirty / updateDirtyUI / clearStatus / preTextDirty）、
- *       lines.js（refresh / adoptCaretLine / selectLine）。 */
+/* editor.js — 职责：单文本框编辑器（raw 文本生成 / 提交候选 / 光标行高亮 / 行号槽 / 切行预检 / 草稿暂存 / 绑定）。
+ * 依赖：state.js（S/el）、util.js（pausePlayback）、status.js（updateDirtyUI / clearStatus /
+ *       preTextDirty / hideLint / syncEditorBadge / resetBlockHint）、
+ *       lines.js（adoptCaretLine / selectLine / focusLineSoft / linkageMismatch / syncLineCount）、
+ *       pre_text.js、text_sync.js、checks.js、draft.js。
+ *
+ * 改版方案（12-03）：保存 = 提交。L0 语法 → 合并结构 → L1 行内 → L2 行间 四步串联，
+ * 全过才由 playback.saveAll 写进 S.lines / 落盘；这里只产出"候选行"，不改模型（§3 关键顺序）。 */
 'use strict';
 
 import { S, el } from './state.js';
 import { pausePlayback } from './util.js';
-import { copyLineExtras, copyWords } from './model.js';
-import { markDirty, updateDirtyUI, clearStatus, preTextDirty } from './status.js';
-import { refresh, adoptCaretLine, selectLine } from './lines.js';
+import { updateDirtyUI, clearStatus, preTextDirty, hideLint, syncEditorBadge, resetBlockHint } from './status.js';
+import { adoptCaretLine, selectLine, focusLineSoft, linkageMismatch, syncLineCount } from './lines.js';
 import { buildPreText, parsePreText, preBlockMeta, preBlockAtCaret } from './pre_text.js';
+import { mergeLines } from './text_sync.js';
+import { checkLines, blocksToLines } from './checks.js';
+import { loadDraft, saveDraft, clearDraft } from './draft.js';
 
 /* ==================== 预处理 v2：单文本框 raw 编辑器 ====================
- * 复用 #draftWrap/#draftEditor 的视觉、滚动与光标高亮，但内容不是 QRC 文件，
- * 而是每行"字幕 + 语音"两块（块间空一行）：
- *   [字幕] [ocr_start_ms, ocr_dur_ms]OCR 文本
+ * 复用 #draftWrap/#draftEditor 的视觉、滚动与光标高亮，内容是预处理后的文档：
+ *   [字幕] [ocr_start_ms, ocr_dur_ms]OCR 文本        （可选）
  *   [语音] [start_ms, dur_ms]穆(39800,120)桂(40080,560)英(41080,620)
- * [语音] 行逐字含时间（与输入对比文件同口径）；时间一律毫秒。
- * 按块显示行号槽与分隔线（每块一个号，见 syncDraftGutter），不做 QRC 行解析。 */
+ * [语音] 行逐字含时间；时间一律毫秒。块号 = 第几条 [语音] 行。 */
 
 /* 重新生成 textarea 内容。force=false 时：文本框有未提交修改或处于聚焦状态，
- * 一律不覆盖用户输入（否则点添字/删字、拖字块后模型 rev 变化会把文本改动静默冲掉）。 */
+ * 一律不覆盖用户输入。 */
 export function renderPreText(force) {
   if (!el.draftEditor) return;
   if (!force && (preTextDirty() || document.activeElement === el.draftEditor)) return;
@@ -29,44 +33,94 @@ export function renderPreText(force) {
   if (force || document.activeElement !== el.draftEditor) {
     if (el.draftEditor.value !== txt) el.draftEditor.value = txt;
     S.preBaseline = txt;
-    /* 程序化重写（载入/保存/波形改时间后的重生成）不应被当成"用户移动光标"：
-     * 把光标放到当前行块的 [字幕] 行首，并把块号记为已同步，避免导航回环。 */
+    /* 注意：这里不重置 S.winDirty。波形编辑后的文本重生成仍用模型里的旧窗口，
+     * 真正的重算发生在 saveAll 的纯波形路径；只有提交/加载成功后才清标记。 */
+    /* 程序化重写不是"用户移动光标"：光标放到当前行块首，块号记为已同步，避免导航回环 */
     var meta = preBlockMeta(editorValue());
     var bi = (S.curLine >= 0 && S.curLine < meta.length) ? meta[S.curLine] : null;
     var pos0 = bi ? bi.charStart : 0;
     try { el.draftEditor.selectionStart = pos0; el.draftEditor.selectionEnd = pos0; } catch (e) { /* ignore */ }
     S.lastPreBlock = preBlockAtCaret(pos0, meta);
+    setPrecheck(null);
     scheduleDraftHl();
   }
 }
 
-/* textarea → 模型（不落盘）。[字幕] 只改 ocr_text / OCR 窗口；
- * [语音] 的逐字时间完全以文本框为准（words 直接替换），行 start 取首字 start，
- * 行 end 取末字 end（括号 start 只是展示，不参与）。扩展字段保留。 */
-export function applyPreText(text) {
-  var blocks = parsePreText(text, S.lines.length); /* 先整体校验，失败不改模型 */
-  var model = [];
-  for (var i = 0; i < S.lines.length; i++) {
-    var l = S.lines[i];
-    var b = blocks[i];
-    var lineEnd = b.words[b.words.length - 1].end_ms;
-    var merged = copyLineExtras({
-      start_ms: b.start,
-      end_ms: lineEnd,
-      text: b.text,
-      words: copyWords(b.words)
-    }, l);
-    merged.ocr_text = b.ocrText;
-    merged.ocr_start_ms = b.ocrStart;
-    merged.ocr_end_ms = b.ocrStart + Math.max(0, b.ocrDur);
-    model.push(merged);
+/* 文本 → 候选模型（纯计算，不改 S.lines、不发请求）。
+ * 文本脏：解析（L0）→ 合并结构（§5）→ 候选行 = 合并结果，win_* 取 [语音] 括号（D14）。
+ * 文本不脏（纯波形编辑）：候选行 = 当前模型，win_* 按首末字重算（复核 B1/B2）。
+ * 两条路径都跑 L1 + L2。返回 { ok, issues, total, lines, textDirty, added, removed, winChanged }。 */
+export function commitText() {
+  var dirty = preTextDirty();
+  var lines;
+  var added = 0;
+  var removed = 0;
+  var winChanged = false;
+  var map = null; /* 文本路径：旧下标 → 新下标的映射（§5 第 8 条，当前行保持用） */
+  var bin = null; /* 文本路径的回收站副本：校验通过才由 saveAll 提交，失败不污染会话状态 */
+  if (dirty) {
+    var parsed = parsePreText(editorValue());
+    if (parsed.errors.length) {
+      return { ok: false, issues: parsed.errors, total: parsed.errorTotal, textDirty: true, stage: 'L0' };
+    }
+    if (!parsed.blocks.length) {
+      return {
+        ok: false, textDirty: true, stage: 'L0', total: 1,
+        issues: [{ code: 'L0', block: 0, blocks: [], message: '文本里没有任何 [语音] 行：要清空请删除工程，不要靠保存' }]
+      };
+    }
+    bin = Object.assign({}, S.lineBin);
+    var merged = mergeLines(S.lines, parsed.blocks, bin);
+    lines = merged.lines;
+    added = merged.added;
+    removed = merged.removed;
+    map = merged.map;
+  } else {
+    lines = [];
+    for (var i = 0; i < S.lines.length; i++) {
+      var l = S.lines[i];
+      var w = l.words || [];
+      var copy = l;
+      /* 只有波形编辑真的改过字时间（S.winDirty）才重算窗口；文本干净但刚保存过的
+       * D14 权威窗口不能因为再按一次 Ctrl+S 就被首末字缩窄。 */
+      if (w.length && S.winDirty &&
+          (l.win_start_ms !== w[0].start_ms || l.win_end_ms !== w[w.length - 1].end_ms)) {
+        winChanged = true;
+        copy = Object.assign({}, l, { win_start_ms: w[0].start_ms, win_end_ms: w[w.length - 1].end_ms });
+      }
+      lines.push(copy);
+    }
   }
-  S.lines = model;
-  markDirty({ noPause: true }); /* 模型已变；随后 saveAll 会把模型写盘 */
-  refresh(true);
+  /* 空模型保护要覆盖两条路径（复核：文本不脏且 S.lines 为空时曾直接 ok=true，
+   * 会把空 JSON 写盘、把 QRC 改名成 <base>_0_qrc.txt 并删掉旧交付物）。 */
+  if (!lines.length) {
+    return {
+      ok: false, textDirty: dirty, stage: 'L0', total: 1,
+      issues: [{ code: 'L0', block: 0, blocks: [], message: '当前没有任何歌词行：要清空请删除工程，不要靠保存' }]
+    };
+  }
+  var issues = checkLines(lines);
+  return { ok: !issues.length, issues: issues, total: issues.length, lines: lines, textDirty: dirty, added: added, removed: removed, winChanged: winChanged, map: map, bin: bin };
 }
 
-/* 编辑器装配：#draftWrap 加 raw-pre 标记，行号槽/分隔线按块显示（每块一个号）。 */
+/* 切行预检（§4.6）：对整篇文本跑 L0 + L1 + L2，只显示不阻断、不落盘。 */
+export function runPrecheck() {
+  if (!preTextDirty()) { setPrecheck(null); return null; }
+  var parsed = parsePreText(editorValue());
+  var issues = parsed.errors.slice();
+  if (!parsed.errors.length && parsed.blocks.length) {
+    issues = issues.concat(checkLines(blocksToLines(parsed.blocks)));
+  }
+  setPrecheck(issues);
+  return issues;
+}
+
+function setPrecheck(issues) {
+  S.precheck = issues && issues.length ? issues : null;
+  invalidateGutter();
+  syncEditorBadge();
+}
+
 export function applyEditorUI() {
   if (el.draftWrap) {
     el.draftWrap.hidden = false;
@@ -77,6 +131,8 @@ export function applyEditorUI() {
     el.draftEditor.classList.remove('disabled');
     if (el.draftWrap) el.draftWrap.classList.remove('disabled');
   }
+  setPrecheck(null);
+  hideLint();
   renderPreText(true);
   updateDirtyUI();
 }
@@ -86,8 +142,7 @@ export function editorValue() {
 }
 
 /* 光标行高亮（12-02）：用 #draftMirror 量出光标所在"视觉行"的 y。
- * 绝不能按 "\n" 数行——一行可能较长，软折行会把 1 个逻辑行拆成 2~3 个视觉行，
- * 每折一次高亮就会整体错位上移一行（12-02 实测 34 逻辑行排成 39 视觉行）。 */
+ * 绝不能按 "\n" 数行——一行可能较长，软折行会把 1 个逻辑行拆成 2~3 个视觉行。 */
 export function draftRowTop(text) {
   var m = el.draftMirror;
   var c = el.draftCaret;
@@ -97,8 +152,7 @@ export function draftRowTop(text) {
   return c.offsetTop;
 }
 
-/* 量出来的行位置缓存：滚动只改 translateY，不必每次把上万字重新灌进镜像层。
- * 缓存有效性按"整串文本 + 光标位 + 内容宽 + 行高"判：只比长度会漏掉等长替换/粘贴。 */
+/* 量出来的行位置缓存：滚动只改 translateY。缓存键 = 整串文本 + 光标位 + 内容宽 + 行高。 */
 var draftHlCache = { val: null, pos: -1, cw: -1, lh: 0, topA: 0, h: 0 };
 var draftHlRaf = 0;
 
@@ -109,15 +163,15 @@ export function scheduleDraftHl() {
 }
 
 export function syncDraftHl() {
-  syncDraftGutter(); /* 行号槽与光标行高亮共用同一次调度（同一帧只跑一遍） */
   var ta = el.draftEditor;
   var hl = el.draftHl;
   var wrap = el.draftWrap;
   if (!ta || !hl || !wrap || !el.draftMirror || !el.draftCaret) return;
-  if (ta.readOnly || !ta.value) { hl.hidden = true; return; }
 
   /* 文本框 → 左列表/波形：光标跨块才同步（同一块内移动不重复缩放）。
-   * 列表/波形写到编辑器时会先把 lastPreBlock 设成目标块，这里就不会反向触发。 */
+   * 跨块时先跑只读预检（红点 + 角标计数）。
+   * 列表/波形写到编辑器时会先把 lastPreBlock 设成目标块，这里就不会反向触发。
+   * 文本块数 ≠ 模型行数时索引联动禁用（§6.5）：只把当前行挪过去给波形展开，不反向 seek。 */
   if (!S.navGuard) {
     var navPos = ta.selectionStart == null ? 0 : ta.selectionStart;
     if (navPos > ta.value.length) navPos = ta.value.length;
@@ -125,12 +179,16 @@ export function syncDraftHl() {
     var blkNo = preBlockAtCaret(navPos, navMeta);
     if (blkNo !== S.lastPreBlock) {
       S.lastPreBlock = blkNo;
-      if (blkNo > 0 && blkNo <= S.lines.length) {
-        /* 光标跨块 = 选择该行：当前行与播放头一起移过去（合并后只有一个状态） */
-        selectLine(blkNo - 1, { seek: true });
+      runPrecheck();
+      if (blkNo > 0) {
+        if (linkageMismatch()) focusLineSoft(blkNo - 1);
+        else selectLine(blkNo - 1, { seek: true });
       }
     }
   }
+  syncDraftGutter(); /* 行号槽与光标行高亮共用同一次调度 */
+  if (ta.readOnly || !ta.value) { hl.hidden = true; return; }
+
   var val = ta.value;
   var pos = ta.selectionStart == null ? 0 : ta.selectionStart;
   if (pos > val.length) pos = val.length;
@@ -150,8 +208,7 @@ export function syncDraftHl() {
     var lineEnd = nl < 0 ? val.length : nl;
     var topA = draftRowTop(val.slice(0, lineStart));
     var topB = draftRowTop(val.slice(0, lineEnd));
-    /* 逻辑行被折成多行时整段高亮（与编辑器的"当前行"语义一致）。
-     * 行数按行高归一化再乘回去，避免 offsetTop 取整误差逐行累积（3 行以上会看出偏）。 */
+    /* 逻辑行被折成多行时整段高亮；行数按行高归一化再乘回去，避免 offsetTop 取整误差累积 */
     var rows = Math.max(1, Math.round((topB - topA) / lh) + 1);
     draftHlCache = { val: val, pos: pos, cw: cw, lh: lh, topA: topA, h: rows * lh };
   }
@@ -164,16 +221,16 @@ export function syncDraftHl() {
   hl.style.transform = 'translateY(' + Math.round(top) + 'px)';
 }
 
-/* ---------------------- 行号槽（按块显示） ----------------------
- * 每块（[字幕]+[语音]）一个号，位置靠 #draftMirror 逐行插零尺寸标记后读
- * offsetTop（写一次 + 读 N 次 = 一次布局），软折行不会让后面的号整体上移。
- * 滚动只改 inner 的 translateY，和 #draftHl 完全同一套机制。 */
+/* ---------------------- 行号槽（按块显示，块 = [语音] 行） ---------------------- */
 var GUTTER_MIN_W = 380;   /* 编辑区比这窄就整列藏掉（撞视频上限的窗口只剩 272px） */
 var gutterCache = { val: null, cw: -1, spanByLine: null };
 var gutterActive = null;
 
-/* 全文灌进镜像层、每行行首插一个零尺寸标记，读回每个逻辑行的视觉行顶。
- * 软折行时 tops[i] 仍是该逻辑行首所在视觉行的顶（不按行高乘）。 */
+export function invalidateGutter() {
+  gutterCache.val = null;
+}
+
+/* 全文灌进镜像层、每行行首插一个零尺寸标记，读回每个逻辑行的视觉行顶。 */
 function measureGutterLines(val) {
   var m = el.draftMirror;
   var parts = val.split('\n');
@@ -194,33 +251,47 @@ function measureGutterLines(val) {
   return { parts: parts, tops: tops };
 }
 
-/* preprocessed：每块一个号，只标在该块 [字幕] 行；[语音] 与块间空行留空。
- * 分隔线画在每块 [语音] 行之后（块与块之间），末块下不画。 */
+/* 每条 [语音] 行一个号：紧邻上方有 [字幕] 就把号标在字幕行（语音行也高亮同一个号），
+ * 否则标在语音行自己。分隔线画在每条 [语音] 行之后（末块下不画）。
+ * 预检有问题的块（S.precheck）号上加红点。 */
 function buildPreGutterRows(val) {
   var measured = measureGutterLines(val);
   var parts = measured.parts;
   var tops = measured.tops;
   var rows = [];
   var blocks = [];
-  var cur = null;
+  var subLine = -1;
   var no = 0;
   for (var i = 0; i < parts.length; i++) {
     var s = parts[i].trim();
     if (/^\[字幕\]/.test(s)) {
+      subLine = i;
+    } else if (/^\[语音\]/.test(s)) {
       no++;
-      cur = { startLine: i, voiceLine: -1, no: no };
-      blocks.push(cur);
-      rows.push({ line: i, no: no, top: tops[i] });
-    } else if (/^\[语音\]/.test(s) && cur && cur.voiceLine < 0) {
-      cur.voiceLine = i;
+      var at = subLine >= 0 ? subLine : i;
+      blocks.push({ startLine: at, voiceLine: i, no: no });
+      rows.push({ line: at, no: no, top: tops[at] });
+      subLine = -1;
+    } else if (s) {
+      subLine = -1;
     }
   }
   var separators = [];
-  for (var k = 0; k < blocks.length - 1; k++) {
+  for (var k = 0; k < blocks.length; k++) {
     var v = blocks[k].voiceLine;
-    if (v >= 0 && v + 1 < parts.length) separators.push(tops[v + 1]);
+    if (k < blocks.length - 1 && v + 1 < parts.length) separators.push(tops[v + 1]);
   }
   return { rows: rows, tops: tops, separators: separators, blocks: blocks };
+}
+
+function precheckBlocks() {
+  var set = {};
+  var issues = S.precheck || [];
+  for (var i = 0; i < issues.length; i++) {
+    var bs = issues[i].blocks || [];
+    for (var k = 0; k < bs.length; k++) set[bs[k]] = true;
+  }
+  return set;
 }
 
 export function syncDraftGutter() {
@@ -242,6 +313,7 @@ export function syncDraftGutter() {
   var lh = parseFloat(cs.lineHeight);
   if (!isFinite(lh) || lh <= 0) lh = (parseFloat(cs.fontSize) || 15) * 1.9;
 
+  var bad = precheckBlocks();
   if (gutterCache.val !== ta.value || gutterCache.cw !== cw) {
     /* 与高亮层同一口径：content 宽取 textarea 的 clientWidth（已扣掉自身滚动条） */
     el.draftMirror.style.width = cw + 'px';
@@ -257,6 +329,7 @@ export function syncDraftGutter() {
       s.style.top = rows[i].top + 'px';
       s.style.height = lh + 'px';
       s.style.lineHeight = lh + 'px';
+      if (bad[rows[i].no]) s.classList.add('bad');
       box.appendChild(s);
       spanByLine[rows[i].line] = s;
     }
@@ -269,7 +342,6 @@ export function syncDraftGutter() {
     }
     gi.replaceChildren(box);
 
-    /* 分隔线画在每块 [语音] 之后（末块下不画） */
     var grid = document.createDocumentFragment();
     for (i = 0; i < built.separators.length; i++) {
       var ln = document.createElement('div');
@@ -283,7 +355,7 @@ export function syncDraftGutter() {
     gutterActive = null;
   }
 
-  /* 光标所在逻辑行 → 它有没有号（元信息/壳行没有，就不高亮任何号） */
+  /* 光标所在逻辑行 → 它有没有号 */
   var pos = ta.selectionStart == null ? 0 : ta.selectionStart;
   if (pos > ta.value.length) pos = ta.value.length;
   var line = 0;
@@ -299,12 +371,125 @@ export function syncDraftGutter() {
   gri.style.transform = ty;
 }
 
+/* 把光标放到某块（1 起）的 [语音] 行首并滚入可视；定位提示 / #draftLint 点击用 */
+export function locateBlock(blockNo) {
+  var ta = el.draftEditor;
+  if (!ta) return false;
+  var b = preBlockMeta(ta.value)[blockNo - 1];
+  if (!b) return false;
+  var pos = b.voiceStart;
+  S.navGuard++;
+  try {
+    S.lastPreBlock = b.block;
+    ta.selectionStart = pos;
+    ta.selectionEnd = pos;
+    var top = draftRowTop(ta.value.slice(0, pos));
+    var cs = window.getComputedStyle(ta);
+    var lh = parseFloat(cs.lineHeight);
+    if (!isFinite(lh) || lh <= 0) lh = 28.5;
+    if (top < ta.scrollTop) ta.scrollTop = Math.max(0, top - 4);
+    else if (top + lh > ta.scrollTop + ta.clientHeight) {
+      ta.scrollTop = Math.max(0, top + lh - ta.clientHeight + 4);
+    }
+    ta.focus();
+    /* 定位不只挪文本光标：当前行/播放头/波形展开也要跟到出问题的块（方案 §4.1） */
+    selectLine(b.block - 1, { seek: true });
+    S.navGuard++;
+    try {
+      ta.selectionStart = pos;
+      ta.selectionEnd = pos;
+    } finally {
+      S.navGuard--;
+    }
+    scheduleDraftHl();
+  } finally {
+    S.navGuard--;
+  }
+  return true;
+}
+
+/* textarea.value 赋值后浏览器会把光标移到末尾；这里放回当前行对应块首，
+ * 并记下块号，避免下一帧 syncDraftHl 把当前行带到末块并 seek。 */
+function resetCaretToCurrentBlock() {
+  var ta = el.draftEditor;
+  if (!ta) return;
+  var meta = preBlockMeta(ta.value);
+  var idx = S.curLine >= 0 && S.curLine < meta.length ? S.curLine : 0;
+  var pos = meta[idx] ? meta[idx].charStart : 0;
+  try { ta.selectionStart = pos; ta.selectionEnd = pos; } catch (e) { /* ignore */ }
+  S.lastPreBlock = preBlockAtCaret(pos, meta);
+}
+
+/* 「还原到已保存版本」：文本框回到基线（模型未动），退出脏态 / 锁定，清草稿 */
+export function resetToSaved() {
+  if (S.preBaseline == null || !el.draftEditor) return;
+  cancelStash();
+  if (S.project) clearDraft(S.project.id);
+  el.draftEditor.value = S.preBaseline;
+  S.preGenRev = S.rev;
+  S.commitIssues = null;
+  S.lastBlockSig = undefined;
+  setPrecheck(null);
+  hideLint();
+  clearStatus();
+  syncLineCount();
+  updateDirtyUI();
+  resetCaretToCurrentBlock();
+  scheduleDraftHl();
+}
+
+/* ---------------------- 草稿暂存（§6.4） ---------------------- */
+var stashTimer = 0;
+
+function scheduleStash() {
+  if (stashTimer) clearTimeout(stashTimer);
+  stashTimer = setTimeout(function () {
+    stashTimer = 0;
+    if (S.project && preTextDirty()) saveDraft(S.project.id, editorValue());
+  }, 1000);
+}
+
+export function cancelStash() {
+  if (stashTimer) { clearTimeout(stashTimer); stashTimer = 0; }
+}
+
+/* 进入工程后：有草稿且与刚生成的内容不同 → 问是否恢复；恢复则填入文本框并进入锁定态。 */
+export function maybeRestoreDraft() {
+  if (!S.project || !el.draftEditor) return false;
+  var d = loadDraft(S.project.id);
+  if (!d) return false;
+  if (d.text === editorValue()) { clearDraft(S.project.id); return false; }
+  var when = d.savedAt ? d.savedAt.replace('T', ' ').slice(5, 16) : '时间未知';
+  if (!window.confirm('有未提交的草稿（' + when + '），恢复？\n「取消」= 放弃草稿，用已保存版本。')) {
+    clearDraft(S.project.id);
+    return false;
+  }
+  el.draftEditor.value = d.text;
+  S.commitIssues = null;
+  S.lastBlockSig = undefined;
+  setPrecheck(null);
+  hideLint();
+  syncLineCount();
+  updateDirtyUI();
+  resetCaretToCurrentBlock();
+  scheduleDraftHl();
+  return true;
+}
+
 /* 切换工程时先清空编辑器（载入完成前不可编辑） */
 export function resetEditor() {
+  cancelStash();
   S.preBaseline = null;
   S.preGenRev = -1;
   S.lastPreBlock = -1;
+  S.commitIssues = null;
+  S.lastBlockSig = undefined;
+  S.lineBin = {};
+  S.winDirty = false;
+  S.savingAll = null; /* 切工程后旧工程的在途保存不得挡住新工程的第一次保存 */
   draftHlCache = { val: null, pos: -1, cw: -1, lh: 0, topA: 0, h: 0 };
+  setPrecheck(null);
+  hideLint();
   if (el.draftEditor) {
     el.draftEditor.readOnly = true;
     el.draftEditor.classList.add('disabled');
@@ -315,19 +500,25 @@ export function resetEditor() {
   updateDirtyUI();
 }
 
-/* 编辑器 textarea：脏位、光标行高亮、软折行重算。 */
+/* 编辑器 textarea：脏位、草稿暂存、光标行高亮、软折行重算、#draftLint 交互。 */
 export function bindEditor() {
   if (!el.draftEditor) return;
-  /* 编辑框内容变化 → 编辑即暂停、脏位/按钮，并重算高亮（走节流） */
+  /* 编辑框内容变化 → 编辑即暂停、脏位/按钮，并重算高亮（走节流）。
+   * 旧的保存错误 / 预检结果不再代表当前文本：一并清掉（D7：输入过程中不报错）。 */
   el.draftEditor.addEventListener('input', function () {
     pausePlayback();   /* 编辑即暂停 */
     adoptCaretLine();  /* 播放跟随可能把当前行带走，动手时以光标所在块为准 */
-    clearStatus();     /* 内容一变，旧的保存错误/提示就不再代表当前文本 */
+    clearStatus();
+    resetBlockHint();
+    S.commitIssues = null;
+    hideLint();
+    setPrecheck(null);
+    syncLineCount();
     updateDirtyUI();
+    scheduleStash();
     scheduleDraftHl();
   });
-  /* 光标行高亮：点、敲、选、滚 都要重算（补 document 级 selectionchange 兜住方向键）。
-   * 全部走 rAF 节流：滚动一行会连发几次事件，每帧只量一次就够。 */
+  /* 光标行高亮：点、敲、选、滚 都要重算（补 document 级 selectionchange 兜住方向键） */
   ['keyup', 'mouseup', 'click', 'select', 'scroll'].forEach(function (ev) {
     el.draftEditor.addEventListener(ev, scheduleDraftHl);
   });
@@ -335,6 +526,18 @@ export function bindEditor() {
   document.addEventListener('selectionchange', function () {
     if (document.activeElement === el.draftEditor) scheduleDraftHl();
   });
+  /* #draftLint：点整条 → 定位到第一条问题的块；右侧按钮 → 还原到已保存版本 */
+  if (el.draftLint) {
+    el.draftLint.addEventListener('click', function (e) {
+      if (e.target && e.target.closest && e.target.closest('.draft-lint-reset')) {
+        resetToSaved();
+        return;
+      }
+      var issues = S.commitIssues || [];
+      var first = issues[0];
+      if (first && first.block > 0) locateBlock(first.block);
+    });
+  }
   /* 宽度一变折行点就全变（窗口缩放）——必须重算 */
   if (typeof ResizeObserver !== 'undefined' && el.draftWrap) {
     new ResizeObserver(function () { scheduleDraftHl(); }).observe(el.draftWrap);

@@ -68,8 +68,54 @@ export function preTextDirty() {
   return val !== S.preBaseline;
 }
 
-/* 状态角标唯一渲染口：临时消息优先，其次 未载入 / 有修改 / 已保存。 */
-function syncEditorBadge() {
+/* 波形区锁定（改版方案 D2 / §6.1）：由状态推导——文本脏即锁，不另设 flag。
+ * 返回 true = 已锁。带 hint 时按"问题集合变化"去重弹一次提示，不每次 mousedown 都弹。 */
+export function waveLocked(hint) {
+  if (!preTextDirty()) return false;
+  if (hint) notifyBlocked(S.commitIssues || S.precheck || []);
+  return true;
+}
+
+/* 阻断提示（切区作废 / 锁定期按键共用）：只在错误集合变化时 toast。 */
+export function notifyBlocked(issues) {
+  issues = issues || [];
+  var sig = JSON.stringify(issues.map(function (i) { return i.message; }));
+  if (S.lastBlockSig === sig) return;
+  S.lastBlockSig = sig;
+  toast(issues.length
+    ? '波形区已锁定：' + issues[0].message + (issues.length > 1 ? '（还有 ' + (issues.length - 1) + ' 条）' : '')
+    : '文本有未提交的修改：波形区已锁定，先保存（Ctrl+S）');
+}
+
+/* 文本一变就允许下一次阻断再提示 */
+export function resetBlockHint() {
+  S.lastBlockSig = undefined;
+}
+
+/* ---------------------- #draftLint：提交被拦时的常驻错误条（§6.2） ---------------------- */
+/* 只负责文案与显隐；点击定位 / 还原按钮由 editor.js 绑定（它管 textarea 与光标）。 */
+
+export function showLint(issues, total, opts) {
+  var box = el.draftLint;
+  if (!box) return;
+  issues = issues || [];
+  if (!issues.length) { hideLint(); return; }
+  var more = Math.max(0, (total || issues.length) - 1);
+  var msg = box.querySelector('.draft-lint-msg');
+  var cnt = box.querySelector('.draft-lint-more');
+  if (msg) msg.textContent = issues[0].message;
+  if (cnt) cnt.textContent = more > 0 ? '还有 ' + more + ' 条' : '';
+  box.title = issues.map(function (i) { return i.message; }).join('\n');
+  box.classList.toggle('warn', !!(opts && opts.warn));
+  box.hidden = false;
+}
+
+export function hideLint() {
+  if (el.draftLint) el.draftLint.hidden = true;
+}
+
+/* 状态角标唯一渲染口：临时消息优先，其次 未载入 / 预检问题 / 未提交锁定 / 有修改 / 已保存。 */
+export function syncEditorBadge() {
   if (!el.editorState) return;
   var st = S.statusMsg;
   var text, cls = '', title;
@@ -78,12 +124,18 @@ function syncEditorBadge() {
     if (st.err) cls = 'err';
     title = st.detail || st.text;
   } else {
-    var dirty = !!S.project && (!!S.dirty || preTextDirty());
-    text = !S.project ? '未载入' : (dirty ? '有修改' : '已保存');
+    var td = !!S.project && preTextDirty();
+    var dirty = !!S.project && (S.dirty || td);
+    var issues = S.precheck || [];
+    if (!S.project) text = '未载入';
+    else if (td && issues.length) text = issues.length + ' 个问题';
+    else if (td) text = '未提交 · 波形区已锁定';
+    else text = dirty ? '有修改' : '已保存';
     if (dirty) cls = 'warn';
     title = text === '有修改'
       ? '有未保存的修改（Ctrl+S 保存）'
-      : (text === '已保存' ? '内容与上次保存一致' : '字幕 / 语音文本框');
+      : (text === '已保存' ? '内容与上次保存一致'
+        : (issues.length ? '切行预检发现问题；保存时以提交那一刻的检测为准' : '文本有未提交修改：波形区只读，Ctrl+S 提交后解锁'));
   }
   if (el.editorState.textContent !== text) el.editorState.textContent = text;
   el.editorState.classList.toggle('warn', cls === 'warn');

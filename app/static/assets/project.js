@@ -1,17 +1,19 @@
 /* project.js — 职责：工程切换、启动页列表、URL 路由（#/p/）、导入与导出。
  * 依赖：state.js（S/el/rt）、api.js（Api）、util.js、status.js、editor.js、lines.js、
- *       playback.js、editing.js、viewport.js。 */
+ *       playback.js、editing.js、viewport.js、checks.js（导出体检）、draft.js（删工程清草稿）。 */
 'use strict';
 
 import { S, el, rt } from './state.js';
 import { Api } from './api.js';
 import { fmtTime, fmtDur, pausePlayback } from './util.js';
-import { toast, setStatus, clearStatus, updateDirtyUI, preTextDirty } from './status.js';
+import { toast, setStatus, clearStatus, updateDirtyUI, preTextDirty, showLint } from './status.js';
 import { applyEditorUI, resetEditor } from './editor.js';
 import { refresh } from './lines.js';
 import { cancelPendingTrackSeek, setLoopChip, buildTracks, pickDefaultTrack, loadPeaks, loadLyrics, saveAll, flushZones } from './playback.js';
 import { closeWordEditor } from './editing.js';
 import { updateScroll } from './viewport.js';
+import { checkModel } from './checks.js';
+import { clearDraft } from './draft.js';
 
 function selectProject(id) {
   var p = null;
@@ -117,6 +119,7 @@ function deleteProject(p) {
   var name = p.name || p.id;
   if (!window.confirm('删除项目「' + name + '」？\n该项目的视频和歌词文件会一起删掉，不能恢复。')) return;
   Api.deleteProject(p.id).then(function () {
+    clearDraft(p.id); /* 草稿暂存跟着工程一起走 */
     toast('已删除项目 ' + name);
     if (S.project && S.project.id === p.id) {
       /* 当前工程被删：先清 hash 再刷新，否则刷新后又会尝试恢复这个已不存在的工程 */
@@ -321,12 +324,22 @@ function triggerExport() {
 
 export function exportQrc() {
   if (!S.project) return;
-  /* /lyrics/export 读磁盘 _qrc.txt。有未保存修改时先保存，
-   * 保存成功（且期间没有新修改）才下载，避免导出旧版本；
+  /* /lyrics/export 读磁盘 _qrc.txt。有未保存修改时先保存，保存成功（且期间没有新修改）才下载；
+   * 然后无条件跑一次只读体检（含干净工程，防磁盘历史脏数据 / 残留「·」占位），有问题阻止下载。
    * 下载名仍由 Content-Disposition 决定（方案 §3.3）。 */
-  if (!S.dirty && !preTextDirty()) { triggerExport(); return; }
+  var health = function () {
+    var issues = checkModel(S.lines);
+    if (issues.length) {
+      S.commitIssues = issues;
+      showLint(issues, issues.length);
+      toast('已阻止导出：' + issues[0].message + (issues.length > 1 ? '（还有 ' + (issues.length - 1) + ' 条）' : ''));
+      return;
+    }
+    triggerExport();
+  };
+  if (!S.dirty && !preTextDirty()) { health(); return; }
   saveAll().then(function (ok) {
-    if (ok) triggerExport();
+    if (ok) health();
     else toast('保存未完成，已取消导出');
   });
 }

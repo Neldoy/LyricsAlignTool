@@ -28,7 +28,7 @@ import { setStatus, toast } from './status.js';
 import { renderPanel, zoomToLine, bindLineList } from './lines.js';
 import { insertWord, deleteWord, bindWordEditor } from './editing.js';
 import { bindEditor } from './editor.js';
-import { togglePlay, setLoopChip, switchTrack, saveAll, flushZones, applyRate, bindMedia, loop } from './playback.js';
+import { togglePlay, setLoopChip, switchTrack, saveAll, flushZones, tryCommitForZone, applyRate, bindMedia, loop } from './playback.js';
 import { applyRoute, goHome, cleanLocalPath, onStartVideoInput, startImport, loadProjects, exportQrc } from './project.js';
 import { updateScroll, bindScroll } from './viewport.js';
 import { waveHost, barHost } from './hosts.js';
@@ -45,7 +45,7 @@ function cacheEls() {
     'lineList', 'lineCount',
     'waveScroll', 'waveScrollThumb',
     'btnSync', 'btnAddWord', 'btnDelWord',
-    'editorPanel', 'editorState', 'btnEditorSync', 'draftEditor',
+    'editorPanel', 'editorState', 'btnEditorSync', 'draftEditor', 'draftLint',
     'draftWrap', 'draftHl', 'draftMirror', 'draftCaret',
     'draftGutter', 'draftGutterInner', 'draftGrid', 'draftGridInner',
     'wordEdit', 'btnZoomLine',
@@ -97,28 +97,57 @@ function bindWaveTools() {
   el.btnDelWord.addEventListener('click', deleteWord);
 }
 
-/* 切换编辑区（文本区 ↔ 波形区）：离开区有未保存修改就先走 saveAll。
- * 预处理模式只有一个保存入口，和切工程前的 flushZones 同口径；
- * 失败时 saveAll 自己报错，当前区照常切换（不阻塞点击）。 */
-function activateZone(zone) {
+/* 切换编辑区（文本区 ↔ 波形区）：切区 = 提交（改版方案 D16）。
+ * 进入波形区前同步跑提交检测：不过则这次点击整条作废（连移播放头/跳行都不做）并定位报错；
+ * 过了再走 saveAll 落盘（失败由 saveAll 报错，点击照常生效）。
+ * 进入文本区只是把焦点挪过去，不触发保存。 */
+var swallowClick = false;
+function activateZone(zone, ev) {
   if (zone !== 'wave' && zone !== 'editor') return;
   if (S.activeZone === zone) return;
   S.activeZone = zone;
   if (!S.project) return;
+  if (zone !== 'wave') return;
+  if (!tryCommitForZone()) {
+    swallowClick = true;
+    if (ev) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+    return;
+  }
   flushZones();
 }
 
 /* 区的判定沿用旧版（方案 §4）：文本区 = 编辑器面板 mousedown / 文本框聚焦；
  * 波形区 = 波形画布 / 字块条 / 左列表 / 横向滚动条 mousedown。
- * 用 capture 保证在区内的业务点击之前先落盘。 */
+ * 用 capture 保证在区内的业务点击之前先提交；提交失败那次 mousedown 被吞掉后，
+ * 紧随其后的 click 也要吞（#lineList 的业务监听是 click，拦 mousedown 拦不住它）。 */
 function bindZoneSwitch() {
   var toEditor = function () { activateZone('editor'); };
-  var toWave = function () { activateZone('wave'); };
+  var toWave = function (e) {
+    /* 波形工具条（音轨/缩放/添删字/保存）不是"切区"：文本脏时也不能被闸门吞掉。
+     * 改模型的按钮自己已有 waveLocked 守卫；切轨/缩放/播放应始终可用。 */
+    if (e && e.target && e.target.closest && e.target.closest('.wave-tools')) {
+      S.activeZone = 'wave';
+      return;
+    }
+    activateZone('wave', e);
+  };
+  var eatClick = function (e) {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  /* 每次新的 mousedown 先作废上一次的吞点击标记：mousedown 后没有 click
+   * （按下后拖出元素）时旧标记会留到下一次，误吞用户的一次正常点击。 */
+  document.addEventListener('mousedown', function () { swallowClick = false; }, true);
   if (el.editorPanel) el.editorPanel.addEventListener('mousedown', toEditor, true);
   if (el.draftEditor) el.draftEditor.addEventListener('focus', toEditor);
   var waveEls = [el.waveWrap, el.wordWrap, el.lineList, el.waveScroll];
   for (var i = 0; i < waveEls.length; i++) {
-    if (waveEls[i]) waveEls[i].addEventListener('mousedown', toWave, true);
+    if (waveEls[i]) {
+      waveEls[i].addEventListener('mousedown', toWave, true);
+      waveEls[i].addEventListener('click', eatClick, true);
+    }
   }
 }
 

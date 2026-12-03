@@ -5,7 +5,7 @@
 import { S, el, rt } from './state.js';
 import { clamp } from './util.js';
 import { recomputeLine, reflowLine, curLine, curWord, snapshot } from './model.js';
-import { toast, markDirty } from './status.js';
+import { toast, markDirty, waveLocked } from './status.js';
 import { refresh, scheduleRefresh, renderPanel } from './lines.js';
 
 var UNDO_LIMIT = 60;
@@ -32,6 +32,7 @@ function restore(s) {
 }
 
 export function undo() {
+  if (waveLocked(true)) return; /* 锁定期撤销栈是旧模型快照，一撤就与文本分叉（D2） */
   if (!S.undo.length) { toast('没有可撤销的操作'); return; }
   S.redo.push(snapshot());
   restore(S.undo.pop());
@@ -39,6 +40,7 @@ export function undo() {
 }
 
 export function redo() {
+  if (waveLocked(true)) return;
   if (!S.redo.length) { toast('没有可重做的操作'); return; }
   S.undo.push(snapshot());
   restore(S.redo.pop());
@@ -52,6 +54,7 @@ export function redo() {
  * 交换：start 滑过自己的 end（或 end 滑过 start）时两根光标互换身份，永远保持 start ≤ end。
  * 返回编辑后被拖光标的新身份（'start'/'end'），拖拽手势据此在跨越后继续控制同一根光标。 */
 export function editWordAt(idx, kind, ms, opts) {
+  if (waveLocked(true)) return kind;
   /* opts.line：字块条上点到别的行时由调用方指定目标行，缺省仍是当前行 */
   var l = (opts && opts.line != null) ? S.lines[opts.line] : curLine();
   if (!l || !l.words || !l.words[idx]) return kind;
@@ -59,6 +62,8 @@ export function editWordAt(idx, kind, ms, opts) {
   var v = Math.round(ms);
   v = clamp(v, 0, S.durationMs || v);
   var w = l.words[idx];
+  var oldStart = w.start_ms;
+  var oldEnd = w.end_ms;
   var prev = idx > 0 ? l.words[idx - 1] : null;
   var next = idx < l.words.length - 1 ? l.words[idx + 1] : null;
   if (kind === 'start') {
@@ -73,7 +78,8 @@ export function editWordAt(idx, kind, ms, opts) {
         kind = 'end';
       }
       /* 放不下（后字紧贴/重叠）：不动，宁可拖不动也不压到邻字 */
-    } else {
+    } else if (v < w.end_ms) {
+      /* 拖到与终点相等也不动：每字至少 1ms（改版方案 §4.1 连带修复） */
       w.start_ms = v;
     }
   } else {
@@ -88,17 +94,23 @@ export function editWordAt(idx, kind, ms, opts) {
         kind = 'start';
       }
       /* 放不下（前字紧贴/重叠）：不动 */
-    } else {
+    } else if (v > w.start_ms) {
       w.end_ms = v;
     }
   }
   recomputeLine(l);
-  markDirty();
-  scheduleRefresh(false);
+  /* 只有真的改了字时间才置脏/要求重算窗口：拖了但没动（贴合/0ms 保护）不能
+   * 让下一次保存把 D14 的权威窗口按首末字缩窄。 */
+  if (w.start_ms !== oldStart || w.end_ms !== oldEnd) {
+    S.winDirty = true;
+    markDirty();
+    scheduleRefresh(false);
+  }
   return kind;
 }
 
 export function shiftLine(delta, opts) {
+  if (waveLocked(true)) return;
   var l = curLine();
   if (!l || !l.words || !l.words.length) return;
   if (!opts || !opts.noUndo) pushUndo();
@@ -114,6 +126,7 @@ export function shiftLine(delta, opts) {
     l.words[k].end_ms += d;
   }
   recomputeLine(l);
+  S.winDirty = true; /* 整行平移改字时间，窗口需按首末字重算 */
   markDirty();
   scheduleRefresh(false);
 }
@@ -128,9 +141,10 @@ export function nudgeWord(kind, delta) {
 
 /* 所有文本类编辑（改字/改整行/插/删/拆/并）都走 commitEdit：
  * 快照 → 变更 → 清理空行 → 重拼行 → 入撤销栈 → 重绘。
- * opts.keepEmpty：保留 0 字行 —— "待对齐"行 words 为空，不能被当垃圾清掉。 */
+ * 锁定期（文本未提交）一律拒绝（D2 总闸）。 */
 function commitEdit(mutate, opts) {
   var keepEmpty = !!(opts && opts.keepEmpty);
+  if (waveLocked(true)) return false;
   if (!S.lines.length && !keepEmpty) return false;
   var before = snapshot();
   var plan = mutate();
@@ -138,21 +152,16 @@ function commitEdit(mutate, opts) {
   var i;
   var removed = 0;
   if (!keepEmpty) {
+    /* 加载迁移（D17）后模型里不存在"有文本、无字"的行，无字行一律是编辑残留的真空行 */
     for (i = S.lines.length - 1; i >= 0; i--) {
       var ln = S.lines[i];
       if (!ln.words || !ln.words.length) {
-        /* 有文本的 0 字行 = "待对齐"行（DESIGN §4.5）——任何编辑入口都不清掉，
-         * 否则下一次保存会把该行从模型里永久写没；只清真正无字无文本的空行 */
-        if (ln.text) continue;
         S.lines.splice(i, 1);
         if (i < plan.line) removed++;
       }
     }
   }
-  for (i = 0; i < S.lines.length; i++) {
-    /* 0 字行（待对齐）没有字可拼，text 原样保留 */
-    if (S.lines[i].words && S.lines[i].words.length) reflowLine(S.lines[i]);
-  }
+  for (i = 0; i < S.lines.length; i++) reflowLine(S.lines[i]);
   if (!S.lines.length) {
     S.curLine = -1;
     S.curWord = 0;
@@ -163,6 +172,7 @@ function commitEdit(mutate, opts) {
   S.undo.push(before);
   if (S.undo.length > UNDO_LIMIT) S.undo.shift();
   S.redo.length = 0;
+  S.winDirty = true; /* 改字/增删/拆并都改了字时间，窗口需按首末字重算 */
   markDirty();
   refresh(true);
   return true;
@@ -172,6 +182,14 @@ function commitEdit(mutate, opts) {
 function opReplaceWord(idx, chars) {
   var l = curLine();
   if (!l || !l.words || !l.words[idx] || !chars || !chars.length) return null;
+  /* QRC 用 ASCII 括号分隔 `字(start,dur)`，字本身不能含括号（复核 H2）：
+   * 否则导出的 token 会被消费端解析错位，文本也无法再解析回来。 */
+  for (var ci = 0; ci < chars.length; ci++) {
+    if (/[()]/.test(chars[ci])) {
+      toast('字里不能有英文括号 ( )（QRC 用它们包时间）');
+      return null;
+    }
+  }
   var w = l.words[idx];
   if (chars.length === 1) {
     if (w.char === chars[0]) return null;
@@ -180,13 +198,20 @@ function opReplaceWord(idx, chars) {
     var s = w.start_ms;
     var e = w.end_ms;
     var n = chars.length;
+    /* 每段至少 1ms（§4.1 连带修复）：原字时长不够分就拒绝，别造 0 段 */
+    if (e - s < n) {
+      toast('该字只有 ' + (e - s) + 'ms，拆不成 ' + n + ' 个字（每字至少 1ms）');
+      return null;
+    }
     var arr = [];
-    for (var i = 0; i < n; i++) {
-      arr.push({
-        char: chars[i],
-        start_ms: Math.round(s + (e - s) * i / n),
-        end_ms: Math.round(s + (e - s) * (i + 1) / n)
-      });
+    for (var i = 0; i < n; i++) arr.push({ char: chars[i], start_ms: 0, end_ms: 0 });
+    var bounds = [s];
+    for (var b = 1; b < n; b++) {
+      bounds.push(Math.max(Math.round(s + (e - s) * b / n), bounds[b - 1] + 1));
+    }
+    for (var k = 0; k < n; k++) {
+      arr[k].start_ms = bounds[k];
+      arr[k].end_ms = k === n - 1 ? e : bounds[k + 1];
     }
     arr[0].start_ms = s;
     arr[n - 1].end_ms = e;
@@ -198,7 +223,8 @@ function opReplaceWord(idx, chars) {
 /* 插字：在当前字之前插入占位字。
  * 前面空隙 ≥50ms：新字填满整个空隙；
  * 空隙 <50ms（含拖动贴合的 end+1 状态）或行首：空隙连同当前字前 40% 一起给新字，
- * 当前字保留后 60%。50ms 以下单独成字没有意义，视为紧贴。 */
+ * 当前字保留后 60%。50ms 以下单独成字没有意义，视为紧贴。
+ * 新字与当前字都至少 1ms（§4.1 连带修复）：放不下就不插。 */
 function opInsertWord(idx) {
   var l = curLine();
   if (!l || !l.words || !l.words.length) return null;
@@ -209,12 +235,17 @@ function opInsertWord(idx) {
   if (cur && prev && cur.start_ms - prev.end_ms >= 50) {
     w = { char: '·', start_ms: prev.end_ms, end_ms: cur.start_ms };
   } else if (cur) {
-    var cut = Math.round(cur.start_ms + (cur.end_ms - cur.start_ms) * 0.4);
-    w = { char: '·', start_ms: prev ? prev.end_ms : cur.start_ms, end_ms: cut };
+    var from = prev ? prev.end_ms : cur.start_ms;
+    var cut = clamp(Math.round(cur.start_ms + (cur.end_ms - cur.start_ms) * 0.4), from + 1, cur.end_ms - 2);
+    if (cut < from + 1 || cut > cur.end_ms - 2) return null; /* 当前字太短，分不出两段 */
+    w = { char: '·', start_ms: from, end_ms: cut };
     cur.start_ms = cut + 1; /* 与相邻字至少留 1ms 贴合间隙 */
   } else {
+    /* 行末：撑到本行窗口终点（D14）；没有余量就不插 */
     var t = prev ? prev.end_ms : l.start_ms;
-    w = { char: '·', start_ms: t, end_ms: t };
+    var we = Number(l.win_end_ms);
+    if (!(we > t)) return null;
+    w = { char: '·', start_ms: t, end_ms: we };
   }
   l.words.splice(idx, 0, w);
   return { line: S.curLine, word: idx };
@@ -247,11 +278,13 @@ function editWordText(idx, chars) {
 }
 
 export function insertWord() {
+  if (waveLocked(true)) return;
   if (S.curWord < 0) { toast('先选中一个字再插字'); return; }
-  if (!commitEdit(function () { return opInsertWord(S.curWord); })) toast('无法插字');
+  if (!commitEdit(function () { return opInsertWord(S.curWord); })) toast('无法插字（相邻字太短，分不出 1ms）');
 }
 
 export function deleteWord() {
+  if (waveLocked(true)) return;
   if (!commitEdit(function () { return opDeleteWord(S.curWord); })) toast('无法删字');
 }
 
@@ -270,6 +303,7 @@ export function mergePrevLine() {
 /* 改字（Enter）：#wEdit 输入框已随"当前字"面板删除，
  * 改字统一走字块条上的就地输入框（与双击同一入口）；空值提交 = 删除该字。 */
 export function openWordEditorAtCurrent() {
+  if (waveLocked(true)) return;
   var w = curWord();
   if (!w) { toast('先选中一个字再改字'); return; }
   if (!rt.bar) return;
@@ -284,6 +318,7 @@ export function openWordEditorAtCurrent() {
 /* ---------------------- 字块条就地改字（双击） ---------------------- */
 
 export function openWordEditor(line, word, rect) {
+  if (waveLocked(true)) return;
   var l = S.lines[line];
   if (!l || !l.words || !l.words[word] || !rect) return;
   S.curLine = line;

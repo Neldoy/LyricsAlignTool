@@ -6,8 +6,8 @@
 // 做什么:
 //   用 ffmpeg 生成 20s / 640x360 / 4 条音轨的测试视频（缓存在系统临时目录），
 //   起一个空数据目录的临时后端和无头 Chrome，通过 CDP 走完整流程：
-//   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 快捷键 -> 切轨
-//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 54 项断言。
+//   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 复制块被拦/修对/重载
+//   -> 快捷键 -> 切轨 -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 79 项断言。
 //
 // 选项:
 //   --repo <path>   仓库根目录（默认：本脚本所在目录的上一级）
@@ -261,6 +261,21 @@ function click(selector) {
     el.click();
     return true;
   })()`);
+}
+
+/* 真实鼠标拖拽（Input.dispatchMouseEvent 才有 user activation，程序化事件不算）。
+ * x/y 相对元素内容区，dx 为水平位移；用于验证锁定期波形边界拖不动。 */
+async function drag(selector, x, y, dx) {
+  const box = await evaluate(`(() => {
+    const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  })()`);
+  const px = box.left + Math.max(0, Math.min(x, box.width - 1));
+  const py = box.top + Math.max(0, Math.min(y, box.height - 1));
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: px, y: py, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px + dx, y: py, button: 'left', buttons: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: px + dx, y: py, button: 'left', clickCount: 1 });
+  await sleep(120);
 }
 
 // ---------------------------------------------------------------- 进程管理
@@ -530,9 +545,9 @@ async function main() {
       readOnly: __preEditorState().readOnly,
       activeZone: __preEditorState().activeZone
     }))()`);
-    const blockCount = (st.value.match(/^\[字幕\]/gm) || []).length;
+    const blockCount = (st.value.match(/^\[语音\]/gm) || []).length;
     check('工程行数 > 0', st.lines > 0, String(st.lines));
-    check('文本框块数 = 模型行数', blockCount === st.lines, `${blockCount} vs ${st.lines}`);
+    check('文本框语音行数 = 模型行数', blockCount === st.lines, `${blockCount} vs ${st.lines}`);
     check('行号槽号数 = 模型行数', st.gutter.numbers.length === st.lines, `${st.gutter.numbers.length} vs ${st.lines}`);
     check('块间分隔线数 = 行数-1', st.gutter.separators.length === Math.max(0, st.lines - 1),
       `${st.gutter.separators.length} vs ${st.lines - 1}`);
@@ -582,7 +597,7 @@ async function main() {
     const dirtyUi = await evaluate(`(() => ({ state: __preEditorState().editorState,
       syncDisabled: __preEditorState().btnSyncDisabled,
       editorSyncDisabled: __preEditorState().btnEditorSyncDisabled }))()`);
-    check('编辑后角标 = 有修改', dirtyUi.state === '有修改', JSON.stringify(dirtyUi));
+    check('编辑后角标 = 未提交锁定', dirtyUi.state === '未提交 · 波形区已锁定', JSON.stringify(dirtyUi));
     check('编辑后两个保存按钮可用', dirtyUi.syncDisabled === false && dirtyUi.editorSyncDisabled === false, JSON.stringify(dirtyUi));
 
     const saved = await evaluate(`window.__saveAll().then(ok => ({ ok, s: __preEditorState() }))`);
@@ -601,6 +616,137 @@ async function main() {
     check('导出文件名头正确', (exp.headers.get('content-disposition') || '').includes("filename*=UTF-8''"),
       exp.headers.get('content-disposition'));
 
+    /* D14：文本脏时 [语音] 括号是权威窗口；保存后文本变干净，再按一次保存不得缩窄窗口 */
+    const wideWin = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const blocks = ta.value.split('\\n\\n');
+      const m = blocks[${editInfo.idx}].match(/^(\\[语音\\] \\[)(\\d+),(\\d+)\\]/m);
+      if (!m) return { error: '找不到 [语音] 括号' };
+      const s = Number(m[2]);
+      const d = Number(m[3]);
+      const ns = Math.max(0, s - 50);
+      const nd = d + 100;
+      blocks[${editInfo.idx}] = blocks[${editInfo.idx}].replace(m[0], m[1] + ns + ',' + nd + ']');
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, blocks.join('\\n\\n'));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ns, nd, end: ns + nd };
+    })()`);
+    if (wideWin.error) fail(wideWin.error);
+    const wideSave = await evaluate(`window.__saveAll().then(ok => ({ ok, undo: __editState().undo }))`);
+    check('改宽 [语音] 窗口后保存成功', wideSave.ok === true, JSON.stringify(wideSave));
+    check('提交后模型撤销栈已清空', wideSave.undo === 0, String(wideSave.undo));
+    const diskWide = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
+    check('宽窗口已落盘（D14 权威值）',
+      diskWide.lines[editInfo.idx].win_start_ms === wideWin.ns &&
+      diskWide.lines[editInfo.idx].win_end_ms === wideWin.end,
+      JSON.stringify([diskWide.lines[editInfo.idx].win_start_ms, diskWide.lines[editInfo.idx].win_end_ms]));
+    const cleanSave = await evaluate(`window.__saveAll().then(ok => ok)`);
+    const diskClean = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
+    check('文本干净再保存不缩窄窗口', cleanSave === true &&
+      diskClean.lines[editInfo.idx].win_start_ms === wideWin.ns &&
+      diskClean.lines[editInfo.idx].win_end_ms === wideWin.end,
+      JSON.stringify([diskWide.lines[editInfo.idx].win_start_ms, diskClean.lines[editInfo.idx].win_start_ms]));
+    const undoBefore = await evaluate(`JSON.stringify(__lyricsState())`);
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }))`);
+    await sleep(200);
+    const undoAfter = await evaluate(`JSON.stringify(__lyricsState())`);
+    check('提交后 Ctrl+Z 不会改回旧模型', undoBefore === undoAfter);
+
+    // ---------- 提交语义：复制块 -> 保存被拦 -> 修对 -> 保存 -> 重载 ----------
+    const beforeCopy = await evaluate(`__editState()`);
+    const copied = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const blocks = ta.value.split('\\n\\n');
+      blocks.splice(3, 0, blocks[2]);
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, blocks.join('\\n\\n'));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { blocks: blocks.length };
+    })()`);
+    check('复制块后文本语音行 = 模型行 + 1', copied.blocks === beforeCopy.lines + 1,
+      `${copied.blocks} vs ${beforeCopy.lines + 1}`);
+
+    const blocked = await evaluate(`window.__saveAll().then(ok => ({
+      ok, s: __preEditorState(), lint: __draftLint(), edit: __editState(),
+      gutter: __gutterState().numbers.length
+    }))`);
+    check('复制块后保存被拦', blocked.ok === false, JSON.stringify(blocked).slice(0, 400));
+    check('被拦后 #draftLint 显示第一条问题', blocked.lint.hidden === false && blocked.lint.text.length > 0,
+      JSON.stringify(blocked.lint));
+    check('被拦后角标 = 问题数', /^\d+ 个问题$/.test(blocked.s.editorState), blocked.s.editorState);
+    check('被拦后左列表标题标出文本语音行数',
+      blocked.s.lineCount.includes('文本') && blocked.s.lineCount.includes('未提交'), blocked.s.lineCount);
+    check('被拦后模型行数不变', blocked.edit.lines === beforeCopy.lines, `${blocked.edit.lines} vs ${beforeCopy.lines}`);
+    check('被拦后行号槽按文本显示 N+1', blocked.gutter === beforeCopy.lines + 1,
+      `${blocked.gutter} vs ${beforeCopy.lines + 1}`);
+    check('被拦后波形区锁定', blocked.s.locked === true);
+    const diskAfterBlock = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
+    check('被拦后磁盘 lyrics.json 未变', (diskAfterBlock.lines || []).length === beforeCopy.lines,
+      `${(diskAfterBlock.lines || []).length} vs ${beforeCopy.lines}`);
+
+    /* 锁定期：键盘改字 / 波形边界拖拽都必须无效（真实鼠标事件，走 zone 拦截） */
+    const lockProbe = await evaluate(`(() => {
+      __barClickWord(2, 0);
+      const before = __lyricsState();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Insert', code: 'Insert', bubbles: true, cancelable: true }));
+      return { before, after: __lyricsState() };
+    })()`);
+    check('锁定期 Insert 不改模型', JSON.stringify(lockProbe.before) === JSON.stringify(lockProbe.after));
+
+    const dragProbe = await evaluate(`(() => {
+      const s = __waveState();
+      const l = __lyricsState()[2];
+      const r = document.getElementById('waveCanvas').getBoundingClientRect();
+      return {
+        x: (l.words[0].start_ms - s.viewStartMs) * s.pxPerMs,
+        y: r.height / 2,
+        before: __lyricsState()
+      };
+    })()`);
+    await drag('#waveCanvas', dragProbe.x, dragProbe.y, 18);
+    const dragAfter = await evaluate(`__lyricsState()`);
+    check('锁定期拖波形边界不改模型', JSON.stringify(dragAfter) === JSON.stringify(dragProbe.before));
+
+    /* 改对：删掉复制块，追加一条时间接在末尾的新行（唯一合法位置） */
+    const fixedText = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const blocks = ta.value.split('\\n\\n');
+      blocks.splice(3, 1);
+      const lines = __lyricsState();
+      const t = lines[lines.length - 1].end_ms + 1000;
+      blocks.push('[语音] [' + t + ',1000]测(' + t + ',500)试(' + (t + 500) + ',500)');
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, blocks.join('\\n\\n'));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { t, blocks: blocks.length };
+    })()`);
+    check('修对后文本语音行 = 模型行 + 1', fixedText.blocks === beforeCopy.lines + 1,
+      `${fixedText.blocks} vs ${beforeCopy.lines + 1}`);
+
+    const fixedSave = await evaluate(`window.__saveAll().then(ok => ({
+      ok, s: __preEditorState(), lint: __draftLint(), edit: __editState()
+    }))`);
+    check('修正时间后保存成功', fixedSave.ok === true, JSON.stringify(fixedSave).slice(0, 400));
+    check('保存后模型 = N+1 且解锁', fixedSave.edit.lines === beforeCopy.lines + 1 && fixedSave.s.locked === false,
+      JSON.stringify(fixedSave.edit) + ' / locked=' + fixedSave.s.locked);
+    check('保存后 #draftLint 收起', fixedSave.lint.hidden === true, JSON.stringify(fixedSave.lint));
+    check('保存后角标 = 已保存', fixedSave.s.editorState === '已保存', fixedSave.s.editorState);
+
+    await send('Page.navigate', { url: base + '/#/p/' + encodeURIComponent(PROJECT_NAME) });
+    await waitFor(`document.readyState === 'complete'`, 20000, '重载工程');
+    await waitFor(`typeof window.__preEditorState === 'function' && __editState().lines === ${beforeCopy.lines + 1}`,
+      30000, '重载后行数');
+    const reloaded = await evaluate(`(() => {
+      const ls = __lyricsState();
+      let mono = true;
+      for (let i = 1; i < ls.length; i++) if (ls[i - 1].end_ms > ls[i].start_ms) mono = false;
+      return { n: ls.length, mono, last: ls[ls.length - 1].text };
+    })()`);
+    check('重载后仍是 N+1 行', reloaded.n === beforeCopy.lines + 1, `${reloaded.n} vs ${beforeCopy.lines + 1}`);
+    check('重载后行序时间单调', reloaded.mono === true);
+    check('重载后新增行内容保留', reloaded.last === '测试', reloaded.last);
+
     // ---------- 键盘编辑 / 撤销 ----------
     const press = (key, code, mods = {}) => evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ key, code, bubbles: true, cancelable: true, ...mods })}))`);
     await evaluate(`__barClickWord(0, 0)`);
@@ -614,6 +760,19 @@ async function main() {
     const k2 = await evaluate(`__editState()`);
     check('Ctrl+Z 撤销添字', k2.words === k0.words, `${k1.words} -> ${k2.words}`);
     check('撤销栈已减少', k2.undo < k1.undo, `${k1.undo} -> ${k2.undo}`);
+
+    /* 改字入口不能输入 ASCII 括号：QRC 用 `字(start,dur)` 分隔，括号会破坏导出/回解析 */
+    const parenBefore = await evaluate(`(() => {
+      __barClickWord(0, 1); /* 刚撤销后选中的是 0，再点 0 会取消选中（toggle） */
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+      return { ch: __lyricsState()[0].words[1].char, open: !document.getElementById('wordEdit').hidden };
+    })()`);
+    await setInput('#wordEdit', '(笑)');
+    await evaluate(`document.getElementById('wordEdit').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }))`);
+    await sleep(150);
+    const parenAfter = await evaluate(`(() => ({ ch: __lyricsState()[0].words[1].char, hidden: document.getElementById('wordEdit').hidden }))()`);
+    check('改字拒绝英文括号', parenBefore.open === true && parenAfter.ch === parenBefore.ch && parenAfter.hidden === true,
+      JSON.stringify([parenBefore, parenAfter]));
 
     const t0 = await evaluate(`__editState()`);
     await press('Tab', 'Tab');

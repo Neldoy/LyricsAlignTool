@@ -44,7 +44,8 @@ data/<项目名>/
            "words":[{"char":"富","start_ms":12040,"end_ms":12400}],
            "ocr_text":"富贵富家住","asr_raw_text":"富贵富家住",
            "ocr_start_ms":12000,"ocr_end_ms":16000,"kind":"ocr",
-           "aligned":false,"flags":[]}]}
+           "aligned":false,"flags":[],
+           "win_start_ms":12000,"win_end_ms":15900}]}
 ```
 
 时间一律**毫秒**，一律存 start/end。行 `start_ms` = 行内第一字 `start_ms`、行 `end_ms` =
@@ -52,6 +53,13 @@ data/<项目名>/
 `ocr_text/asr_raw_text/ocr_start_ms/ocr_end_ms/
 kind/aligned/flags` 口径见 `预处理流程与前端展示方案.md` §3.2。`meta.ocr_filename` 只用于
 派生 QRC 交付名，不进入 QRC 内容。旧 v1 文档读入后按 v2 规范化落盘。
+
+`words[].char` 是 ASR token 文本：通常是一个汉字，也可以是英文词或多字 token（预处理原样
+保留，如 `Feel`、`你好`）；编辑器格式 `token(start,dur)` 由括号定界，不要求单码点。
+
+`win_start_ms / win_end_ms`（2026-12-03，改版方案 D14）是 `[语音]` 行括号的**权威窗口**，
+只服务编辑器显示与保存前的 L1 行内校验，**导出不读**（QRC 行头仍按首末字）。旧数据缺这两个
+字段时前端按首末字兜底并视为已自愈；后端 normalize 会保留字段（缺省为 `null`）。
 
 ## 2. HTTP API
 
@@ -67,7 +75,7 @@ kind/aligned/flags` 口径见 `预处理流程与前端展示方案.md` §3.2。
 | GET | `/api/projects/<id>/audio?track=<n>` | 抽第 n 条音轨，缓存为 `.cache/a<n>.m4a`，Range 流式 |
 | GET | `/api/projects/<id>/peaks?track=<n>` | `{duration_ms, points:[0..1 × ≤8000]}`（分桶取峰值） |
 | GET | `/api/projects/<id>/lyrics` | 返回 lyrics.json；不存在则返回空 v2 文档（不落盘） |
-| POST | `/api/projects/<id>/lyrics/save` | body = v2 文档；normalize → 写 lyrics.json → 重写 `<输入名去_ocr>_<首字ms>_qrc.txt`（过滤无语音占位行、`[ti:未知]`）→ 返回 `{doc, qrc_name, first_ms}`。唯一保存入口 |
+| POST | `/api/projects/<id>/lyrics/save` | body = v2 文档；normalize → 写 lyrics.json → 重写 `<输入名去_ocr>_<首字ms>_qrc.txt`（过滤无语音占位行、`[ti:未知]`）→ 返回 `{doc, qrc_name, first_ms, warnings}`。`warnings` 是后端镜像体检（L1/L2 + 插字占位符 `·`，只报警不阻断，防前端 JS bug）；唯一保存入口 |
 | GET | `/api/projects/<id>/lyrics/export` | 直接返回当前 `_qrc.txt`（缺失时由 json 现场生成并写盘），不写 `lyrics.txt`；`Content-Disposition: attachment`，下载名同文件名 |
 
 QRC 序列化口径（`lyrics_to_qrc`）：`[ti:未知]`、`[ar:]` 置空、`[al:未知专辑]`、`[by:]` 置空、
@@ -84,7 +92,7 @@ QRC 序列化口径（`lyrics_to_qrc`）：`[ti:未知]`、`[ar:]` 置空、`[al
 
 ## 3. 页面结构（单页，`/` 直接返回 index.html）
 
-页面加载后先显示**启动输入页**（`#startMask` 覆盖层）：粘贴/输入「视频路径 + 歌词路径」（`[字幕]`+`[语音]` 对比文件，可选项目名）→ 点「导入」→ `POST /api/projects/import` → 直接进入该项目校对界面；或点「已有项目」列表进入（每行右侧「删除」可删掉整个项目目录，弹窗确认）。输入视频路径时，歌词路径按"去掉最后一个后缀 + `_ocr.txt`"自动带出（`ep01.mp4` / `ep01.ts` → `ep01_ocr.txt`）；歌词框被手动改过后不再覆盖。歌词文件必须是 `[字幕]`+`[语音]` 对比文件，旧 QRC 初稿/纯文本会被 400 拒绝。顶栏 `#projSel` 切换项目不受影响。
+页面加载后先显示**启动输入页**（`#startMask` 覆盖层）：粘贴/输入「视频路径 + 歌词路径」（`[字幕]`+`[语音]` 对比文件，可选项目名）→ 点「导入」→ `POST /api/projects/import` → 直接进入该项目校对界面；或点「已有项目」列表进入（每行右侧「删除」可删掉整个项目目录，弹窗确认）。输入视频路径时，歌词路径按"去掉最后一个后缀 + `_ocr.txt`"自动带出（`ep01.mp4` / `ep01.ts` → `ep01_ocr.txt`）；歌词框被手动改过后不再覆盖。歌词文件必须是 `[字幕]`+`[语音]` 对比文件，旧 QRC 初稿/纯文本会被 400 拒绝。顶栏没有项目下拉（12-02 取消）：切换工程走启动页列表或 `#/p/<id>` 路由。
 
 **地址栏路由**（2026-12-02）：进入工程时把 id 写进 hash `#/p/<id>`（`history.pushState`，不触发额外 hashchange）；刷新 / 前进后退 / 直接粘贴链接都会按地址恢复工程，工程列表加载完成（`fillProjects`）后由 `applyRoute()` 校验 id 存在再进入。hash 为空（`/`）显示启动页；hash 指向的工程不存在或已删除 → `replaceState` 清 hash、回启动页并 toast「项目不存在或已删除」；删除当前工程先清 hash 再 `location.reload()`。切换工程失败（切换前同步失败）时地址回滚到原工程。顶栏「返回」回启动页（先自动保存，失败则留在工程并报错）；启动页项目列表进入工程走 `enterProject`，保证 hash 同步。
 
@@ -120,18 +128,21 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 
 ### 3.1 DOM id（B 必须用这些 id，A 不关心）
 
-`#btnHome #topTitle #btnImport #importFile #btnExport #trackSel #zoomFit
+`#btnHome #topTitle #btnExport #trackSel #zoomFit
 #btnZoomLine #video #stage
 #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
 #wordWrap #wordCanvas #wordEdit #lineList #lineCount
-#editorPanel #editorState #btnEditorSync #draftWrap #draftHl
+#editorPanel #editorState #btnEditorSync #draftLint #draftWrap #draftHl
 #draftMirror #draftCaret #draftEditor #draftGutter #draftGutterInner #draftGrid #draftGridInner
 #btnPlay #player #timeCur #timeTotal #speedSel #loopChip #btnLoopClear #toast(动态创建)
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
 
+`#stage` / `#waveTools` 只是保留锚点（样式实际用 `.stage` / `.wave-tools`，无 JS 消费者）；
+新增交互请按 class 或新建 id，不要指望这两个 id。
+
 编辑器使用同一套文本框 id：
 `#draftWrap` `#draftEditor` `#draftGutter` `#draftGrid` `#draftHl` `#draftMirror`
-左列表：`.line-item.active`（选中蓝）/ `.line-item.playing`（播放红）。
+左列表：`.line-item.active`（当前行蓝）；`.line-item.playing` 已不存在（选中与播放合并成单一当前行）。
 
 批 1/2 已删除的 id（不得再引用）：`#btnSave #wChar #wStart #wEnd #wDur #ws-50 #ws-10 #ws10 #ws50
 #we-50 #we-10 #we10 #we50 #wsHead #weHead #wEdit #lineText #btnApplyText #lineTimeInfo
@@ -141,15 +152,17 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 "适配"改名"整曲波形"沿用 `#zoomFit`，"缩放到本行"改名"本行波形"沿用 `#btnZoomLine`）。
 12-02 三改删除的 id：`#btnFold`（视频小窗不再折叠，改按舞台高度自适应宽度）。
 12-02 晚删除的 id：`#btnFillGaps`（一键匹配并入导入预处理，界面不再提供）。
+12-02 起不再存在的 id：`#projSel`（顶栏项目下拉取消）、`#btnImport #importFile`（旧上传表单，改启动页路径导入 `#startVideo/#startLyric/#btnStartUpload`）。
 
 ### 3.2 前端模块与加载（2026-12-03）
 
 `app/static/index.html` 只加载一个模块入口：
 `<script type="module" src="/static/assets/main.js">`，没有其他 `<script>`；除 `debug.js` 的 `window.__*` 调试钩子外，没有全局业务函数（其中 `__saveAll` 会触发保存）。
 
-19 个 ES 模块按职责拆分（完整职责与行数见 `HANDOVER.md §3`）：`main.js` 是薄入口；
+22 个 ES 模块按职责拆分（完整职责与行数见 `HANDOVER.md §3`）：`main.js` 是薄入口；
 `state.js` 持有全局状态 `S`、DOM 引用 `el` 与唯一共享视图引用 `rt.view / rt.bar`；
-`pre_text.js`、`canvas.js`、`api.js` 是无依赖叶子模块。
+`pre_text.js`、`text_sync.js`、`checks.js`、`draft.js` 是无 DOM 的纯函数模块（前三者由
+Node 单测直接覆盖）；`pre_text.js`、`draft.js`、`canvas.js`、`api.js` 没有 import（叶子）。
 
 允许的函数级循环：`editor.js ↔ lines.js`、`lines.js ↔ playback.js`、
 `playback.js → editing.js → lines.js`。这些循环只在函数体内互调，模块顶层不做调用或初始化。
@@ -188,21 +201,36 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 | I / O | start / end = 播放头 |
 | S | 播放当前行；Q/W/E/D = 起点前500 / 止点后500 / 行首500 / 行尾500 |
 | Ctrl+S | 统一调 `saveAll()`（与 `#btnSync` / `#btnEditorSync` 等价）：写 lyrics.json + 交付 QRC |
-| Ctrl+Z / Ctrl+Y | 撤销 / 重做（快照栈，≥50 步） |
+| Ctrl+Z / Ctrl+Y | 撤销 / 重做（快照栈，≥50 步）；焦点在文本框时走浏览器原生撤销，不进模型撤销栈 |
 | F | 适配缩放 |
 | Esc | 取消选中当前字（回到导航态：波形点击只移播放轴） |
 | ↑ ↓ | 上一行 / 下一行 |
 
-焦点在输入框（INPUT/TEXTAREA/SELECT）时，除 Ctrl+S / Ctrl+Z 外全部不拦截。
+焦点在输入框（INPUT/TEXTAREA/SELECT）时，除 Ctrl+S 外全部不拦截（Ctrl+Z/Y 交给文本框原生撤销）。
 
-### 4.3 质量提示（前端计算，只标红不阻止）
+**文本未提交（`preTextDirty()`）= 波形区锁定**（改版方案 D2）：改模型的键（`I` `O` `[` `]`
+`;` `'`、`Insert` `Delete`、`Enter`、`Ctrl+Z/Y`）一律无效并提示；播放（空格/`S`/`Q W E D`）、
+缩放（`F`/`Z`）、走字（`Tab`）、换行（`↑↓`）、点左列表、点波形仍可用。
+例外：从文本区切到波形区的**第一次点击**要先过提交检测，不过则那一次点击整条作废（见 §4.9）。
 
-- 行/字 `end <= start`（错误）
-- 相邻字重叠 > 0ms（警告）
-- 时间越出 `[0, duration_ms]`（警告）
-- 行时长 < 500ms（警告）
+### 4.3 质量提示（阻断与警告分开）
 
-行列表用左侧 3px 色条 + 文字变红提示；点击行 → 播放头跳行首并选中该行首字。
+**只在保存（提交）时阻断保存**的有两层（判据见 `改版方案-编辑区提交与行时间校验.md` §4.1/§4.2）：
+
+- **L1 行内**：行窗口正时长；首字不早于窗口起点、末字不晚于窗口终点；每字正时长；
+  相邻字不交叉/不倒挂（`prev.end <= cur.start`）。
+- **L2 行间**：按文本顺序相邻两行 `a.end > b.start` 即阻断（同时抓重叠与行序倒挂；
+  首尾相接 `==` 放行）。
+- L0 语法（解析）与插字占位符 `·` 阻断**文本路径**；纯波形路径（文本不脏）保存时只由后端
+  `warnings` 提示，`·` 由导出前的无条件体检阻断（两条路径都拦，只是拦截时点不同）。
+
+只提示、不阻断的（左列表行 `title`）：
+
+- 行时长 < 500ms（≤0 已升级为 L1 阻断）
+- 时间越出整片 `[0, duration_ms]`（这是全片边界，与行内窗口 `win_*` 不是一回事）
+
+行列表不再加质量色（12-02 决定保持），点击行 → 播放头跳行首并选中该行首字。
+提交被拦时问题显示在 `#draftLint`（第一条 + 还有 N 条），切行预检只画行号槽红点与角标计数。
 
 ### 4.4 字块条
 
@@ -211,23 +239,24 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 
 ### 4.5 文本编辑（ASR 会错字、也会把"一句"拆错行）
 
-**原则**：改字不能顺手把时间丢掉。所有编辑都走同一个提交通道，进撤销栈。
+**原则**：改字不能顺手把时间丢掉。波形区编辑走 `editing.commitEdit()`（进模型撤销栈）；
+文本框编辑走 `editor.commitText()`（不进入模型撤销栈，靠浏览器原生撤销 + 草稿暂存）。
 
 | 操作 | 入口 | 语义 |
 |---|---|---|
 | 改字 | 双击字块条上的字块；或快捷键 `Enter`（选中字后就地输入） | 输入 1 个字 = 替换；输入 N>1 个字 = 把该字拆成 N 个字，时间在 `[start, end]` 内均分（不改动后续字） |
-| 改整行文本 | **右侧文本框 `#draftEditor`**：直接改 `[字幕]` / `[语音]` 行 → `#btnEditorSync` / `Ctrl+S` | 保存时按文本重建模型：`[字幕]` 只更新 OCR 文本与窗口；`[语音]` 的逐字时间以文本为准，text=字拼接、行 end=末字 end |
+| 改整行文本 | **右侧文本框 `#draftEditor`**：直接改 `[字幕]` / `[语音]` 行 → `#btnEditorSync` / `Ctrl+S` | 保存 = 提交：L0 语法 → 结构合并 → L1 行内 → L2 行间全过才落盘。`[语音]` 的逐字时间以文本为准，其括号是权威窗口 `win_*`；`[字幕]` 只更新 `ocr_*`，不参与校验 |
 | 插字 | 波形区竖条「添字」按钮（`#btnAddWord`）；快捷键 `Insert` | 在当前字**之前**插入一个占位字（`·`）：前字与当前字间隙 **≥50ms** → 新字**填满空隙**；间隙 **<50ms**（含贴合产生的 `前字end+1`）或行首 → 空隙连同当前字前 40% 一起给新字，当前字保留后 60% |
 | 删字 | 波形区竖条「删字」按钮（`#btnDelWord`）；快捷键 `Delete` | 删除当前字；若该行只剩这一个字，整行一起删 |
 | 拆分行 / 并入 | `Ctrl+Enter` / `Ctrl+M` / `Ctrl+Shift+M` | 暂不支持（会丢失 OCR/ASR 对照字段），按键只提示；需要改块结构请重新生成对比文件并导入 |
-| 增删块 | 文本框里加/删 `[字幕]`+`[语音]` 块 | 暂不支持：保存要求块数等于模型行数，块数不一致会报错且不落盘 |
+| 增删块 | 文本框里加/删 `[语音]` 行（`[字幕]` 可选） | **支持**（改版方案 D6/D11）：一条 `[语音]` 行 = 一行歌词，文本语音行数可与模型行数不等；提交时按逐字文本签名做 LCS 锚定合并，锚点间剩余行按顺序配对（只改字的行保留 `kind/asr_raw_text/flags/aligned`），多出的旧行进本次会话回收站。新增行时间必须手写完整（不做顺延/均分） |
 
 行级 `start_ms` 恒为首字 `start_ms`、`end_ms` 恒为末字 `end_ms`，`text` 恒由 `words`
 拼接（保存时由前端重建 + 后端 normalize 统一重算）。
 
 ### 4.6 缩放
 
-- 滚轮：以光标为锚点缩放（**向上滚放大**），范围 `[适配全曲, 最小 8 汉字/屏]`；Shift+滚轮横向平移。
+- 滚轮：以光标为锚点缩放（**向上滚放大**），范围 `[适配全曲, 可见区间 ≥ 200ms]`（`wave-view.js` 的 `MIN_SPAN_MS`）；Shift+滚轮横向平移。
   **12-02 起滚轮是唯一的放大/缩小入口**（顶部 −/+ 按钮已删）。
 - 双击波形 / `F` 键 / 波形工具条「整曲波形」= 适配全曲。
 - **`Z` 键 / 波形工具条「本行波形」= 把可见区间设成当前行 ±0.3s**（跳转+放大二合一）。
@@ -247,43 +276,67 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
 `GET /lyrics/draft` / `POST /lyrics/sync`）已于 2026-12-02 整体删除，相关实现与
 验收记录见 git 历史与 `改版方案-布局与文本同步.md`。当前只有 §4.9 的单文本框一种编辑模型。
 
-### 4.9 预处理工程的单文本框编辑器（v2，2026-12-02 修订）
+### 4.9 预处理工程的单文本框编辑器（v2，2026-12-03 修订）
 
 唯一编辑模型。复用 `#draftWrap` / `#draftEditor` 的视觉、滚动与光标高亮。
 
 - **内容**：一个 textarea，按预处理后的文档原文逐块显示（块间空一行）：
   ```
-  [字幕] [15100,5500]穆桂英我家住
+  [字幕] [15100,5500]穆桂英我家住          ← 可选，纯展示
   [语音] [15160,3900]富(15160,479)贵(15640,1959)富(17600,39)家(17640,519)住(18160,900)
   ```
-  时间为毫秒；`[语音]` 的逐字 `(start,dur)` 与输入对比文件同格式，文本是当前最终歌词
-  （aligned 替换后的字）。替换前的 ASR 原文只保留在模型 `asr_raw_text`，编辑器不显示。
-- **行号槽 / 分隔线**：`#draftGutter` 每块一个号 1..N，只标在 `[字幕]` 行；`[语音]` 与空行
-  不编号。`#draftGrid` 每块后一条分隔线。位置用 `#draftMirror` 逐逻辑行量 `offsetTop`
-  （软折行不错位）；编辑器窄于 380px 时隐藏号列并还原内边距。
-- **保存**：保存时解析 textarea：空行分块，每块必须两行且匹配
-  `^\[(字幕|语音)\]\s*\[(\d+),(\d+)\](.*)$`，块数必须等于模型行数；`[字幕]` 只更新
-  `ocr_text/ocr_start_ms/ocr_end_ms`；`[语音]` 用 `字(start,dur)` 重建 words（时间以文本
-  为准），text=字拼接、**行 start=首字 start、end=末字 end**（`[语音]` 括号只是展示值，
-  手改文本后不参与；前后端保存链路都按此不变量重算）；`[语音]` 行没有任何字视为格式
-  错误。格式错误报错、不落盘。
-- **保存链路**：`#btnSync` / `#btnEditorSync` / `Ctrl+S` 统一 `saveAll()` →
-  `POST /api/projects/<id>/lyrics/save` → 响应 `doc` 回灌并重建 textarea 基线；只有一个脏
-  状态（`#editorState` = 已保存/有修改）；导出前若脏先保存。
-- **状态角标**（12-02 合并）：编辑器头部 `#editorState` 同时承担持久状态（未载入/有修改/
-  已保存）与临时消息（保存中 / 保存失败 / 载入…），原顶栏 `#saveState` 已删除。临时消息
-  在文本框改动、保存成功、载入完成时清除——否则“保存失败”会一直留着，哪怕之后文本已改回
-  合法/已保存。
-- **切换编辑区自动保存**（D6）：文本区 ↔ 波形区（文本框/编辑器面板 vs 波形/字块条/左列表/
-  横向滚动条）切换时，离开区若脏（`S.dirty || preTextDirty()`）先走同一个 `saveAll()`；
-  失败由 `saveAll` 报错，不阻塞切换。
+  一条 `[语音]` 行 = 一行歌词；块号 = 第几条 `[语音]` 行（与左列表序号、波形第几行是同一个数）。
+  `[字幕]` 行是挂在它上面的可选对照：文本与括号**采信但不校验**，不参与计算，导出也不读；
+  空行只是排版（D3/D11）。时间为毫秒；`[语音]` 括号 `[start,dur]` 是权威窗口（D14），
+  解析成 `win_start_ms/win_end_ms`；保存时不按首末字重写（纯波形路径除外，见下）。
+  替换前的 ASR 原文只保留在模型 `asr_raw_text`，编辑器不显示。
+- **行号槽 / 分隔线**：`#draftGutter` 每条 `[语音]` 行一个号 1..N；紧邻上方有 `[字幕]`
+  就把号标在字幕行（光标落在语音行也高亮同一个号）。`#draftGrid` 每块后一条分隔线。
+  位置用 `#draftMirror` 逐逻辑行量 `offsetTop`（软折行不错位）；编辑器窄于 380px 时隐藏
+  号列并还原内边距。切行预检有问题的块，号后面画红点（`.draft-gutter-no.bad`）。
+- **保存 = 提交**（2026-12-03）：`#btnSync` / `#btnEditorSync` / `Ctrl+S` / 切区 / 切工程 /
+  导出前都走 `saveAll()`，四步串联：
+  1. **L0 语法**：按 `[语音]` 行配对解析，一次收集全部错误（最多显示 5 条 + 还有 N 条）；
+     不过则只报错，文本与模型都不动。
+  2. **结构合并**：语音行数可与模型行数不等；按逐字文本签名做 LCS 锚定，锚点之间的剩余
+     旧行与新块按顺序一对一配对（只改字的行保留 `kind/asr_raw_text/flags/aligned`），
+     多出的旧行进本次会话回收站，多出的新块 `kind='manual'`。`ocr_*` 永远以文本块为准。
+  3. **L1 行内 + L2 行间**：候选行先在临时数组上校验，不过则内存模型保持提交前状态。
+  4. 全过：`S.lines = 候选行` → `POST /lyrics/save` → 响应 `doc` 回灌并重建文本基线；
+     网络/后端失败按合并结果重生成文本并解锁，再按普通保存失败提示。
+  - **两条路径都校验**：文本脏时窗口取 `[语音]` 括号；文本不脏时候选行 = 当前模型，
+    **只有波形编辑真的改过字时间（`S.winDirty`）**才按首末字重算并重生成文本（复核 B1/B2）。
+    文本干净但刚保存过/刚加载（没有波形编辑）不会缩窄 D14 权威窗口。候选行为 0 行时拒绝
+    提交（要清空请删除工程）。
+  - 文本框提交成功后**清空模型撤销/重做栈**：旧快照属于提交前的模型，撤销会与已落盘文本分叉。
+- **波形区锁定**（D2）：文本脏即锁（由 `preTextDirty()` 推导，不另设 flag）。拖边界、
+  添删字、改字、改进间快捷键、撤销/重做全部无效；播放、切轨、倍速、缩放、点左列表、
+  点波形仍可用。所有改模型入口统一在函数头部查锁。
+- **切区作废**（D16）：点波形/字块条/左列表/滚动条时先同步跑一次提交检测，不过则这次点击
+  整条作废（capture 阶段 `preventDefault + stopImmediatePropagation`，连移播放头/跳行都
+  不做）并定位报错；过了再走 `saveAll` 落盘。
+- **切行预检**（§4.6）：光标跨块时对整篇文本只读跑一遍 L0+L1+L2，只更新行号槽红点与角标
+  计数（`N 个问题`），不弹条、不阻断、不落盘；提交时仍全量重跑并以那次结果为准。
+- **草稿暂存**：锁定期间文本按工程 id 写 `localStorage`（键 `lyricsDraft:<id>`，输入防抖
+  1s）；进入工程时若草稿与磁盘内容不同，询问是否恢复；提交成功 / 放弃 / 删工程时清除。
+  提交一直失败时用 `#draftLint` 右侧「还原到已保存版本」退回基线。
+- **状态角标**（12-02 合并，12-03 扩充）：编辑器头部 `#editorState` 同时承担持久状态与
+  临时消息：`未载入` / `未提交 · 波形区已锁定` / `N 个问题` / `有修改` / `已保存` /
+  保存中 / 保存失败。原顶栏 `#saveState` 已删除；临时消息在文本框改动、保存成功、载入完成
+  时清除。
+- **#draftLint**：提交被拦时编辑器头部下方一条常驻错误条（第一条问题 + 还有 N 条 + 还原
+  到已保存版本）；点整条定位到出问题的块。后端 warnings 以琥珀色同条显示（只报警）。
+- **切换编辑区**（D6/D16）：文本区 ↔ 波形区切换时，进入波形区先做提交检测（失败则点击
+  作废），通过后 `flushZones()` 落盘；进入文本区只挪焦点，不触发保存。
 - **三向联动**：只有一个"当前行" `S.curLine`（12-02 起选中与播放合并，`S.playingLine` 已删除）。
   文本框光标跨块 / 点左列表行 / 点字块 / 方向键都是"选择该行"：当前行移动到该行并 seek 到
-  行首（点字块则到该字），左列表滚入可视、波形展开到该句 ±300ms、文本框光标落到该块
+  行首（跨行点字块则到该字；同一行内点另一个字只改选中，不动播放头），左列表滚入可视、波形展开到该句 ±300ms、文本框光标落到该块
   `[字幕]` 行首（不抢焦点）。播放推进跨行时当前行跟着播放头走（列表/本行波形/文本框高亮
   一起换行），编辑器聚焦时不抢光标。**编辑即暂停**：文本框输入或任何模型修改（拖边界/增删字/
   改字/撤销）都会先停播放；保存时把文本框改动并入模型不算动手编辑，不打断播放。动手编辑时
   以光标所在块为准把当前行拉回来。
+- **脏期联动门**（§6.5）：文本脏但语音行数 == 模型行数时索引精确，双向联动保留；块数不等时
+  禁用索引型联动（点列表只 seek + 滚列表，光标跨块只更新当前行给波形展开），提交成功后恢复。
 - **本行波形**：按当前行 `S.curLine` 工作，不要求选中字。
 - **左列表**：序号 + 最终歌词 + 时长；不显示状态角标/质量色，只保留一个当前行蓝（背景 +
   左边框 + 蓝字）。播放位置由波形播放头和播放按钮表达，不再有独立的播放红行。
@@ -310,7 +363,8 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
 撞上限时编辑器固定剩 272px（内容宽 242，约 15 个汉字/行）——这是"视频优先、编辑器保底"的取舍。
 
 编辑器左侧有**块行号槽**（`#draftGutter`，宽 `--gutter-w: 38px`）：
-每块（`[字幕]` + `[语音]`）编号 1..N，只标在 `[字幕]` 行；`[语音]` 与块间空行留空。
+每条 `[语音]` 行（= 一行歌词 = 一块）编号 1..N：紧邻上方有 `[字幕]` 就标在字幕行，否则标在
+语音行自己；块间空行不编号。光标落在块内任一行都高亮同一个号；预检有问题的块号后画红点。
 位置不许按 `行号 × 行高` 算：一行有软折行（1 个逻辑行排成 2~3 个视觉行），一律由 `#draftMirror` 逐行插
 零尺寸标记（`.ln-mark`，和 `#draftCaret` 同款）读 `offsetTop`；滚动只 `translateY(-scrollTop)`，与 `#draftHl` 同步。
 配套两条：光标所在块的号变主色加粗（`#draftHl` 的底纹铺满整行、号也落在底纹上）；

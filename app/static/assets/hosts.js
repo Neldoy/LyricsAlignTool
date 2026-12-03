@@ -1,11 +1,16 @@
 /* hosts.js — 职责：WaveView / WordBar 的 host 适配器（视图 ↔ 模型桥接）。
- * 依赖：state.js（S）、editing.js、lines.js、playback.js。 */
+ * 依赖：state.js（S）、status.js（preTextDirty）、editing.js、lines.js、playback.js。 */
 'use strict';
 
 import { S } from './state.js';
+import { preTextDirty } from './status.js';
 import { pushUndo, editWordAt, shiftLine, openWordEditor } from './editing.js';
 import { refresh, setCurrent, scrollListToLine, highlightPreBlock } from './lines.js';
 import { seekTo, setSelection } from './playback.js';
+
+/* 文本未提交 = 波形区锁定（改版方案 D2）：视图据此不进入拖拽手势（否则 beginEdit→pushUndo 会脏撤销栈）。
+ * 真正改模型的函数在 editing.js 里还有一道守卫，这里只是让手势别启动。 */
+function locked() { return preTextDirty(); }
 
 var waveHost = {
   getDurationMs: function () { return S.durationMs; },
@@ -13,6 +18,7 @@ var waveHost = {
   getCurrent: function () { return { line: S.curLine, word: S.curWord }; },
   getSelection: function () { return S.selection; },
   getPeaks: function () { return S.peaks; },
+  isLocked: locked,
   beginEdit: function () { pushUndo(); },
   endEdit: function () { /* 拖动结束，快照已在 beginEdit 压栈 */ },
   onSeek: function (ms, seekAudio) {
@@ -28,6 +34,7 @@ var barHost = {
   getLines: function () { return S.lines; },
   getCurrent: function () { return { line: S.curLine, word: S.curWord }; },
   getPlayhead: function () { return S.playhead; },
+  isLocked: locked,
   beginEdit: function () { pushUndo(); },
   onEditWord: function (line, word, kind, ms) {
     return editWordAt(word, kind, ms, { noUndo: true, line: line });

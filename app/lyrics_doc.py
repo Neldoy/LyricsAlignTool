@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """lyrics.json v2 文档：规范化、原子读写、交付 QRC 生成与导出。
 
-文档结构见 docs/DESIGN.md §3；`read_json_doc` 从 common 再导出，
+文档结构见 docs/DESIGN.md §1.2；`read_json_doc` 从 common 再导出，
 保持 `lyrics_doc.read_json_doc` 这一历史入口可用。
 """
 
@@ -16,6 +16,7 @@ import storage
 from common import read_json_doc  # noqa: F401  （再导出）
 
 PLACEHOLDER_CHAR = "？"                                # 预处理合成的占位字（不是 ASR 文本）
+DOT_PLACEHOLDER = "·"                                  # 编辑器插字占位符（导出前必须拦）
 
 
 # ---------------------------------------------------------------- 规范化 / 读写
@@ -37,7 +38,16 @@ def _norm_flags(value) -> list:
 
 
 def _line_ext(ln: dict) -> dict:
-    """行级 v2 扩展字段（normalize 用）。"""
+    """行级 v2 扩展字段（normalize 用）。
+
+    win_start_ms / win_end_ms（改版方案 D14）是 `[语音]` 括号的权威窗口，
+    只服务编辑器显示与行时间校验，导出仍只用 start_ms / end_ms。
+    成对字段同缺同存：只剩一半时整对置 None（前端按首末字兜底，避免两端口径分叉）。
+    """
+    win_s = _opt_ms(ln.get("win_start_ms"))
+    win_e = _opt_ms(ln.get("win_end_ms"))
+    if win_s is None or win_e is None:
+        win_s = win_e = None
     return {
         "ocr_text": str(ln.get("ocr_text") or ""),
         "asr_raw_text": str(ln.get("asr_raw_text") or ""),
@@ -46,6 +56,8 @@ def _line_ext(ln: dict) -> dict:
         "kind": str(ln.get("kind") or ""),
         "aligned": bool(ln.get("aligned")),
         "flags": _norm_flags(ln.get("flags")),
+        "win_start_ms": win_s,
+        "win_end_ms": win_e,
     }
 
 
@@ -95,6 +107,88 @@ def normalize(doc: dict) -> dict:
     return {"version": 2, "meta": meta, "lines": out_lines}
 
 
+def _line_window(ln: dict) -> tuple:
+    """校验用窗口：优先 win_*，缺字段时退回首末字 / 行起止（与前端一致）。"""
+    words = [w for w in (ln.get("words") or []) if isinstance(w, dict)]
+    ws = ln.get("win_start_ms")
+    we = ln.get("win_end_ms")
+    if ws is not None and we is not None:
+        return max(0, common.as_int(ws)), max(0, common.as_int(we))
+    if words:
+        return (max(0, common.as_int(words[0].get("start_ms"))),
+                max(0, common.as_int(words[-1].get("end_ms"))))
+    return (max(0, common.as_int(ln.get("start_ms"))),
+            max(0, common.as_int(ln.get("end_ms"))))
+
+
+def validate_v2_doc(doc: dict) -> list:
+    """后端镜像体检：返回 warnings（只报警、不阻断，方案 §3）。
+
+    判据与前端 checks.js 的 L1/L2 一致：行窗口正时长、首末字在窗口内、
+    每字正时长、相邻字不交叉、相邻行不倒挂（文本顺序，不排序）。
+    后端不做第二道闸门：前端过了、后端拒会造成双真相，历史脏数据也会永远存不回去。
+    """
+    warnings: list = []
+    lines = [ln for ln in (doc.get("lines") or []) if isinstance(ln, dict)]
+    if not lines:
+        return ["文档里没有任何歌词行"]
+
+    prev = None
+    for idx, ln in enumerate(lines):
+        no = idx + 1
+        words = [w for w in (ln.get("words") or []) if isinstance(w, dict)]
+        if not words:
+            warnings.append(f"第 {no} 块没有任何字")
+            prev = None
+            continue
+        for k, w in enumerate(words):
+            if str(w.get("char") or "") == DOT_PLACEHOLDER:
+                warnings.append(f"第 {no} 块第 {k + 1} 字还是插字占位符「·」，先改成真正的字")
+
+        win_s, win_e = _line_window(ln)
+        first, last = words[0], words[-1]
+        start = common.as_int(first.get("start_ms"))
+        end = common.as_int(last.get("end_ms"))
+        if not (win_e > win_s):
+            warnings.append(f"第 {no} 块行时长为 {win_e - win_s}ms（窗口 {win_s}–{win_e}）")
+        else:
+            if start < win_s:
+                warnings.append(
+                    f"第 {no} 块首字「{first.get('char') or ''}」{start}"
+                    f" 早于本行窗口起点 {win_s}"
+                )
+            if end > win_e:
+                warnings.append(
+                    f"第 {no} 块末字「{last.get('char') or ''}」结束于 {end}，"
+                    f"超出本行窗口终点 {win_e}"
+                )
+            for k, w in enumerate(words):
+                ws = common.as_int(w.get("start_ms"))
+                we = common.as_int(w.get("end_ms"))
+                if not (we > ws):
+                    warnings.append(f"第 {no} 块第 {k + 1} 字「{w.get('char') or ''}」时长为 {we - ws}ms（{ws}）")
+                if k > 0:
+                    p = words[k - 1]
+                    pe = common.as_int(p.get("end_ms"))
+                    if pe > ws:
+                        warnings.append(
+                            f"第 {no} 块第 {k + 1} 字「{w.get('char') or ''}」{ws}–{we} 与第 {k} 字"
+                            f"「{p.get('char') or ''}」{common.as_int(p.get('start_ms'))}–{pe}"
+                            f" 交叉（重叠 {pe - ws}ms）"
+                        )
+        # L2 用行区间（首字 start / 末字 end）判断，与前端 checkBetween 一致；
+        # 窗口为 0 的行只跳过它自己的 L1，不阻断与相邻行的 L2。
+        if prev is not None:
+            p_start, p_end = prev
+            if p_end > p_start and end > start and p_end > start:
+                warnings.append(
+                    f"第 {no} 块与第 {no - 1} 块时间交叉或倒挂（第 {no - 1} 块结束 {p_end}"
+                    f" > 第 {no} 块开始 {start}）"
+                )
+        prev = (start, end)
+    return warnings
+
+
 def write_json_doc(path: str, doc: dict) -> dict:
     """规范化 + 原子写，返回实际落盘的（规范化后的）结构。"""
     norm = normalize(doc)
@@ -127,8 +221,13 @@ def load_lyrics(proj: str, pid: str) -> dict:
 
 
 def is_placeholder_line(line: dict) -> bool:
-    """无语音占位行：kind=placeholder 且 words 仍是单个合成 `？`。"""
-    if not isinstance(line, dict) or line.get("kind") != "placeholder":
+    """无语音占位行：words 仍是单个 `？`（不按 kind 判断）。
+
+    用户按 D17 的省力路径手写的 `？(s,d)` 新增行 `kind='manual'`，与预处理产出的
+    `kind='placeholder'` 是同一种占位语义，导出时必须一起过滤；否则 QRC 里会留下
+    唱不出来的 `？` token。真实歌词里不会有单个 `？` 作为字。
+    """
+    if not isinstance(line, dict):
         return False
     words = line.get("words") or []
     return (
@@ -198,14 +297,23 @@ def _remove_old_generated_qrc(proj: str, base: str, keep: str) -> None:
 
 
 def save_preprocessed(proj: str, doc: dict) -> dict:
-    """v2 文档落盘：写 lyrics.json -> 重写交付 QRC -> 清理旧交付文件。"""
+    """v2 文档落盘：写 lyrics.json -> 重写交付 QRC -> 清理旧交付文件。
+
+    warnings 是后端镜像体检结果（只报警、不阻断，方案 §3）：前端收到后显示在
+    #draftLint，但不影响落盘。
+    """
     norm = write_json_doc(os.path.join(proj, storage.JSON_NAME), doc)
     base = _qrc_base((norm.get("meta") or {}).get("ocr_filename"))
     name = qrc_filename(norm)
     path = storage.safe_join(proj, name)
     common.atomic_write(path, qrc_text(norm).encode("utf-8"))
     _remove_old_generated_qrc(proj, base, name)
-    return {"doc": norm, "qrc_name": name, "first_ms": first_token_ms(norm)}
+    return {
+        "doc": norm,
+        "qrc_name": name,
+        "first_ms": first_token_ms(norm),
+        "warnings": validate_v2_doc(norm),
+    }
 
 
 def read_or_write_qrc(proj: str, doc: dict) -> tuple:

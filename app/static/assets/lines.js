@@ -5,7 +5,7 @@
 import { S, el, rt } from './state.js';
 import { clamp, fmtDur } from './util.js';
 import { curWord, lineQuality, findPlayingLine } from './model.js';
-import { updateDirtyUI } from './status.js';
+import { updateDirtyUI, preTextDirty } from './status.js';
 import { renderPreText, editorValue, draftRowTop, scheduleDraftHl } from './editor.js';
 import { preBlockMeta, preBlockAtCaret } from './pre_text.js';
 import { seekTo } from './playback.js';
@@ -83,10 +83,44 @@ function renderList() {
     elRow.children[1].textContent = l.text || '';
     elRow.children[2].textContent = fmtDur(l.end_ms - l.start_ms);
   }
-  el.lineCount.textContent = n + ' 行';
+  el.lineCount.textContent = lineCountText();
   /* 当前行是唯一状态（选中与播放同一行），滚动只跟它 */
   var focusRow = el.lineList.querySelector('.line-item.active');
   if (focusRow && focusRow.scrollIntoView) focusRow.scrollIntoView({ block: 'nearest' });
+}
+
+/* 左列表标题：文本里语音行数与模型行数不一致时把两个数都写出来（§6.1），否则用户以为新行丢了 */
+function lineCountText() {
+  var n = S.lines.length;
+  if (preTextDirty() && el.draftEditor) {
+    var c = preBlockMeta(editorValue()).length;
+    if (c !== n) return n + ' 行 · 文本 ' + c + ' 条语音行（未提交）';
+  }
+  return n + ' 行';
+}
+
+/* 文本框输入后只刷这个标题（不重建列表） */
+export function syncLineCount() {
+  if (el.lineCount) el.lineCount.textContent = lineCountText();
+}
+
+/* 索引型联动的门（§6.5）：文本脏且块数 ≠ 行数时，第 i 块 ≠ 第 i 行，禁用按索引挪光标；
+ * 块数相等（只改数字/只改字）时索引精确，联动保留。 */
+export function linkageMismatch() {
+  if (!preTextDirty() || !el.draftEditor) return false;
+  return preBlockMeta(editorValue()).length !== S.lines.length;
+}
+
+/* 只把"当前行"挪到 idx 给波形展开 / 列表高亮用：不 seek、不动文本光标（§6.5 脏期） */
+export function focusLineSoft(idx) {
+  if (!S.lines.length) return;
+  S.curLine = clamp(idx, 0, S.lines.length - 1);
+  S.curWord = -1;
+  renderList();
+  renderPanel();
+  if (rt.bar) rt.bar.draw();
+  zoomToLineIndex(S.curLine);
+  scrollListToLine(S.curLine);
 }
 
 export function scrollListToLine(i) {
@@ -106,6 +140,7 @@ function zoomToLineIndex(i) {
  * 并刷新 #draftHl；同时记录块号，让下一帧 editor 同步不反过来触发导航。 */
 export function highlightPreBlock(i) {
   if (!S.lines[i] || !el.draftEditor) return;
+  if (linkageMismatch()) { scrollListToLine(i); return; } /* 块数 ≠ 行数：索引不可信，只滚列表 */
   var meta = preBlockMeta(editorValue());
   var b = meta[i];
   if (!b) return;
@@ -156,7 +191,9 @@ export function adoptCaretLine() {
   var pos = el.draftEditor.selectionStart == null ? 0 : el.draftEditor.selectionStart;
   var b = preBlockAtCaret(pos, preBlockMeta(editorValue()));
   if (b <= 0 || b > S.lines.length) return;
+  var mismatch = linkageMismatch();
   S.lastPreBlock = b;
+  if (mismatch) { focusLineSoft(b - 1); return; }
   if (b - 1 !== S.curLine) selectLine(b - 1, { seek: true });
 }
 

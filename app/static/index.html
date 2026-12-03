@@ -53,6 +53,8 @@
         <span class="editor-state" id="editorState" title="编辑器状态">未载入</span>
         <button class="btn editor-sync" id="btnEditorSync" disabled title="保存修改">保存修改</button>
       </div>
+      <!-- 提交被拦时的常驻错误条（改版方案 §6.2）：第一条问题 + 还有 N 条 + 还原到已保存版本；点整条定位到出问题的块 -->
+      <div class="draft-lint" id="draftLint" hidden><span class="draft-lint-msg"></span><span class="draft-lint-more"></span><button class="draft-lint-reset" type="button" title="放弃文本框里的修改，回到上次保存的版本">还原到已保存版本</button></div>
       <div class="draft-wrap" id="draftWrap">
         <!-- 逻辑行分隔线（浅色网格线）：每行之间一条，位置同样由 main.js 按视觉行量出 -->
         <div class="draft-grid" id="draftGrid" aria-hidden="true"><div class="draft-grid-inner" id="draftGridInner"></div></div>

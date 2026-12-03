@@ -7,8 +7,9 @@ import { clamp, two } from './util.js';
 
 /* ---------------------------- 模型工具 ---------------------------- */
 
-/* v2 行扩展字段（方案 §3.2）：加载 / 编辑 / 保存全程保留。 */
-var LINE_EXTRA_KEYS = ['ocr_text', 'asr_raw_text', 'ocr_start_ms', 'ocr_end_ms', 'kind', 'aligned', 'flags'];
+/* v2 行扩展字段（方案 §3.2）：加载 / 编辑 / 保存全程保留。
+ * win_start_ms / win_end_ms（改版方案 D14）：[语音] 括号的权威窗口，只服务编辑器显示与 L1 校验，导出不读。 */
+var LINE_EXTRA_KEYS = ['ocr_text', 'asr_raw_text', 'ocr_start_ms', 'ocr_end_ms', 'kind', 'aligned', 'flags', 'win_start_ms', 'win_end_ms'];
 export function copyLineExtras(dst, raw) {
   if (!raw) return dst;
   for (var i = 0; i < LINE_EXTRA_KEYS.length; i++) {
@@ -40,31 +41,44 @@ export function normLine(raw) {
     for (var j = 0; j < words.length; j++) buf += words[j].char;
     text = buf;
   }
-  /* v2 行：行 start 取首字 start、行 end 取末字 end（不变量：括号 start 只是
-   * 展示值，手改文本/括号后一律以首字为准）。 */
+  /* v2 行：行 start 取首字 start、行 end 取末字 end（导出/落盘 QRC 的不变量）。
+   * [语音] 括号不是展示值：D14 起它是权威窗口 win_start_ms/win_end_ms，
+   * 只有纯波形路径（文本不脏）保存时才按首末字重算。 */
   var start = words.length ? words[0].start_ms : Math.round(Number(raw && raw.start_ms) || 0);
   var end = words.length ? words[words.length - 1].end_ms : Math.round(Number(raw && raw.end_ms) || 0);
   /* 只有行文本、没有逐字数据、且行起止有效时，按行起止均分出字块，保证可编辑。
-   * 0 时长（start==end==0）的"待对齐"行保持 words 空，不伪造从 0 开始的假字块。 */
+   * 每字至少 1ms（改版方案 §4.1 连带修复）：时长不够分的行不伪造字块，
+   * words 留空后由加载迁移丢弃（D17）。 */
   if (!words.length && text && end > start) {
     var chars = Array.from(text.replace(/\s+/g, ''));
-    if (chars.length) {
-      var s0 = start;
-      var e0 = end;
-      var step = (e0 - s0) / chars.length;
-      for (var n = 0; n < chars.length; n++) {
-        words.push({
-          char: chars[n],
-          start_ms: Math.round(s0 + n * step),
-          end_ms: Math.round(s0 + (n + 1) * step)
-        });
-      }
+    if (chars.length && end - start >= chars.length) {
+      splitEvenly(words, chars, start, end);
       text = chars.join('');
       start = words[0].start_ms;
       end = words[words.length - 1].end_ms;
     }
   }
-  return copyLineExtras({ start_ms: start, end_ms: end, text: text, words: words }, raw);
+  var out = copyLineExtras({ start_ms: start, end_ms: end, text: text, words: words }, raw);
+  /* 窗口兜底：旧数据缺 win_* 时用首末字（视为已自愈） */
+  if (out.win_start_ms == null || out.win_end_ms == null) {
+    out.win_start_ms = out.start_ms;
+    out.win_end_ms = out.end_ms;
+  }
+  return out;
+}
+
+/* 在 [s,e] 内把 chars 均分成字块：边界按比例取整，相邻至少差 1ms，首尾严格贴 s/e */
+export function splitEvenly(words, chars, s, e) {
+  var n = chars.length;
+  var bounds = [s];
+  for (var i = 1; i < n; i++) {
+    var b = Math.round(s + (e - s) * i / n);
+    bounds.push(Math.max(b, bounds[i - 1] + 1));
+  }
+  for (var k = 0; k < n; k++) {
+    words.push({ char: chars[k], start_ms: bounds[k], end_ms: k === n - 1 ? e : bounds[k + 1] });
+  }
+  return words;
 }
 
 export function recomputeLine(l) {
@@ -111,22 +125,15 @@ export function curWord() {
 export function lineQuality(l) {
   var level = 'ok';
   var reasons = [];
-  if (!l.words || !l.words.length) {
-    if (l.end_ms <= l.start_ms) { level = 'error'; reasons.push('行时长 ≤ 0'); }
-    return { level: level, reasons: reasons };
-  }
-  if (l.end_ms <= l.start_ms) { level = 'error'; reasons.push('行 end ≤ start'); }
-  else if (l.end_ms - l.start_ms < 500) { level = 'warn'; reasons.push('行时长 < 500ms'); }
+  if (!l.words || !l.words.length) return { level: level, reasons: reasons };
+  /* 只保留"不阻断"的信息（改版方案 §4.3）：行时长 < 500ms、时间越出整片。
+   * 0 时长 / 同行字交叉倒挂已升级为 L1 阻断（提交时 checks.js 报），这里不再重复。 */
+  if (l.end_ms - l.start_ms < 500) { level = 'warn'; reasons.push('行时长 < 500ms'); }
   for (var i = 0; i < l.words.length; i++) {
     var w = l.words[i];
-    if (w.end_ms <= w.start_ms) { level = 'error'; reasons.push('第' + (i + 1) + '字 end ≤ start'); }
     if (S.durationMs && (w.start_ms < 0 || w.end_ms > S.durationMs)) {
       if (level !== 'error') level = 'warn';
       if (reasons.indexOf('时间越界') < 0) reasons.push('时间越界');
-    }
-    if (i > 0 && w.start_ms < l.words[i - 1].end_ms) {
-      if (level !== 'error') level = 'warn';
-      if (reasons.indexOf('字重叠') < 0) reasons.push('字重叠');
     }
   }
   return { level: level, reasons: reasons };

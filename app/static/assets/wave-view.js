@@ -416,6 +416,7 @@ WaveView.prototype.drawHint = function () {
 
 /* 边界命中只查当前选中字（只有选中字的边界可拖），公共逻辑见 canvas.js。 */
 WaveView.prototype.hitBoundary = function (x) {
+  if (this.host.isLocked && this.host.isLocked()) return null; /* 锁定期：边界不可拖，按普通点击处理 */
   var cur = this.host.getCurrent();
   return hitWordBoundary(x, this.timeToX.bind(this), this.host.getLines(), cur.line, cur.word);
 };

@@ -129,6 +129,97 @@ def test_roundtrip(tmp: str) -> None:
     check("lyrics_to_qrc 保留文档标题", "[ti:测试]" in raw_qrc)
 
 
+def test_validate_v2() -> None:
+    case("1b. win_* 保留 + validate_v2_doc 镜像体检（只报警）")
+
+    win_doc = lyrics_doc.normalize({
+        "version": 2,
+        "lines": [{
+            "start_ms": 0, "end_ms": 600, "text": "甲乙",
+            "words": [{"char": "甲", "start_ms": 0, "end_ms": 200},
+                      {"char": "乙", "start_ms": 200, "end_ms": 600}],
+            "win_start_ms": 50, "win_end_ms": 900,
+        }],
+    })
+    check("normalize 保留 win_start_ms", win_doc["lines"][0]["win_start_ms"] == 50,
+          str(win_doc["lines"][0]))
+    check("normalize 保留 win_end_ms", win_doc["lines"][0]["win_end_ms"] == 900,
+          str(win_doc["lines"][0]))
+    qrc = lyrics_doc.qrc_text(win_doc)
+    check("QRC 行头仍按首末字（不读 win_*）", "[0,600]" in qrc, qrc[:200])
+    old = lyrics_doc.normalize({"version": 2, "lines": [{
+        "words": [{"char": "甲", "start_ms": 0, "end_ms": 5}]}]})
+    check("旧文档缺 win_*：字段存在且为 None",
+          "win_start_ms" in old["lines"][0] and old["lines"][0]["win_start_ms"] is None,
+          str(old["lines"][0]))
+    half = lyrics_doc.normalize({"version": 2, "lines": [{
+        "win_start_ms": 99,
+        "words": [{"char": "甲", "start_ms": 0, "end_ms": 5}]}]})
+    check("win_* 半字段：整对置 None（两端口径一致）",
+          half["lines"][0]["win_start_ms"] is None and half["lines"][0]["win_end_ms"] is None,
+          str(half["lines"][0]))
+
+    multi = lyrics_doc.normalize({"version": 2, "lines": [{
+        "words": [{"char": "你好", "start_ms": 0, "end_ms": 500},
+                  {"char": "Feel", "start_ms": 500, "end_ms": 900}]}]})
+    check("多字 / 英文 token 原样保留",
+          [w["char"] for w in multi["lines"][0]["words"]] == ["你好", "Feel"],
+          str(multi["lines"][0]["words"]))
+    check("多字 token 进 QRC 不转义",
+          "你好(0,500)Feel(500,400)" in lyrics_doc.qrc_text(multi),
+          lyrics_doc.qrc_text(multi)[:300])
+
+    manual_ph = {"version": 2, "meta": {"ocr_filename": "x_ocr.txt"}, "lines": [{
+        "start_ms": 0, "end_ms": 500, "text": "？", "kind": "manual", "flags": ["manual"],
+        "words": [{"char": "？", "start_ms": 0, "end_ms": 500}]}]}
+    check("手写 ？ 占位行按内容识别", lyrics_doc.is_placeholder_line(manual_ph["lines"][0]) is True)
+    check("手写 ？ 占位行不进 QRC", "？(" not in lyrics_doc.qrc_text(manual_ph),
+          lyrics_doc.qrc_text(manual_ph)[:200])
+
+    def line(words, win=None):
+        ws = [{"char": c, "start_ms": s, "end_ms": e} for c, s, e in words]
+        out = {"start_ms": ws[0]["start_ms"], "end_ms": ws[-1]["end_ms"],
+               "text": "".join(w["char"] for w in ws), "words": ws}
+        if win is not None:
+            out["win_start_ms"], out["win_end_ms"] = win
+        return out
+
+    def warnings(lines):
+        return lyrics_doc.validate_v2_doc({"version": 2, "lines": lines})
+
+    check("干净单行 0 警告", warnings([line([("甲", 0, 500), ("乙", 500, 1000)], (0, 1000))]) == [],
+          str(warnings([line([("甲", 0, 500), ("乙", 500, 1000)], (0, 1000))])))
+    zero = warnings([line([("甲", 50000, 50000)], (50000, 50000))])
+    check("行窗口为 0 -> 报警", len(zero) == 1 and "行时长为 0ms" in zero[0], str(zero))
+    early = warnings([line([("甲", 100, 200)], (300, 1000))])
+    check("首字早于窗口 -> 报警", len(early) == 1 and "早于本行窗口起点" in early[0], str(early))
+    late = warnings([line([("甲", 100, 200)], (0, 150))])
+    check("末字晚于窗口 -> 报警", len(late) == 1 and "超出本行窗口终点" in late[0], str(late))
+    zw = warnings([line([("甲", 100, 100), ("乙", 200, 300)], (0, 1000))])
+    check("字时长为 0 -> 报警", len(zw) == 1 and "时长为 0ms" in zw[0], str(zw))
+    cross = warnings([line([("甲", 100, 200), ("乙", 150, 250)], (0, 1000))])
+    check("同行字交叉 -> 报警", len(cross) == 1 and "交叉" in cross[0], str(cross))
+    same = warnings([line([("甲", 100, 200), ("乙", 100, 200)], (0, 1000))])
+    check("两字时间相同 -> 报警", len(same) == 1 and "交叉" in same[0], str(same))
+    touch = warnings([line([("甲", 0, 1000)]), line([("乙", 1000, 2000)])])
+    check("首尾相接 -> 放行", touch == [], str(touch))
+    overlap = warnings([line([("甲", 0, 1000)]), line([("乙", 500, 1500)])])
+    check("相邻行重叠 -> 报警", len(overlap) == 1 and "第 2 块与第 1 块" in overlap[0], str(overlap))
+    inverted = warnings([line([("甲", 0, 1000)]), line([("乙", 2000, 3000)]),
+                         line([("丙", 500, 600)])])
+    check("行序倒挂 -> 报警第 3 与第 2", len(inverted) == 1 and "第 3 块与第 2 块" in inverted[0],
+          str(inverted))
+    zero_win = warnings([line([("甲", 0, 100)], (50, 50)), line([("乙", 50, 60)], (50, 60))])
+    check("零窗口行仍参与 L2（与前端一致）",
+          any("行时长为 0ms" in w for w in zero_win) and any("第 2 块与第 1 块" in w for w in zero_win),
+          str(zero_win))
+    dot = warnings([line([("甲", 0, 100), ("·", 100, 200)], (0, 200))])
+    check("插字占位符「·」-> 报警", len(dot) == 1 and "插字占位符" in dot[0], str(dot))
+    nowords = warnings([{"start_ms": 0, "end_ms": 1000, "words": []}])
+    check("无字行 -> 报警", len(nowords) == 1 and "没有任何字" in nowords[0], str(nowords))
+    check("空文档 -> 报警", warnings([]) == ["文档里没有任何歌词行"], str(warnings([])))
+
+
 # ---------------------------------------------------------------- 2. 路径穿越
 
 
@@ -236,6 +327,8 @@ def test_http(tmp: str) -> None:
     saved2 = resp.get_json() or {}
     check("save 200", resp.status_code == 200, f"{resp.status_code} {saved2}")
     check("响应键齐全", set(saved2) >= {"doc", "qrc_name", "first_ms"}, str(sorted(saved2)))
+    check("响应带 warnings（后端镜像只报警）", isinstance(saved2.get("warnings"), list),
+          str(sorted(saved2)))
     new_name = "样例_6000_qrc.txt"
     check("qrc_name 随首字变化", saved2.get("qrc_name") == new_name, str(saved2.get("qrc_name")))
     check("新 QRC 存在", os.path.isfile(os.path.join(proj, new_name)))
@@ -685,6 +778,7 @@ def main() -> int:
     tmp = tempfile.mkdtemp(prefix="lyrics_test_")
     try:
         test_roundtrip(tmp)
+        test_validate_v2()
         test_traversal(tmp)
         test_track()
         test_http(tmp)

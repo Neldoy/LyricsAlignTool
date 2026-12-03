@@ -3,21 +3,37 @@
 // 用法:
 //   node --test scripts/frontend_unit_tests.mjs
 //
-// 只覆盖无 DOM / 无全局副作用的模块：pre_text.js（预处理文本编解码）、
-// model.js（行规范化 / 质量检查 / 播放行定位）、state.js（测试用 S）。
-// 不读写文件、不起浏览器；需要 S 的用例在 try/finally 里设置并恢复。
+// 覆盖无 DOM 的模块：pre_text.js（v2 文本编解码）、text_sync.js（结构合并）、
+// checks.js（L1/L2 行时间校验）、model.js（行规范化 / 质量检查 / 播放行定位）、
+// state.js（测试用 S），以及 editor.js 的 commitText（用 el.draftEditor 桩，无 DOM）。
+// 不读写文件、不起浏览器；需要 S / el 的用例在 try/finally 里设置并恢复。
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
   buildPreText,
+  lineWindow,
   parsePreWords,
   parsePreText,
   preBlockAtCaret,
   preBlockMeta,
   preBlockText
 } from '../app/static/assets/pre_text.js';
+import {
+  isPlaceholderText,
+  lcsPairs,
+  lineSig,
+  mapCurrent,
+  mergeLines
+} from '../app/static/assets/text_sync.js';
+import {
+  blocksToLines,
+  checkBetween,
+  checkLine,
+  checkLines,
+  checkModel
+} from '../app/static/assets/checks.js';
 import {
   buildDoc,
   copyWords,
@@ -27,14 +43,19 @@ import {
   recomputeLine,
   reflowLine
 } from '../app/static/assets/model.js';
-import { S } from '../app/static/assets/state.js';
+import { commitText } from '../app/static/assets/editor.js';
+import { S, el } from '../app/static/assets/state.js';
 
 // ---------------------------------------------------------------- 固定构造
 
+/* 模型行 fixtures。D14：win_* 是 [语音] 括号的权威窗口，故意设得比首末字宽，
+ * 用来证明 preBlockText 读 win_* 而不是首末字。 */
 const LINE_A = {
   ocr_start_ms: 1000,
   ocr_end_ms: 2500,
   ocr_text: '甲乙',
+  win_start_ms: 1150,
+  win_end_ms: 2050,
   start_ms: 1200,
   end_ms: 2000,
   words: [
@@ -47,6 +68,8 @@ const LINE_B = {
   ocr_start_ms: 1000,
   ocr_end_ms: 2000,
   ocr_text: '丙丁',
+  win_start_ms: 1050,
+  win_end_ms: 2050,
   start_ms: 1100,
   end_ms: 2000,
   words: [
@@ -56,8 +79,73 @@ const LINE_B = {
 };
 
 const TWO_BLOCK_TEXT = buildPreText([LINE_A, LINE_B]);
+const TWO_BLOCK_GAP = TWO_BLOCK_TEXT.indexOf('\n\n');
 
-// S 的快照 / 恢复（只碰测试用到的字段）
+/* 按字均分 [s,e] 造模型行（测试用；够长就不会出现 0ms 字）。 */
+function mkModel(text, s, e, extra) {
+  const chars = Array.from(text);
+  const n = chars.length;
+  const words = [];
+  let prev = s;
+  for (let i = 0; i < n; i++) {
+    const end = i === n - 1 ? e : Math.round(s + (e - s) * (i + 1) / n);
+    words.push({ char: chars[i], start_ms: prev, end_ms: end });
+    prev = end;
+  }
+  return Object.assign({
+    start_ms: s,
+    end_ms: e,
+    text,
+    words,
+    win_start_ms: s,
+    win_end_ms: e,
+    ocr_text: 'ocr-' + text,
+    ocr_start_ms: s,
+    ocr_end_ms: e,
+    asr_raw_text: 'asr-' + text,
+    kind: 'ocr',
+    aligned: true,
+    flags: ['test']
+  }, extra || {});
+}
+
+/* 用 parsePreText 把模型行转成文本块（不经 DOM）。 */
+function blocksFrom(lines) {
+  const parsed = parsePreText(buildPreText(lines));
+  assert.equal(parsed.errors.length, 0, parsed.errors.map((e) => e.message).join(' | '));
+  return parsed.blocks;
+}
+
+/* commitText 的测试桩：文本脏（默认）或干净（opts.clean）两条路径。 */
+function commitWith(text, oldLines, opts) {
+  const saved = {
+    lines: S.lines,
+    baseline: S.preBaseline,
+    ed: el.draftEditor,
+    bin: S.lineBin,
+    cur: S.curLine,
+    winDirty: S.winDirty
+  };
+  try {
+    S.lines = oldLines || [];
+    S.lineBin = {};
+    S.curLine = 0;
+    S.winDirty = !!(opts && opts.winDirty);
+    el.draftEditor = { value: text };
+    S.preBaseline = opts && opts.clean ? text : '__saved_baseline__';
+    return commitText();
+  } finally {
+    S.lines = saved.lines;
+    S.preBaseline = saved.baseline;
+    S.lineBin = saved.bin;
+    S.curLine = saved.cur;
+    S.winDirty = saved.winDirty;
+    if (saved.ed === undefined) delete el.draftEditor;
+    else el.draftEditor = saved.ed;
+  }
+}
+
+/* S 的快照 / 恢复（只碰测试用到的字段） */
 function snapS() {
   return { lines: S.lines, durationMs: S.durationMs };
 }
@@ -69,17 +157,46 @@ function restoreS(snap) {
 // ---------------------------------------------------------------- preBlockText
 
 describe('preBlockText', () => {
-  test('普通行：OCR 窗口 / 逐字时间 / 文本按格式输出', () => {
+  test('普通行：[语音] 括号读 win_*（D14），[字幕] 括号读 ocr_*', () => {
     assert.equal(
       preBlockText(LINE_A),
-      '[字幕] [1000,1500]甲乙\n[语音] [1200,800]甲(1200,300)乙(1500,500)'
+      '[字幕] [1000,1500]甲乙\n[语音] [1150,900]甲(1200,300)乙(1500,500)'
     );
   });
 
-  test('placeholder 行补 "？"，OCR 窗口回退到行起止', () => {
+  test('旧数据缺 win_*：窗口回退到首末字（视为已自愈）', () => {
     assert.equal(
-      preBlockText({ kind: 'placeholder', start_ms: 500, end_ms: 900, words: [] }),
-      '[字幕] [500,400]？\n[语音] [500,400]'
+      preBlockText({
+        ocr_text: '',
+        start_ms: 100,
+        end_ms: 900,
+        words: [
+          { char: '甲', start_ms: 100, end_ms: 300 },
+          { char: '乙', start_ms: 400, end_ms: 900 }
+        ]
+      }),
+      '[语音] [100,800]甲(100,200)乙(400,500)'
+    );
+  });
+
+  test('ocr_* 为 null：只输出 [字幕] 文本，不伪造括号', () => {
+    assert.equal(
+      preBlockText({
+        ocr_text: '甲',
+        ocr_start_ms: null,
+        ocr_end_ms: null,
+        win_start_ms: 0,
+        win_end_ms: 5,
+        words: [{ char: '甲', start_ms: 0, end_ms: 5 }]
+      }),
+      '[字幕] 甲\n[语音] [0,5]甲(0,5)'
+    );
+  });
+
+  test('placeholder 且 ocr_text 为空：不补 [字幕] 行（D3，删了不复活）', () => {
+    assert.equal(
+      preBlockText({ kind: 'placeholder', win_start_ms: 500, win_end_ms: 900, words: [] }),
+      '[语音] [500,400]'
     );
   });
 
@@ -89,34 +206,29 @@ describe('preBlockText', () => {
         ocr_start_ms: 100,
         ocr_end_ms: 50,
         ocr_text: '甲',
-        start_ms: 90,
-        end_ms: 50,
+        win_start_ms: 50,
+        win_end_ms: 50,
         words: [{ char: '甲', start_ms: 99.6, end_ms: 50 }]
       }),
-      '[字幕] [100,0]甲\n[语音] [90,0]甲(100,0)'
+      '[字幕] [100,0]甲\n[语音] [50,0]甲(100,0)'
     );
   });
 
   test('words 缺省：token 串为空', () => {
-    assert.equal(
-      preBlockText({ ocr_start_ms: 0, ocr_end_ms: 0, start_ms: 0, end_ms: 0 }),
-      '[字幕] [0,0]\n[语音] [0,0]'
-    );
+    assert.equal(preBlockText({ win_start_ms: 0, win_end_ms: 0 }), '[语音] [0,0]');
   });
 
   test('w.char 为 null / undefined：按空串输出，仅剩时间括号', () => {
     assert.equal(
       preBlockText({
-        ocr_start_ms: 0,
-        ocr_end_ms: 100,
-        start_ms: 0,
-        end_ms: 100,
+        win_start_ms: 0,
+        win_end_ms: 100,
         words: [
           { char: null, start_ms: 0, end_ms: 50 },
           { start_ms: 50, end_ms: 100 }
         ]
       }),
-      '[字幕] [0,100]\n[语音] [0,100](0,50)(50,50)'
+      '[语音] [0,100](0,50)(50,50)'
     );
   });
 });
@@ -132,6 +244,19 @@ describe('buildPreText', () => {
 
   test('空行列表得到空文本', () => {
     assert.equal(buildPreText([]), '');
+  });
+});
+
+// ---------------------------------------------------------------- lineWindow
+
+describe('lineWindow', () => {
+  test('优先 win_*；缺字段时用首末字；无字时用行起止', () => {
+    assert.deepEqual(lineWindow(LINE_A), { s: 1150, e: 2050 });
+    assert.deepEqual(
+      lineWindow({ start_ms: 0, end_ms: 900, words: [{ start_ms: 100, end_ms: 300 }, { start_ms: 400, end_ms: 700 }] }),
+      { s: 100, e: 700 }
+    );
+    assert.deepEqual(lineWindow({ start_ms: 10, end_ms: 20, words: [] }), { s: 10, e: 20 });
   });
 });
 
@@ -151,184 +276,254 @@ describe('parsePreWords', () => {
     ]);
     assert.throws(() => parsePreWords('甲(100,-5)', 2), /存在无时间的字符/);
   });
+
+  test('多字 / 英文 token 原样解析（预处理会保留这类 token）', () => {
+    assert.deepEqual(parsePreWords('你好(0,500)Feel(500,400)', 1), [
+      { char: '你好', start_ms: 0, end_ms: 500 },
+      { char: 'Feel', start_ms: 500, end_ms: 900 }
+    ]);
+  });
+
+  test('空标注 / 超大数字（Infinity）抛错', () => {
+    assert.throws(() => parsePreWords('(0,50)', 1), /空标注/);
+    assert.throws(() => parsePreWords('甲(0,' + '9'.repeat(400) + ')', 1), /时间超出范围/);
+  });
 });
 
-// ---------------------------------------------------------------- parsePreText
+// ---------------------------------------------------------------- parsePreText（D11）
 
 describe('parsePreText', () => {
-  test('build → parse 往返字段一致', () => {
-    const blocks = parsePreText(TWO_BLOCK_TEXT, 2);
-    assert.deepEqual(blocks, [
+  test('build → parse 往返字段一致（含 win_*）', () => {
+    const parsed = parsePreText(TWO_BLOCK_TEXT);
+    assert.deepEqual(parsed.errors, []);
+    assert.equal(parsed.errorTotal, 0);
+    assert.deepEqual(parsed.blocks, [
       {
         ocrStart: 1000,
         ocrDur: 1500,
         ocrText: '甲乙',
-        start: 1200,
-        dur: 800,
+        hasOcr: true,
+        winStart: 1150,
+        winDur: 900,
+        winEnd: 2050,
         words: [
           { char: '甲', start_ms: 1200, end_ms: 1500 },
           { char: '乙', start_ms: 1500, end_ms: 2000 }
         ],
-        text: '甲乙'
+        text: '甲乙',
+        lineNo: 2
       },
       {
         ocrStart: 1000,
         ocrDur: 1000,
         ocrText: '丙丁',
-        start: 1100,
-        dur: 900,
+        hasOcr: true,
+        winStart: 1050,
+        winDur: 1000,
+        winEnd: 2050,
         words: [
           { char: '丙', start_ms: 1100, end_ms: 1500 },
           { char: '丁', start_ms: 1500, end_ms: 2000 }
         ],
-        text: '丙丁'
+        text: '丙丁',
+        lineNo: 5
       }
     ]);
   });
 
-  test('expectedLines 不匹配抛错', () => {
-    assert.throws(
-      () => parsePreText(TWO_BLOCK_TEXT, 3),
-      /块数 2 与模型行数 3 不一致/
-    );
+  test('不再校验块数：语音行数任意', () => {
+    assert.equal(parsePreText(TWO_BLOCK_TEXT).blocks.length, 2);
+    assert.equal(parsePreText('[语音] [0,10]甲(0,10)').blocks.length, 1);
   });
 
-  test('expectedLines 为 null 时不校验块数', () => {
-    assert.equal(parsePreText(TWO_BLOCK_TEXT, null).length, 2);
+  test('空文本返回空块、无错误', () => {
+    assert.deepEqual(parsePreText(''), { blocks: [], errors: [], errorTotal: 0 });
   });
 
-  test('行 start 以首字为准（括号 start 不参与）', () => {
-    const blocks = parsePreText(
-      '[字幕] [66100,6000]原来纱帽罩哇罩嫦娥哪\n' +
-      '[语音] [73280,4260]我(72720,560)考(73280,679)',
-      1
-    );
-    assert.equal(blocks[0].start, 72720);
+  test('L0 收集全部错误（3 处一次报 3 条）', () => {
+    const text = [
+      '[语音] [0,1000]甲(0,500)乙(500,500)',
+      '[语音] 丙(1000,500)',                    // 格式破损
+      '[语音] [2000,1000]',                     // 没有任何字
+      '[语音] [3000,1000]丁(3000,500)x'         // 无时间字符
+    ].join('\n');
+    const parsed = parsePreText(text);
+    assert.equal(parsed.errors.length, 3);
+    assert.equal(parsed.errorTotal, 3);
+    assert.equal(parsed.blocks.length, 1);
+    assert.deepEqual(parsed.errors.map((e) => e.block), [2, 3, 4]);
+    assert.match(parsed.errors[0].message, /格式破损/);
+    assert.match(parsed.errors[1].message, /没有任何字/);
+    assert.match(parsed.errors[2].message, /无时间的字符/);
   });
 
-  test('空 [语音] 行抛错', () => {
-    assert.throws(
-      () => parsePreText('[字幕] [0,100]x\n[语音] [0,100]', 1),
-      { message: '第 1 块[语音]行为空' }
-    );
+  test('错误上限 5 条，errorTotal 记全量', () => {
+    const rows = [];
+    for (let i = 0; i < 7; i++) rows.push(`[语音] [${i * 100},100]甲(${i * 100},50)x`);
+    const parsed = parsePreText(rows.join('\n'));
+    assert.equal(parsed.errors.length, 5);
+    assert.equal(parsed.errorTotal, 7);
   });
 
-  test('块只有 1 行抛错', () => {
-    assert.throws(
-      () => parsePreText('[字幕] [0,500]甲', 1),
-      /第 1 块应为 2 行（\[字幕\] \+ \[语音\]），实际 1 行/
-    );
+  test('破损的 [语音] 行也占块号（与行号槽/左列表一致）', () => {
+    const parsed = parsePreText([
+      '[语音] [0,100]甲(0,50)',
+      '[语音] [100,100]',          // 空：[语音] 行，占第 2 块号
+      '[语音] [200,100]乙(200,50)'
+    ].join('\n'));
+    assert.equal(parsed.errors.length, 1);
+    assert.equal(parsed.errors[0].block, 2);
+    assert.equal(parsed.blocks.length, 2);
+    assert.equal(parsed.blocks[1].lineNo, 3);
   });
 
-  test('[字幕]/[语音] 顺序错抛错', () => {
-    assert.throws(
-      () => parsePreText('[语音] [0,500]\n[字幕] [0,500]甲', 1),
-      /第 1 块第 1 行必须是 \[字幕\]/
-    );
-    assert.throws(
-      () => parsePreText('[字幕] [0,500]甲\n[字幕] [0,500]乙', 1),
-      /第 1 块第 2 行必须是 \[语音\]/
-    );
+  test('没有 [字幕] 行的 [语音] 行完全合法', () => {
+    const block = parsePreText('[语音] [0,100]甲(0,50)').blocks[0];
+    assert.equal(block.hasOcr, false);
+    assert.equal(block.ocrText, '');
+    assert.equal(block.ocrStart, 0);
+    assert.equal(block.ocrDur, 0);
   });
 
-  test('行格式破损抛错', () => {
-    assert.throws(
-      () => parsePreText('[字幕]oops\n[语音] [0,100]', 1),
-      /第 1 块第 1 行格式破损/
-    );
+  test('孤立的 [字幕] 行被忽略（不报错、不产生块）', () => {
+    const parsed = parsePreText('[字幕] [0,10]孤');
+    assert.deepEqual(parsed.blocks, []);
+    assert.equal(parsed.errors.length, 0);
   });
 
-  test('token 非单字抛错', () => {
-    assert.throws(
-      () => parsePreText('[字幕] [0,100]x\n[语音] [0,100]甲乙(0,50)', 1),
-      /非单字标注/
-    );
+  test('文件末尾孤立的 [字幕] 不占块、不报错', () => {
+    const parsed = parsePreText('[语音] [0,10]甲(0,5)\n\n[字幕] [10,10]孤');
+    assert.equal(parsed.blocks.length, 1);
+    assert.equal(parsed.errors.length, 0);
   });
 
-  test('无时间字符残留抛错', () => {
-    assert.throws(
-      () => parsePreText('[字幕] [0,100]x\n[语音] [0,100]甲(0,50)x', 1),
-      { message: '第 1 块[语音]行存在无时间的字符：x' }
-    );
-    assert.throws(
-      () => parsePreText('[字幕] [0,100]x\n[语音] [0,100]甲()', 1),
-      { message: '第 1 块[语音]行存在无时间的字符：甲()' }
-    );
+  test('[字幕] 在 [语音] 下面：属于下一条语音行', () => {
+    const parsed = parsePreText([
+      '[语音] [0,10]甲(0,5)',
+      '[字幕] [10,10]乙',
+      '[语音] [10,10]乙(10,5)'
+    ].join('\n'));
+    assert.equal(parsed.errors.length, 0);
+    assert.equal(parsed.blocks[0].ocrText, '');
+    assert.equal(parsed.blocks[1].ocrText, '乙');
   });
 
-  test('块内 3 行及以上抛错', () => {
-    assert.throws(
-      () => parsePreText(
-        '[字幕] [0,100]甲\n[语音] [0,100]甲(0,50)\n多余行',
-        1
-      ),
-      { message: '第 1 块应为 2 行（[字幕] + [语音]），实际 3 行' }
-    );
+  test('[字幕] 括号读不出：不报错，只采信文本（D3）', () => {
+    const block = parsePreText('[字幕] oops甲\n[语音] [0,10]甲(0,5)').blocks[0];
+    assert.equal(block.hasOcr, false);
+    assert.equal(block.ocrText, 'oops甲');
+    assert.equal(block.ocrStart, 0);
+    assert.equal(block.ocrDur, 0);
   });
 
-  test('块内空白行被过滤，kept 仍为 2 行', () => {
+  test('连续多条 [字幕]：L0 报错，不静默丢掉前面的文本', () => {
+    const parsed = parsePreText('[字幕] [0,100]第一版\n[字幕] [0,100]第二版\n[语音] [0,100]x(0,10)');
+    assert.equal(parsed.errors.length, 1);
+    assert.equal(parsed.errors[0].block, 1);
+    assert.match(parsed.errors[0].message, /多条 \[字幕\]/);
+    assert.equal(parsed.blocks[0].ocrText, '第二版');
+  });
+
+  test('无法识别的非空行报错，并断开与上方 [字幕] 的配对', () => {
+    const parsed = parsePreText('[字幕] [0,10]甲\n乱入\n[语音] [0,10]乙(0,5)');
+    assert.equal(parsed.errors.length, 1);
+    assert.deepEqual(parsed.errors[0], {
+      code: 'L0', block: 0, blocks: [], message: '第 2 行无法识别：乱入'
+    });
+    assert.equal(parsed.blocks[0].ocrText, '');
+  });
+
+  test('[语音] 行没有括号：格式破损', () => {
+    const parsed = parsePreText('[语音] 甲(0,5)');
+    assert.equal(parsed.errors.length, 1);
+    assert.match(parsed.errors[0].message, /格式破损/);
+  });
+
+  test('多字 / 英文 token 可解析并原样往返（H1 回归）', () => {
+    const parsed = parsePreText('[语音] [0,1000]你好(0,500)Feel(500,500)');
+    assert.deepEqual(parsed.errors, []);
+    assert.deepEqual(parsed.blocks[0].words, [
+      { char: '你好', start_ms: 0, end_ms: 500 },
+      { char: 'Feel', start_ms: 500, end_ms: 1000 }
+    ]);
+    assert.equal(parsed.blocks[0].text, '你好Feel');
+    const round = parsePreText(preBlockText({
+      win_start_ms: 0,
+      win_end_ms: 1000,
+      words: parsed.blocks[0].words
+    }));
+    assert.deepEqual(round.blocks[0].words, parsed.blocks[0].words);
+  });
+
+  test('无时间字符残留报错', () => {
+    const parsed = parsePreText('[语音] [0,100]甲(0,50)x');
+    assert.match(parsed.errors[0].message, /无时间的字符：x/);
+    const parsed2 = parsePreText('[语音] [0,100]甲()');
+    assert.match(parsed2.errors[0].message, /无时间的字符：甲\(\)/);
+  });
+
+  test('插字占位符「·」阻断（L0）', () => {
+    const parsed = parsePreText('[语音] [0,10]甲(0,5)·(5,5)');
+    assert.equal(parsed.errors.length, 1);
+    assert.match(parsed.errors[0].message, /插字占位符/);
+    assert.equal(parsed.blocks.length, 0);
+  });
+
+  test('空行只是排版，不要求块内恰好两行', () => {
     const text =
       '[字幕] [0,100]甲\n[语音] [0,100]甲(0,50)\n\n\n' +
       '[字幕] [100,100]乙\n[语音] [100,100]乙(100,50)';
-    const blocks = parsePreText(text, 2);
-    assert.equal(blocks.length, 2);
-    assert.equal(blocks[0].text, '甲');
-    assert.equal(blocks[0].start, 0);
-    assert.equal(blocks[1].text, '乙');
-    assert.equal(blocks[1].start, 100);
-    assert.equal(blocks[1].ocrStart, 100);
-    assert.equal(blocks[1].ocrDur, 100);
-    assert.equal(blocks[1].dur, 100);
+    const parsed = parsePreText(text);
+    assert.equal(parsed.blocks.length, 2);
+    assert.equal(parsed.blocks[0].lineNo, 2);
+    assert.equal(parsed.blocks[1].lineNo, 6);
   });
 
   test('ocrText 去掉首尾空白', () => {
-    const blocks = parsePreText('[字幕] [0,100]  甲  \n[语音] [0,100]甲(0,50)', 1);
-    assert.equal(blocks[0].ocrText, '甲');
-    assert.equal(blocks[0].text, '甲');
+    const block = parsePreText('[字幕] [0,100]  甲  \n[语音] [0,100]甲(0,50)').blocks[0];
+    assert.equal(block.ocrText, '甲');
+    assert.equal(block.text, '甲');
   });
 
-  test('空文本：expectedLines=0 返回空数组，否则块数不符', () => {
-    assert.deepEqual(parsePreText('', 0), []);
-    assert.throws(() => parsePreText('', 1), /块数 0 与模型行数 1 不一致/);
-  });
-
-  test('CRLF / 多余空行容错：解析字段完整', () => {
-    const text = '[字幕] [100,250]甲乙\r\n[语音] [120,80]甲(120,30)乙(150,50)\r\n\r\n\r\n';
-    assert.deepEqual(parsePreText(text, 1), [
-      {
-        ocrStart: 100,
-        ocrDur: 250,
-        ocrText: '甲乙',
-        start: 120,
-        dur: 80,
-        words: [
-          { char: '甲', start_ms: 120, end_ms: 150 },
-          { char: '乙', start_ms: 150, end_ms: 200 }
-        ],
-        text: '甲乙'
-      }
-    ]);
+  test('CRLF 容错：解析字段完整', () => {
+    const parsed = parsePreText('[字幕] [100,250]甲乙\r\n[语音] [120,80]甲(120,30)乙(150,50)\r\n\r\n');
+    assert.deepEqual(parsed.blocks, [{
+      ocrStart: 100,
+      ocrDur: 250,
+      ocrText: '甲乙',
+      hasOcr: true,
+      winStart: 120,
+      winDur: 80,
+      winEnd: 200,
+      words: [
+        { char: '甲', start_ms: 120, end_ms: 150 },
+        { char: '乙', start_ms: 150, end_ms: 200 }
+      ],
+      text: '甲乙',
+      lineNo: 2
+    }]);
   });
 });
 
 // ---------------------------------------------------------------- 块元数据
 
 describe('preBlockMeta / preBlockAtCaret', () => {
-  const text = '[字幕] [0,10]甲\n[语音] [0,10]甲(0,10)\n\n[字幕] [10,10]乙\n[语音] [10,10]乙(10,10)';
-  const gap = text.indexOf('\n\n');
+  const text = TWO_BLOCK_TEXT;
   const meta = preBlockMeta(text);
+  const voice1 = text.indexOf('[语音]');
+  const voice2 = text.lastIndexOf('[语音]');
 
-  test('charStart / charEnd / 块号', () => {
+  test('块 = [语音] 行；charStart 含上方的 [字幕] 行，voiceStart 指 [语音] 行首', () => {
     assert.deepEqual(meta, [
-      { block: 1, charStart: 0, charEnd: gap },
-      { block: 2, charStart: gap + 2, charEnd: text.length }
+      { block: 1, charStart: 0, charEnd: TWO_BLOCK_GAP, voiceStart: voice1 },
+      { block: 2, charStart: TWO_BLOCK_GAP + 2, charEnd: text.length, voiceStart: voice2 }
     ]);
   });
 
   test('块首 / 块尾命中，块间空行与块外返回 -1', () => {
     assert.equal(preBlockAtCaret(0, meta), 1);
     assert.equal(preBlockAtCaret(meta[0].charEnd, meta), 1);
-    assert.equal(preBlockAtCaret(gap + 1, meta), -1);
+    assert.equal(preBlockAtCaret(TWO_BLOCK_GAP + 1, meta), -1);
     assert.equal(preBlockAtCaret(meta[1].charStart, meta), 2);
     assert.equal(preBlockAtCaret(meta[1].charEnd, meta), 2);
     assert.equal(preBlockAtCaret(text.length + 1, meta), -1);
@@ -346,39 +541,37 @@ describe('preBlockMeta / preBlockAtCaret', () => {
     assert.deepEqual(preBlockMeta(null), []);
   });
 
-  test('孤立 [字幕] 行：charEnd 为该行行尾', () => {
+  test('孤立 [字幕] 行不产生块', () => {
     const t = '孤立文本\n[字幕] [0,10]甲\n后面没有语音';
+    assert.deepEqual(preBlockMeta(t), []);
+  });
+
+  test('没有 [字幕] 的 [语音] 行：charStart = voiceStart', () => {
+    const t = '前言\n[语音] [0,10]甲(0,10)';
     assert.deepEqual(preBlockMeta(t), [
-      { block: 1, charStart: t.indexOf('[字幕]'), charEnd: t.indexOf('[字幕]') + '[字幕] [0,10]甲'.length }
+      { block: 1, charStart: t.indexOf('[语音]'), charEnd: t.length, voiceStart: t.indexOf('[语音]') }
     ]);
   });
 
-  test('孤立 [语音] 行（前面无 [字幕]）不产生块', () => {
-    const t = '[语音] [0,10]\n[字幕] [0,10]甲\n[语音] [0,10]甲(0,10)';
+  test('[字幕] 与 [语音] 之间夹无关文本：字幕不再配对', () => {
+    const t = '[字幕] [0,10]甲\n乱入\n[语音] [0,10]甲(0,10)';
+    assert.deepEqual(preBlockMeta(t), [
+      { block: 1, charStart: t.indexOf('[语音]'), charEnd: t.length, voiceStart: t.indexOf('[语音]') }
+    ]);
+  });
+
+  test('破损的 [语音] 行也占块号（行号槽与提交块号一致）', () => {
+    const t = '[语音] 噪声\n[字幕] [0,10]甲\n[语音] [0,10]甲(0,10)';
     const blocks = preBlockMeta(t);
-    assert.equal(blocks.length, 1);
-    assert.deepEqual(blocks[0], {
-      block: 1,
-      charStart: t.indexOf('[字幕]'),
-      charEnd: t.length
-    });
+    assert.deepEqual(blocks.map((b) => b.block), [1, 2]);
+    assert.equal(blocks[0].charStart, 0);
+    assert.equal(blocks[1].charStart, t.indexOf('[字幕]'));
   });
 
-  test('非连续块（块间夹无关文本 / 多空行）的块号与范围', () => {
-    const t =
-      '[字幕] [0,10]甲\n[语音] [0,10]甲(0,10)\n\n无关文本\n\n\n' +
-      '[字幕] [10,10]乙\n[语音] [10,10]乙(10,10)';
-    const firstEnd = t.indexOf('\n\n无关文本');
-    const secondStart = t.indexOf('[字幕] [10,10]乙');
-    assert.deepEqual(preBlockMeta(t), [
-      { block: 1, charStart: 0, charEnd: firstEnd },
-      { block: 2, charStart: secondStart, charEnd: t.length }
-    ]);
-  });
-
-  test('预置 [语音] 后的下一块正常编号', () => {
-    const t = '[语音] 噪声\n[字幕] [0,10]甲\n[语音] [0,10]甲(0,10)\n\n[字幕] [10,10]乙\n[语音] [10,10]乙(10,10)';
-    assert.deepEqual(preBlockMeta(t).map((b) => b.block), [1, 2]);
+  test('CRLF 与 LF 的块偏移完全一致', () => {
+    const lf = '[字幕] [0,10]甲\n[语音] [0,10]甲(0,10)\n\n[语音] [20,10]乙(20,10)\n';
+    const crlf = lf.replace(/\n/g, '\r\n');
+    assert.deepEqual(preBlockMeta(crlf), preBlockMeta(lf));
   });
 });
 
@@ -406,6 +599,23 @@ describe('model：normLine', () => {
     assert.equal(out.ocr_text, 'OCR');
   });
 
+  test('缺 win_* 时按首末字兜底；已有则原样保留（D14）', () => {
+    const noWin = normLine({
+      start_ms: 0,
+      end_ms: 0,
+      words: [{ char: '甲', start_ms: 100, end_ms: 300 }]
+    });
+    assert.equal(noWin.win_start_ms, 100);
+    assert.equal(noWin.win_end_ms, 300);
+    const withWin = normLine({
+      win_start_ms: 50,
+      win_end_ms: 900,
+      words: [{ char: '甲', start_ms: 100, end_ms: 300 }]
+    });
+    assert.equal(withWin.win_start_ms, 50);
+    assert.equal(withWin.win_end_ms, 900);
+  });
+
   test('只有文本：按行起止均分字块', () => {
     const out = normLine({ start_ms: 1000, end_ms: 2000, text: '甲乙' });
     assert.deepEqual(out.words, [
@@ -423,6 +633,12 @@ describe('model：normLine', () => {
     assert.equal(out.text, '甲乙');
     assert.equal(out.start_ms, 0);
     assert.equal(out.end_ms, 0);
+  });
+
+  test('时长不够逐字（< 字数）时不伪造字块（D17 迁移会丢弃）', () => {
+    const out = normLine({ start_ms: 0, end_ms: 2, text: '甲乙丙' });
+    assert.deepEqual(out.words, []);
+    assert.equal(out.text, '甲乙丙');
   });
 
   test('丢弃空字符的字，文本仍取拼接', () => {
@@ -484,7 +700,6 @@ describe('model：recomputeLine / reflowLine / copyWords', () => {
     const l = { start_ms: 5, end_ms: 6, text: '旧', words: [] };
     assert.equal(recomputeLine(l), l);
     assert.equal(l.start_ms, 5);
-    assert.equal(l.end_ms, 6);
   });
 
   test('reflowLine 严格取首字 start / 末字 end', () => {
@@ -522,23 +737,21 @@ describe('model：recomputeLine / reflowLine / copyWords', () => {
 
 // ---------------------------------------------------------------- lineQuality
 
-describe('lineQuality', () => {
-  test('无 words 且行时长 ≤ 0：error', () => {
+describe('lineQuality（只保留不阻断的警告）', () => {
+  test('无 words：不再报 error（无字行由加载迁移 / L0 处理）', () => {
     assert.deepEqual(
       lineQuality({ start_ms: 1000, end_ms: 1000, text: 'x', words: [] }),
-      { level: 'error', reasons: ['行时长 ≤ 0'] }
+      { level: 'ok', reasons: [] }
     );
   });
 
-  test('有 words 但行 end ≤ start：error', () => {
+  test('有 words 但行时长为 0：warn（0 时长的阻断在 L1）', () => {
     const q = lineQuality({
       start_ms: 1000,
       end_ms: 1000,
       words: [{ char: 'a', start_ms: 1000, end_ms: 1000 }]
     });
-    assert.equal(q.level, 'error');
-    assert.ok(q.reasons.includes('行 end ≤ start'));
-    assert.ok(q.reasons.includes('第1字 end ≤ start'));
+    assert.deepEqual(q, { level: 'warn', reasons: ['行时长 < 500ms'] });
   });
 
   test('行时长 < 500ms：warn', () => {
@@ -550,7 +763,7 @@ describe('lineQuality', () => {
     assert.deepEqual(q, { level: 'warn', reasons: ['行时长 < 500ms'] });
   });
 
-  test('字重叠：warn', () => {
+  test('同行字交叉：不再 warn（L1 阻断）', () => {
     const q = lineQuality({
       start_ms: 0,
       end_ms: 1000,
@@ -559,8 +772,7 @@ describe('lineQuality', () => {
         { char: 'b', start_ms: 500, end_ms: 1000 }
       ]
     });
-    assert.equal(q.level, 'warn');
-    assert.deepEqual(q.reasons, ['字重叠']);
+    assert.deepEqual(q, { level: 'ok', reasons: [] });
   });
 
   test('时间越界（S.durationMs）：warn', () => {
@@ -670,5 +882,607 @@ describe('findPlayingLine', () => {
     } finally {
       restoreS(snap);
     }
+  });
+});
+
+// ---------------------------------------------------------------- text_sync
+
+describe('text_sync：签名 / LCS / mapCurrent', () => {
+  test('lineSig 只取逐字文本（null 为空串，代理对按一个字符）', () => {
+    assert.equal(lineSig('甲乙'), '甲乙');
+    assert.equal(lineSig(null), '');
+    assert.equal(lineSig('𠀀甲'), '𠀀甲');
+  });
+
+  test('isPlaceholderText 只认单个？', () => {
+    assert.equal(isPlaceholderText('？'), true);
+    assert.equal(isPlaceholderText('？？'), false);
+    assert.equal(isPlaceholderText(''), false);
+    assert.equal(isPlaceholderText(null), false);
+  });
+
+  test('lcsPairs 找到有序锚点', () => {
+    assert.deepEqual(lcsPairs(['a', 'b', 'c'], ['a', 'x', 'c']), [[0, 0], [2, 2]]);
+    assert.deepEqual(lcsPairs(['a', 'b'], ['a', 'b']), [[0, 0], [1, 1]]);
+    assert.deepEqual(lcsPairs([], ['a']), []);
+  });
+
+  test('mapCurrent：自身存活跟随，被删落到后一个存活行，末尾夹回前一个', () => {
+    assert.equal(mapCurrent([0, 1, 2], 1), 1);
+    assert.equal(mapCurrent([0, -1, 1], 1), 1);
+    assert.equal(mapCurrent([0, -1, -1], 1), 0);
+    assert.equal(mapCurrent([-1, 0, 1], 0), 0);
+    assert.equal(mapCurrent([], 3), 3);
+    assert.equal(mapCurrent([0], -1), 0);
+  });
+});
+
+describe('text_sync：mergeLines', () => {
+  const A = mkModel('甲乙', 0, 1000);
+  const B = mkModel('丙丁', 1000, 2000);
+  const C = mkModel('戊己', 2000, 3000);
+
+  test('中段插入：顺序跟随文本，新行 kind=manual，旧行扩展字段不串行', () => {
+    const X = mkModel('庚辛', 1000, 2000);
+    const r = mergeLines([A, B, C], blocksFrom([A, X, B, C]), {});
+    assert.deepEqual(r.lines.map((l) => l.text), ['甲乙', '庚辛', '丙丁', '戊己']);
+    assert.equal(r.added, 1);
+    assert.equal(r.removed, 0);
+    assert.deepEqual(r.map, [0, 2, 3]);
+    assert.equal(r.lines[1].kind, 'manual');
+    assert.deepEqual(r.lines[1].flags, ['manual']);
+    assert.equal(r.lines[1].asr_raw_text, '');
+    assert.equal(r.lines[2].kind, 'ocr');
+    assert.equal(r.lines[2].asr_raw_text, 'asr-丙丁');
+  });
+
+  test('中段删除：旧行进回收站，map 标 -1', () => {
+    const bin = {};
+    const r = mergeLines([A, B, C], blocksFrom([A, C]), bin);
+    assert.deepEqual(r.lines.map((l) => l.text), ['甲乙', '戊己']);
+    assert.equal(r.added, 0);
+    assert.equal(r.removed, 1);
+    assert.deepEqual(r.map, [0, -1, 1]);
+    assert.equal(bin[lineSig('丙丁')].asr_raw_text, 'asr-丙丁');
+  });
+
+  test('回收站：同一签名再次出现时恢复扩展字段', () => {
+    const bin = {};
+    mergeLines([A, B, C], blocksFrom([A, C]), bin);
+    const r = mergeLines([A, B, C], blocksFrom([A, B, C]), bin);
+    assert.equal(r.lines[1].text, '丙丁');
+    assert.equal(r.lines[1].kind, 'ocr');
+    assert.equal(r.lines[1].asr_raw_text, 'asr-丙丁');
+    assert.equal(r.lines[1].aligned, true);
+    assert.deepEqual(r.lines[1].flags, ['test']);
+    assert.equal(r.added, 0);
+  });
+
+  test('回收站一条只恢复一次：两个同名新增块，第二个是 manual', () => {
+    const bin = {};
+    mergeLines([A], [], bin); /* 删掉 A -> 进回收站 */
+    const r = mergeLines([], blocksFrom([A, A]), bin);
+    assert.equal(r.lines.length, 2);
+    assert.equal(r.lines[0].kind, 'ocr');
+    assert.equal(r.lines[0].asr_raw_text, 'asr-甲乙');
+    assert.equal(r.lines[1].kind, 'manual');
+    assert.equal(r.lines[1].asr_raw_text, '');
+  });
+
+  test('只改字：按顺序配对，保留 kind / asr / flags；ocr_* 以文本块为准', () => {
+    const changed = mkModel('甲丙', 0, 1000);
+    const r = mergeLines([A], blocksFrom([changed]), {});
+    assert.equal(r.lines[0].text, '甲丙');
+    assert.equal(r.lines[0].kind, 'ocr');
+    assert.equal(r.lines[0].asr_raw_text, 'asr-甲乙');
+    assert.deepEqual(r.lines[0].flags, ['test']);
+    assert.equal(r.lines[0].ocr_text, 'ocr-甲丙');
+    assert.equal(r.added, 0);
+    assert.equal(r.removed, 0);
+  });
+
+  test('只改时间：签名不变直接锚定，扩展字段与 win_* 跟随文本块', () => {
+    const moved = mkModel('甲乙', 5000, 6000);
+    const r = mergeLines([A], blocksFrom([moved]), {});
+    assert.equal(r.lines[0].start_ms, 5000);
+    assert.equal(r.lines[0].end_ms, 6000);
+    assert.equal(r.lines[0].win_start_ms, 5000);
+    assert.equal(r.lines[0].win_end_ms, 6000);
+    assert.equal(r.lines[0].kind, 'ocr');
+    assert.equal(r.lines[0].asr_raw_text, 'asr-甲乙');
+    assert.deepEqual(r.map, [0]);
+  });
+
+  test('整段复制：多出一条（交给 L2 拦），复制体是 manual', () => {
+    const r = mergeLines([A, B, C], blocksFrom([A, B, B, C]), {});
+    assert.deepEqual(r.lines.map((l) => l.text), ['甲乙', '丙丁', '丙丁', '戊己']);
+    assert.equal(r.added, 1);
+    assert.equal(r.removed, 0);
+    assert.deepEqual(r.map, [0, 1, 3]);
+    assert.equal(r.lines[2].kind, 'manual');
+  });
+
+  test('首部 / 尾部插入', () => {
+    const X = mkModel('庚辛', 4000, 5000);
+    const Y = mkModel('壬癸', 5000, 6000);
+    const head = mergeLines([A, B], blocksFrom([X, A, B]), {});
+    assert.deepEqual(head.lines.map((l) => l.text), ['庚辛', '甲乙', '丙丁']);
+    assert.deepEqual(head.map, [1, 2]);
+    const tail = mergeLines([A, B], blocksFrom([A, B, Y]), {});
+    assert.deepEqual(tail.lines.map((l) => l.text), ['甲乙', '丙丁', '壬癸']);
+    assert.deepEqual(tail.map, [0, 1]);
+  });
+
+  test('空行增删不影响合并（空行只是排版）', () => {
+    const normal = buildPreText([A, B]);
+    const spaced = normal.replace('\n\n', '\n\n\n\n') + '\n\n';
+    const compact = normal.replace('\n\n', '\n');
+    assert.deepEqual(blocksFrom([A, B]).map((b) => b.text), parsePreText(spaced).blocks.map((b) => b.text));
+    assert.deepEqual(blocksFrom([A, B]).map((b) => b.text), parsePreText(compact).blocks.map((b) => b.text));
+    const r = mergeLines([A, B], parsePreText(spaced).blocks, {});
+    assert.deepEqual(r.lines.map((l) => l.text), ['甲乙', '丙丁']);
+  });
+
+  test('？占位行改成真字：kind 换成 manual，flags 去掉 no_voice', () => {
+    const ph = mkModel('？', 0, 1000, { kind: 'placeholder', flags: ['no_voice'], asr_raw_text: '' });
+    const real = mkModel('甲乙', 0, 1000);
+    const r = mergeLines([ph], blocksFrom([real]), {});
+    assert.equal(r.lines[0].kind, 'manual');
+    assert.equal(r.lines[0].flags.includes('no_voice'), false);
+    assert.deepEqual(r.lines[0].flags, ['manual']);
+  });
+
+  test('文本顺序对调：合并顺序跟随文本（扩展字段按 LCS 尽力而为）', () => {
+    const r = mergeLines([A, B, C], blocksFrom([C, A, B]), {});
+    assert.deepEqual(r.lines.map((l) => l.text), ['戊己', '甲乙', '丙丁']);
+    assert.deepEqual(r.map, [1, 2, -1]);
+  });
+});
+
+// ---------------------------------------------------------------- checks
+
+/* 校验用最小行：words = [[字, start, end], ...]，win = [start, end]（缺省取首末字） */
+function checkLineOf(words, win) {
+  const ws = words.map(([char, s, e]) => ({ char, start_ms: s, end_ms: e }));
+  return {
+    words: ws,
+    start_ms: ws[0].start_ms,
+    end_ms: ws[ws.length - 1].end_ms,
+    win_start_ms: win ? win[0] : ws[0].start_ms,
+    win_end_ms: win ? win[1] : ws[ws.length - 1].end_ms
+  };
+}
+
+describe('checks：blocksToLines', () => {
+  test('取块的首末字与 win_*，不带扩展字段', () => {
+    const blocks = parsePreText('[语音] [100,200]甲(100,50)乙(150,50)').blocks;
+    assert.deepEqual(blocksToLines(blocks), [{
+      start_ms: 100,
+      end_ms: 200,
+      words: [
+        { char: '甲', start_ms: 100, end_ms: 150 },
+        { char: '乙', start_ms: 150, end_ms: 200 }
+      ],
+      win_start_ms: 100,
+      win_end_ms: 300
+    }]);
+  });
+});
+
+describe('checks：L1 行内', () => {
+  test('首字早于窗口起点 -> 报', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 100, 200]], [300, 1000]));
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0].code, 'L1');
+    assert.match(issues[0].message, /早于本行窗口起点/);
+  });
+
+  test('末字晚于窗口终点 -> 报', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 100, 200]], [0, 150]));
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].message, /超出本行窗口终点/);
+  });
+
+  test('行窗口为 0 -> 只报「行时长为 0」，不再看字', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 50000, 50000]], [50000, 50000]));
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].message, /行时长为 0ms/);
+  });
+
+  test('窗口为 0、字有长度：判据 1 先报，不等到末字越界', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 50000, 50500]], [50000, 50000]));
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].message, /行时长为 0ms/);
+  });
+
+  test('字时长为 0 -> 报', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 100, 100], ['乙', 200, 300]], [0, 1000]));
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].message, /时长为 0ms/);
+  });
+
+  test('相邻字交叉 -> 报', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 150, 250]], [0, 1000]));
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].message, /交叉/);
+  });
+
+  test('两字时间完全相同 -> 报（相邻交叉）', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 100, 200]], [0, 1000]));
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].message, /交叉/);
+  });
+
+  test('首尾相接（prev.end == cur.start）-> 放行', () => {
+    assert.deepEqual(checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 200, 300]], [0, 1000])), []);
+  });
+
+  test('正常有序 -> 放行', () => {
+    assert.deepEqual(checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 250, 400]], [0, 1000])), []);
+  });
+
+  test('没有字 -> L1 报（正常数据由 L0 先拦）', () => {
+    const issues = checkLine(0, { words: [], win_start_ms: 0, win_end_ms: 1000 });
+    assert.equal(issues.length, 1);
+    assert.match(issues[0].message, /没有任何字/);
+  });
+});
+
+describe('checks：L2 行间', () => {
+  test('正常有序 / 首尾相接 -> 放行', () => {
+    assert.deepEqual(checkBetween([
+      checkLineOf([['甲', 0, 1000]]),
+      checkLineOf([['乙', 1200, 2000]])
+    ]), []);
+    assert.deepEqual(checkBetween([
+      checkLineOf([['甲', 0, 1000]]),
+      checkLineOf([['乙', 1000, 2000]])
+    ]), []);
+  });
+
+  test('真重叠 -> 报后一块与前一一块', () => {
+    const issues = checkBetween([
+      checkLineOf([['甲', 0, 1000]]),
+      checkLineOf([['乙', 500, 1500]])
+    ]);
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0].code, 'L2');
+    assert.deepEqual(issues[0].blocks, [1, 2]);
+    assert.equal(issues[0].block, 2);
+  });
+
+  test('两行 start 相同、end 不同 -> 报', () => {
+    const issues = checkBetween([
+      checkLineOf([['甲', 0, 1000]]),
+      checkLineOf([['乙', 0, 500]])
+    ]);
+    assert.equal(issues.length, 1);
+  });
+
+  test('文本顺序倒挂（C 在 B 后但时间早）-> 报 C 与 B', () => {
+    const issues = checkBetween([
+      checkLineOf([['甲', 0, 1000]]),
+      checkLineOf([['乙', 2000, 3000]]),
+      checkLineOf([['丙', 500, 600]])
+    ]);
+    assert.equal(issues.length, 1);
+    assert.deepEqual(issues[0].blocks, [2, 3]);
+    assert.match(issues[0].message, /第 3 块与第 2 块/);
+  });
+
+  test('无长度的行由 L1 报，L2 跳过', () => {
+    assert.deepEqual(checkBetween([
+      checkLineOf([['甲', 1000, 1000]]),
+      checkLineOf([['乙', 0, 500]])
+    ]), []);
+  });
+});
+
+describe('checks：checkLines / checkModel', () => {
+  test('checkLines = 全部 L1 + L2（不是只报第一条）', () => {
+    const issues = checkLines([
+      checkLineOf([['甲', 100, 200], ['乙', 150, 250]], [0, 1000]),
+      checkLineOf([['丙', 100, 200]], [300, 400])
+    ]);
+    assert.ok(issues.filter((i) => i.code === 'L1').length >= 2);
+    assert.ok(issues.some((i) => i.code === 'L2'));
+  });
+
+  test('checkModel 拦插字占位符「·」，并带 L1/L2', () => {
+    const issues = checkModel([
+      mkModel('甲·', 0, 1000)
+    ]);
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0].code, 'DOT');
+    assert.match(issues[0].message, /插字占位符/);
+  });
+});
+
+// ---------------------------------------------------------------- 提交管线（§8.2 故障注入）
+
+describe('commitText：L0 / 合并 / L1 / L2 串联', () => {
+  const L1 = mkModel('甲乙', 0, 1000);
+  const L2 = mkModel('丙丁', 1000, 2000);
+  const L3 = mkModel('戊己庚', 2000, 2300);
+  const L4 = mkModel('辛壬', 3000, 4000);
+  const L5 = mkModel('癸子', 4000, 5000);
+  const BASE = [L1, L2, L3, L4, L5];
+  const BASE_TEXT = buildPreText(BASE);
+
+  /* 把某个块（文本片段）插到第 n 个块之后 */
+  function insertBlockAfter(text, n, blockText) {
+    const blocks = text.split('\n\n');
+    blocks.splice(n, 0, blockText);
+    return blocks.join('\n\n');
+  }
+
+  test('3 处破损：L0 一次报 3 条，模型不动', () => {
+    const text = [
+      '[语音] [0,1000]甲(0,500)乙(500,500)',
+      '[语音] 丙(1000,500)',
+      '[语音] [2000,1000]',
+      '[语音] [3000,1000]丁(3000,500)x'
+    ].join('\n');
+    const lines = [L1];
+    const before = JSON.parse(JSON.stringify(lines));
+    const r = commitWith(text, lines);
+    assert.equal(r.ok, false);
+    assert.equal(r.stage, 'L0');
+    assert.equal(r.issues.length, 3);
+    assert.equal(r.total, 3);
+    assert.deepEqual(lines, before);
+  });
+
+  test('空文本 / 无语音行：拒绝提交（提示删工程）', () => {
+    const r = commitWith('', [L1]);
+    assert.equal(r.ok, false);
+    assert.equal(r.stage, 'L0');
+    assert.match(r.issues[0].message, /删除工程/);
+  });
+
+  test('文本不脏且模型为空：也拒绝提交（空模型保护覆盖两条路径）', () => {
+    const r = commitWith('', [], { clean: true });
+    assert.equal(r.ok, false);
+    assert.equal(r.stage, 'L0');
+    assert.match(r.issues[0].message, /删除工程/);
+  });
+
+  test('整段复制第 3 块插到它后面：L2 必须报（第 4 块与第 3 块）', () => {
+    const text = insertBlockAfter(BASE_TEXT, 3, preBlockText(L3));
+    const r = commitWith(text, BASE);
+    assert.equal(r.ok, false);
+    const l2 = r.issues.filter((i) => i.code === 'L2');
+    assert.equal(l2.length, 1);
+    assert.deepEqual(l2[0].blocks, [3, 4]);
+    assert.match(l2[0].message, /第 4 块与第 3 块/);
+  });
+
+  test('复制后只把首字后移、括号不动：L1 必须报（相邻字交叉）', () => {
+    const copy = '[语音] [2000,300]戊(2150,50)己(2100,100)庚(2200,100)';
+    const text = insertBlockAfter(BASE_TEXT, 3, copy);
+    const r = commitWith(text, BASE);
+    assert.equal(r.ok, false);
+    const l1 = r.issues.filter((i) => i.code === 'L1');
+    assert.ok(l1.length >= 1);
+    assert.ok(l1.some((i) => /交叉/.test(i.message)));
+    assert.ok(l1.every((i) => i.blocks[0] === 4));
+  });
+
+  test('复制后把 [语音] 括号改成 21000,3000、字不动：L1 必须报首字早于窗口', () => {
+    const copy = '[语音] [21000,3000]戊(2000,100)己(2100,100)庚(2200,100)';
+    const text = insertBlockAfter(BASE_TEXT, 3, copy);
+    const r = commitWith(text, BASE);
+    assert.equal(r.ok, false);
+    const l1 = r.issues.filter((i) => i.code === 'L1');
+    assert.ok(l1.some((i) => /早于本行窗口起点/.test(i.message)));
+  });
+
+  test('复制后整行平移到别处、字与括号全部改到位：L1/L2 都不报', () => {
+    const copy = '[语音] [6000,300]戊(6000,100)己(6100,100)庚(6200,100)';
+    const text = insertBlockAfter(BASE_TEXT, 5, copy);
+    const r = commitWith(text, BASE);
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.lines.length, 6);
+    assert.deepEqual(r.lines[5].text, '戊己庚');
+    assert.equal(r.lines[5].win_start_ms, 6000);
+  });
+
+  test('上一行 end == 下一行 start（首尾相接）：L2 放行', () => {
+    const text = [
+      '[语音] [0,1000]甲(0,500)乙(500,500)',
+      '[语音] [1000,1000]丙(1000,500)丁(1500,500)'
+    ].join('\n');
+    assert.equal(commitWith(text, []).ok, true);
+  });
+
+  test('两行 start 相同、end 不同：L2 必须报', () => {
+    const text = [
+      '[语音] [0,1000]甲(0,500)乙(500,500)',
+      '[语音] [0,500]丙(0,250)丁(250,250)'
+    ].join('\n');
+    const r = commitWith(text, []);
+    assert.equal(r.ok, false);
+    assert.ok(r.issues.some((i) => i.code === 'L2'));
+  });
+
+  test('文本顺序 A[0,1000] / B[2000,3000] / C[500,600]：L2 报 C 与 B', () => {
+    const text = [
+      '[语音] [0,1000]甲(0,500)乙(500,500)',
+      '[语音] [2000,1000]丙(2000,500)丁(2500,500)',
+      '[语音] [500,100]戊(500,50)己(550,50)'
+    ].join('\n');
+    const r = commitWith(text, []);
+    assert.equal(r.ok, false);
+    const l2 = r.issues.filter((i) => i.code === 'L2');
+    assert.equal(l2.length, 1);
+    assert.deepEqual(l2[0].blocks, [2, 3]);
+  });
+
+  test('相邻字交叉：L1 必须报', () => {
+    const r = commitWith('[语音] [0,1000]甲(100,100)乙(150,100)', []);
+    assert.equal(r.ok, false);
+    assert.ok(r.issues.some((i) => i.code === 'L1' && /交叉/.test(i.message)));
+  });
+
+  test('两字时间完全相同：L1 必须报', () => {
+    const r = commitWith('[语音] [0,1000]甲(100,100)乙(100,100)', []);
+    assert.equal(r.ok, false);
+    assert.ok(r.issues.some((i) => i.code === 'L1' && /交叉/.test(i.message)));
+  });
+
+  test('[语音] [50000,0]？(50000,0)：L1 报行时长为 0', () => {
+    const r = commitWith('[语音] [50000,0]？(50000,0)', []);
+    assert.equal(r.ok, false);
+    assert.equal(r.issues.length, 1);
+    assert.match(r.issues[0].message, /行时长为 0ms/);
+  });
+
+  test('[语音] [50000,0]甲(50000,500)：L1 判据 1 先报，不再报末字越界', () => {
+    const r = commitWith('[语音] [50000,0]甲(50000,500)', []);
+    assert.equal(r.ok, false);
+    assert.equal(r.issues.length, 1);
+    assert.match(r.issues[0].message, /行时长为 0ms/);
+  });
+
+  test('某个字 end == start（插字残留）：L1 必须报', () => {
+    const r = commitWith('[语音] [0,1000]甲(100,0)乙(200,300)', []);
+    assert.equal(r.ok, false);
+    assert.ok(r.issues.some((i) => i.code === 'L1' && /时长为 0ms/.test(i.message)));
+  });
+
+  test('只改 [字幕] 行括号为乱码：L0/L1/L2 都不报', () => {
+    const text = '[字幕] [?]乱码\n[语音] [0,1000]甲(0,500)乙(500,500)';
+    const r = commitWith(text, []);
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.lines[0].ocr_text, '[?]乱码');
+    assert.equal(r.lines[0].ocr_start_ms, null);
+  });
+
+  test('placeholder 行删掉上方 [字幕]：不复活 [字幕] ？', () => {
+    const old = [mkModel('？', 0, 1000, { kind: 'placeholder', flags: ['no_voice'], ocr_text: '字幕甲' })];
+    const r = commitWith('[语音] [0,1000]？(0,1000)', old);
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.lines[0].kind, 'placeholder');
+    assert.equal(buildPreText(r.lines).includes('[字幕]'), false);
+  });
+
+  test('删掉某行上方的 [字幕] 行：不报错，保存后文本里不再出现（删除生效）', () => {
+    const old = [mkModel('甲乙', 0, 1000)];
+    assert.ok(buildPreText(old).includes('[字幕]'));
+    const text = '[语音] [0,1000]甲(0,500)乙(500,500)';
+    const r = commitWith(text, old);
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.lines[0].ocr_text, '');
+    assert.equal(buildPreText(r.lines).includes('[字幕]'), false);
+    assert.equal(r.removed, 0); // 只删字幕行不算删整行
+  });
+
+  test('文本末尾留一条孤立 [字幕]：不报错，行数不变', () => {
+    const text = '[语音] [0,1000]甲(0,500)乙(500,500)\n\n[字幕] [0,10]孤';
+    const r = commitWith(text, []);
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.lines.length, 1);
+  });
+
+  test('[语音] 行上方没有 [字幕]：合法，ocr_text 为空', () => {
+    const r = commitWith('[语音] [0,1000]甲(0,500)乙(500,500)', []);
+    assert.equal(r.ok, true);
+    assert.equal(r.lines[0].ocr_text, '');
+    assert.equal(r.lines[0].ocr_start_ms, null);
+    assert.equal(r.lines[0].ocr_end_ms, null);
+  });
+
+  test('提交被拦时内存模型保持原样（§3 关键顺序）', () => {
+    const old = [L1, L2];
+    const before = JSON.parse(JSON.stringify(old));
+    const text = buildPreText(old) + '\n\n' + preBlockText(L1); // 复制首块 -> L2
+    const r = commitWith(text, old);
+    assert.equal(r.ok, false);
+    assert.deepEqual(old, before);
+  });
+
+  test('合并顺序跟随文本；同时 L2 报倒挂', () => {
+    const r = commitWith(buildPreText([L3, L1, L2]), [L1, L2, L3]);
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.lines.map((l) => l.text), ['戊己庚', '甲乙', '丙丁']);
+    const l2 = r.issues.filter((i) => i.code === 'L2');
+    assert.equal(l2.length, 1);
+    assert.deepEqual(l2[0].blocks, [1, 2]);
+  });
+
+  test('文本里出现插字占位符「·」：L0 拦', () => {
+    const r = commitWith('[语音] [0,1000]甲(0,500)·(500,500)', []);
+    assert.equal(r.ok, false);
+    assert.equal(r.stage, 'L0');
+    assert.match(r.issues[0].message, /插字占位符/);
+  });
+
+  test('文本不脏（纯波形编辑）：win_* 按首末字重算并重生成括号', () => {
+    const stale = mkModel('甲乙', 1000, 2000, { win_start_ms: 500, win_end_ms: 2500 });
+    const text = buildPreText([stale]);
+    const r = commitWith(text, [stale], { clean: true, winDirty: true });
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.winChanged, true);
+    assert.equal(r.lines[0].win_start_ms, 1000);
+    assert.equal(r.lines[0].win_end_ms, 2000);
+  });
+
+  test('文本干净但没有波形编辑：再按保存也不缩窄 D14 权威窗口', () => {
+    const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 500, win_end_ms: 2500 });
+    const text = buildPreText([wide]);
+    const r = commitWith(text, [wide], { clean: true });
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.winChanged, false);
+    assert.equal(r.lines[0].win_start_ms, 500);
+    assert.equal(r.lines[0].win_end_ms, 2500);
+  });
+
+  test('提交被拦不改写会话回收站（lineBin 用副本合并）', () => {
+    const saved = {
+      lines: S.lines, baseline: S.preBaseline, ed: el.draftEditor,
+      bin: S.lineBin, cur: S.curLine, winDirty: S.winDirty
+    };
+    try {
+      S.lines = [L1, L2];
+      S.lineBin = {};
+      S.curLine = 0;
+      S.winDirty = false;
+      /* 删掉 L1 并复制 L2 -> L2 报错；但 L1 不得进入会话回收站 */
+      el.draftEditor = { value: buildPreText([L2]) + '\n\n' + preBlockText(L2) };
+      S.preBaseline = '__saved_baseline__';
+      const r = commitText();
+      assert.equal(r.ok, false);
+      assert.deepEqual(S.lineBin, {});
+    } finally {
+      S.lines = saved.lines;
+      S.preBaseline = saved.baseline;
+      S.lineBin = saved.bin;
+      S.curLine = saved.cur;
+      S.winDirty = saved.winDirty;
+      if (saved.ed === undefined) delete el.draftEditor;
+      else el.draftEditor = saved.ed;
+    }
+  });
+
+  test('提交成功返回回收站副本，供 saveAll 落定', () => {
+    const r = commitWith(buildPreText([L2]), [L1, L2]);
+    assert.equal(r.ok, true);
+    assert.ok(r.bin && Object.keys(r.bin).length === 1, JSON.stringify(r.bin));
+  });
+
+  test('文本不脏也要跑 L1/L2（波形路径不能绕过校验）', () => {
+    const bad = mkModel('甲乙', 0, 1000);
+    bad.words = [
+      { char: '甲', start_ms: 100, end_ms: 300 },
+      { char: '乙', start_ms: 200, end_ms: 400 }
+    ];
+    bad.start_ms = 100;
+    bad.end_ms = 400;
+    bad.win_start_ms = 0;
+    bad.win_end_ms = 1000;
+    const text = buildPreText([bad]);
+    const r = commitWith(text, [bad], { clean: true });
+    assert.equal(r.ok, false);
+    assert.ok(r.issues.some((i) => i.code === 'L1' && /交叉/.test(i.message)));
   });
 });

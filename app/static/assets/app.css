@@ -327,6 +327,37 @@ button, input, select, textarea {
 /* 文本区脏：保存修改钮描橙圈（与波形区 #btnSync.dirty 同款） */
 .editor-sync.dirty { border-color: #f0a020; box-shadow: 0 0 0 2px rgba(240, 160, 32, .35); color: #c76a00; }
 
+/* 提交被拦的错误条（改版方案 §6.2）：编辑器头部下方一条，常驻到文本改动 / 保存成功为止。
+ * 红底 = 阻断（L0/L1/L2）；琥珀底 = 只报警（后端镜像 / 导出体检文案同款）。 */
+.draft-lint {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: #fdecea;
+  color: #d93025;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer; /* 点整条 → 定位到出问题的块 */
+  border-bottom: 1px solid #f5c6c2;
+}
+.draft-lint[hidden] { display: none; }
+.draft-lint.warn { background: #fff7e6; color: #ad4e00; border-bottom-color: #ffe0b2; }
+.draft-lint-msg { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft-lint-more { flex: 0 0 auto; color: inherit; opacity: .8; }
+.draft-lint-reset {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+}
+
 /* 编辑框容器：底下一层光标行高亮 + 上面透明 textarea（12-02）
  * 高亮靠 main.js 按行高算 translateY，随 textarea 自身滚动同步。 */
 .draft-wrap {
@@ -412,6 +443,9 @@ button, input, select, textarea {
 
 /* 光标所在歌词行：号变主色加粗（整行底纹由 #draftHl 铺，号也落在底纹上） */
 .draft-gutter-no.on { color: var(--primary); font-weight: 700; }
+
+/* 切行预检有问题的块（改版方案 §4.6）：号后面一个红点；号本身不变色 */
+.draft-gutter-no.bad::after { content: '●'; margin-left: 3px; font-size: 8px; vertical-align: 1px; color: #d93025; }
 
 /* 编辑器太窄（撞视频上限的窗口只剩 ~272px）：整列藏掉，文字用回原内边距 */
 .draft-wrap.no-gutter .draft-gutter { display: none; }

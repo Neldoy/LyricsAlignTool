@@ -5,7 +5,7 @@
 import { S, el, rt } from './state.js';
 import { curLine } from './model.js';
 import { preTextDirty } from './status.js';
-import { editorValue, syncDraftGutter, syncDraftHl } from './editor.js';
+import { commitText, editorValue, resetToSaved, runPrecheck, syncDraftGutter, syncDraftHl } from './editor.js';
 import { followPlayhead } from './lines.js';
 import { saveAll } from './playback.js';
 import { barHost } from './hosts.js';
@@ -71,6 +71,7 @@ window.__preEditorState = function () {
   return {
     dirty: !!S.dirty,
     textDirty: preTextDirty(),
+    locked: preTextDirty(),
     editorState: el.editorState ? el.editorState.textContent : '',
     btnSyncDisabled: el.btnSync ? !!el.btnSync.disabled : null,
     btnEditorSyncDisabled: el.btnEditorSync ? !!el.btnEditorSync.disabled : null,
@@ -82,10 +83,30 @@ window.__preEditorState = function () {
     playhead: S.playhead,
     activeZone: S.activeZone,
     lastPreBlock: S.lastPreBlock,
+    lineCount: el.lineCount ? el.lineCount.textContent : '',
     selectionStart: el.draftEditor && el.draftEditor.selectionStart != null ? el.draftEditor.selectionStart : null,
     value: editorValue()
   };
 };
+/* 提交相关只读钩子（改版方案）：#draftLint 文案 / 预检结果 / 提交检测结果（不改模型、不落盘） */
+window.__draftLint = function () {
+  var box = el.draftLint;
+  if (!box) return null;
+  return {
+    hidden: !!box.hidden,
+    warn: box.classList.contains('warn'),
+    text: (box.querySelector('.draft-lint-msg') || {}).textContent || '',
+    more: (box.querySelector('.draft-lint-more') || {}).textContent || ''
+  };
+};
+window.__precheck = function () { return JSON.parse(JSON.stringify(S.precheck || [])); };
+window.__commitText = function () {
+  var r = commitText();
+  return { ok: r.ok, stage: r.stage || null, textDirty: r.textDirty, added: r.added, removed: r.removed, winChanged: r.winChanged,
+    lines: r.lines ? r.lines.length : null, issues: JSON.parse(JSON.stringify(r.issues || [])) };
+};
+window.__runPrecheck = function () { return JSON.parse(JSON.stringify(runPrecheck() || [])); };
+window.__resetToSaved = resetToSaved;
 /* 行号槽状态（只读调试钩子）：供手工/自动化断言号列、分隔线与窄模式 */
 window.__gutterState = function () {
   syncDraftGutter();

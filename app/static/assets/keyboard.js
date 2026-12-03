@@ -19,17 +19,18 @@ export function onKeyDown(e) {
   var k = key.length === 1 ? key.toLowerCase() : key;
   var isEnter = key === 'Enter' || code === 'NumpadEnter';
 
-  /* Ctrl+S = 保存：两个按钮与快捷键统一走 saveAll（方案 §5.5）。 */
+  /* Ctrl+S = 保存：两个按钮与快捷键统一走 saveAll（方案 §5.5）。文本框聚焦时同样生效。 */
   if (ctrl && k === 's') {
     e.preventDefault();
     saveAll();
     return;
   }
+
+  /* 焦点在输入框时其余快捷键一律不拦截：Ctrl+Z/Y 走文本框原生撤销（改版方案 §6.3 复核 B4），
+   * Enter 由字块条就地输入框自己提交（见 #wordEdit） */
+  if (typing) return;
   if (ctrl && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
   if (ctrl && k === 'y') { e.preventDefault(); redo(); return; }
-
-  /* 焦点在输入框时其余快捷键一律不拦截（Enter 由字块条就地输入框自己提交，见 #wordEdit） */
-  if (typing) return;
   /* Esc = 取消选中字（回到导航态：点击波形只移播放轴） */
   if (code === 'Escape') {
     e.preventDefault();

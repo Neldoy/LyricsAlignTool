@@ -211,6 +211,7 @@ WordBar.prototype.draw = function () {
 /* 边界命中只看当前选中字（同 WaveView：只有选中字的边界可拖）。
  * 公共逻辑在 canvas.js，这里补上 WordBar 拖拽需要的 line。 */
 WordBar.prototype.hitBoundary = function (x) {
+  if (this.host.isLocked && this.host.isLocked()) return null; /* 锁定期：边界不可拖 */
   var cur = this.host.getCurrent();
   var hit = hitWordBoundary(x, this.timeToX.bind(this), this.host.getLines() || [], cur.line, cur.word);
   if (hit) hit.line = cur.line;
