@@ -281,6 +281,7 @@ button, input, select, textarea {
 /* ------------------------ 歌词文件编辑器面板（批 2 可编辑） ------------------------ */
 
 .editor-panel {
+  position: relative; /* #lintPop 的定位基准 */
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
@@ -316,6 +317,73 @@ button, input, select, textarea {
 
 /* 有未保存修改："有修改"黄色角标 */
 .editor-state.warn { background: #fff4e5; color: #c76a00; }
+
+/* 右上角问题摘要（切行预检 / 提交被拦）：第 N 块 · 问题类型；点开 #lintPop 看全部 */
+.lint-summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 48%;
+  height: 20px;
+  padding: 0 10px;
+  border: 1px solid #f0a020;
+  border-radius: 10px;
+  background: #fff7e6;
+  color: #ad4e00;
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.lint-summary[hidden] { display: none; }
+.lint-summary:hover { background: #ffefd1; }
+
+/* 问题浮层：右上角摘要下方，列出全部问题；每条可点、定位到块 */
+.lint-pop {
+  position: absolute;
+  top: 38px;
+  right: 8px;
+  z-index: 30;
+  width: min(460px, 92%);
+  max-height: 260px;
+  overflow: auto;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .16);
+}
+.lint-pop[hidden] { display: none; }
+.lint-pop-head {
+  padding: 4px 8px 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.lint-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.lint-item:hover { background: #f2f6ff; }
+.lint-item-head {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #d93025;
+}
+.lint-item-msg {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: #4e5969;
+}
 
 .editor-sync {
   flex: 0 0 auto;

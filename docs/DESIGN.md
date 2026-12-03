@@ -132,7 +132,8 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 #btnZoomLine #video #stage
 #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWord #btnDelWord
 #wordWrap #wordCanvas #wordEdit #lineList #lineCount
-#editorPanel #editorState #btnEditorSync #draftLint #draftWrap #draftHl
+#editorPanel #editorState #btnEditorSync #lintSummary #lintPop #lintPopList
+#draftLint #draftWrap #draftHl
 #draftMirror #draftCaret #draftEditor #draftGutter #draftGutterInner #draftGrid #draftGridInner
 #btnPlay #player #timeCur #timeTotal #speedSel #loopChip #btnLoopClear #toast(动态创建)
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
@@ -230,7 +231,8 @@ Node 单测直接覆盖）；`pre_text.js`、`draft.js`、`canvas.js`、`api.js`
 - 时间越出整片 `[0, duration_ms]`（这是全片边界，与行内窗口 `win_*` 不是一回事）
 
 行列表不再加质量色（12-02 决定保持），点击行 → 播放头跳行首并选中该行首字。
-提交被拦时问题显示在 `#draftLint`（第一条 + 还有 N 条），切行预检只画行号槽红点与角标计数。
+提交被拦时问题显示在 `#draftLint`（第一条 + 还有 N 条）；切行预检画行号槽红点、角标计数，
+并在右上角 `#lintSummary` 写出「第 N 块 · 问题类型」，点开 `#lintPop` 列出全部问题（点击定位）。
 
 ### 4.4 字块条
 
@@ -304,10 +306,11 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
   3. **L1 行内 + L2 行间**：候选行先在临时数组上校验，不过则内存模型保持提交前状态。
   4. 全过：`S.lines = 候选行` → `POST /lyrics/save` → 响应 `doc` 回灌并重建文本基线；
      网络/后端失败按合并结果重生成文本并解锁，再按普通保存失败提示。
-  - **两条路径都校验**：文本脏时窗口取 `[语音]` 括号；文本不脏时候选行 = 当前模型，
-    **只有波形编辑真的改过字时间（`S.winDirty`）**才按首末字重算并重生成文本（复核 B1/B2）。
-    文本干净但刚保存过/刚加载（没有波形编辑）不会缩窄 D14 权威窗口。候选行为 0 行时拒绝
-    提交（要清空请删除工程）。
+  - **两条路径都校验**：文本脏时窗口取 `[语音]` 括号；文本不脏时候选行 = 当前模型。
+    波形编辑在**改动当下按行**同步 `win_*`（`model.syncLineWindow`：只同步真正变了行首末字
+    的行，1:1 改字/只拖中间字保持原窗口），保存时不再整表重算（复核 B1/B2 与第二轮复核）。
+    这样未编辑行的宽窗口不会因为别的行被拖而缩窄，波形改完切文本改字也不会被旧括号拦住。
+    候选行为 0 行时拒绝提交（要清空请删除工程）。
   - 文本框提交成功后**清空模型撤销/重做栈**：旧快照属于提交前的模型，撤销会与已落盘文本分叉。
 - **波形区锁定**（D2）：文本脏即锁（由 `preTextDirty()` 推导，不另设 flag）。拖边界、
   添删字、改字、改进间快捷键、撤销/重做全部无效；播放、切轨、倍速、缩放、点左列表、
@@ -315,8 +318,9 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
 - **切区作废**（D16）：点波形/字块条/左列表/滚动条时先同步跑一次提交检测，不过则这次点击
   整条作废（capture 阶段 `preventDefault + stopImmediatePropagation`，连移播放头/跳行都
   不做）并定位报错；过了再走 `saveAll` 落盘。
-- **切行预检**（§4.6）：光标跨块时对整篇文本只读跑一遍 L0+L1+L2，只更新行号槽红点与角标
-  计数（`N 个问题`），不弹条、不阻断、不落盘；提交时仍全量重跑并以那次结果为准。
+- **切行预检**（§4.6）：光标跨块时对整篇文本只读跑一遍 L0+L1+L2，更新行号槽红点、角标
+  计数（`N 个问题`）与右上角摘要（`#lintSummary`：第 N 块 · 问题类型；点开 `#lintPop` 列出
+  全部问题并定位），不弹条、不阻断、不落盘；提交时仍全量重跑并以那次结果为准。
 - **草稿暂存**：锁定期间文本按工程 id 写 `localStorage`（键 `lyricsDraft:<id>`，输入防抖
   1s）；进入工程时若草稿与磁盘内容不同，询问是否恢复；提交成功 / 放弃 / 删工程时清除。
   提交一直失败时用 `#draftLint` 右侧「还原到已保存版本」退回基线。
@@ -326,6 +330,9 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
   时清除。
 - **#draftLint**：提交被拦时编辑器头部下方一条常驻错误条（第一条问题 + 还有 N 条 + 还原
   到已保存版本）；点整条定位到出问题的块。后端 warnings 以琥珀色同条显示（只报警）。
+- **右上角问题摘要 / 浮层**（`#lintSummary` / `#lintPop` / `#lintPopList`）：预检与提交被拦
+  共用；摘要写「第 N 块 · 问题类型」（语法错误/字块重叠/行时间重叠/倒挂/时长为 0/占位符），
+  点开列出全部问题，每条点击定位到块。
 - **切换编辑区**（D6/D16）：文本区 ↔ 波形区切换时，进入波形区先做提交检测（失败则点击
   作废），通过后 `flushZones()` 落盘；进入文本区只挪焦点，不触发保存。
 - **三向联动**：只有一个"当前行" `S.curLine`（12-02 起选中与播放合并，`S.playingLine` 已删除）。

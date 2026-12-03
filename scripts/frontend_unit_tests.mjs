@@ -32,7 +32,9 @@ import {
   checkBetween,
   checkLine,
   checkLines,
-  checkModel
+  checkModel,
+  issueLabel,
+  issueWhere
 } from '../app/static/assets/checks.js';
 import {
   buildDoc,
@@ -41,8 +43,10 @@ import {
   lineQuality,
   normLine,
   recomputeLine,
-  reflowLine
+  reflowLine,
+  syncLineWindow
 } from '../app/static/assets/model.js';
+import { editWordAt } from '../app/static/assets/editing.js';
 import { commitText } from '../app/static/assets/editor.js';
 import { S, el } from '../app/static/assets/state.js';
 
@@ -123,14 +127,12 @@ function commitWith(text, oldLines, opts) {
     baseline: S.preBaseline,
     ed: el.draftEditor,
     bin: S.lineBin,
-    cur: S.curLine,
-    winDirty: S.winDirty
+    cur: S.curLine
   };
   try {
     S.lines = oldLines || [];
     S.lineBin = {};
     S.curLine = 0;
-    S.winDirty = !!(opts && opts.winDirty);
     el.draftEditor = { value: text };
     S.preBaseline = opts && opts.clean ? text : '__saved_baseline__';
     return commitText();
@@ -139,7 +141,6 @@ function commitWith(text, oldLines, opts) {
     S.preBaseline = saved.baseline;
     S.lineBin = saved.bin;
     S.curLine = saved.cur;
-    S.winDirty = saved.winDirty;
     if (saved.ed === undefined) delete el.draftEditor;
     else el.draftEditor = saved.ed;
   }
@@ -725,6 +726,22 @@ describe('model：recomputeLine / reflowLine / copyWords', () => {
     assert.equal(l.start_ms, 5);
   });
 
+  test('syncLineWindow：窗口同步到首末字；无 words 不动', () => {
+    const l = {
+      start_ms: 0, end_ms: 0, text: '甲乙',
+      win_start_ms: 500, win_end_ms: 4000,
+      words: [{ char: '甲', start_ms: 1000, end_ms: 2000 },
+              { char: '乙', start_ms: 2000, end_ms: 2500 }]
+    };
+    assert.equal(syncLineWindow(l), l);
+    assert.equal(l.win_start_ms, 1000);
+    assert.equal(l.win_end_ms, 2500);
+    const empty = { win_start_ms: 1, win_end_ms: 2, words: [] };
+    syncLineWindow(empty);
+    assert.equal(empty.win_start_ms, 1);
+    assert.equal(empty.win_end_ms, 2);
+  });
+
   test('copyWords 深拷贝只保留三字段', () => {
     const src = [{ char: '甲', start_ms: 1, end_ms: 2, extra: 'x' }];
     const out = copyWords(src);
@@ -1178,6 +1195,28 @@ describe('checks：L2 行间', () => {
   });
 });
 
+describe('checks：问题分类 / 位置（右上角摘要用）', () => {
+  test('问题类型文案', () => {
+    assert.equal(issueLabel({ code: 'L0', message: '第 2 行无法识别' }), '语法错误');
+    assert.equal(issueLabel({ code: 'DOT', message: '插字占位符' }), '插字占位符');
+    assert.equal(issueLabel({ code: 'L2', message: '第 2 块与第 1 块时间交叉或倒挂' }), '行时间重叠/倒挂');
+    assert.equal(issueLabel({ code: 'L1', message: '第 2 字与第 1 字交叉（重叠 50ms）' }), '字块重叠');
+    assert.equal(issueLabel({ code: 'L1', message: '行时长为 0ms（窗口 1–1）' }), '行时长为 0');
+    assert.equal(issueLabel({ code: 'L1', message: '第 1 字时长为 0ms（100）' }), '字时长为 0');
+    assert.equal(issueLabel({ code: 'L1', message: '首字「甲」100 早于本行窗口起点 300' }), '字超出本行窗口');
+    assert.equal(issueLabel({ code: 'L1', message: '第 1 块没有任何字' }), '空行没有字');
+    assert.equal(issueLabel({ code: 'BE', message: '后端' }), '后端体检');
+  });
+
+  test('问题位置文案', () => {
+    assert.equal(issueWhere({ blocks: [8] }), '第 8 块');
+    assert.equal(issueWhere({ blocks: [3, 4] }), '第 3–4 块');
+    assert.equal(issueWhere({ blocks: [5, 3] }), '第 3–5 块');
+    assert.equal(issueWhere({ block: 5, blocks: [] }), '第 5 块');
+    assert.equal(issueWhere({ block: 0, blocks: [] }), '全文');
+  });
+});
+
 describe('checks：checkLines / checkModel', () => {
   test('checkLines = 全部 L1 + L2（不是只报第一条）', () => {
     const issues = checkLines([
@@ -1417,36 +1456,70 @@ describe('commitText：L0 / 合并 / L1 / L2 串联', () => {
     assert.match(r.issues[0].message, /插字占位符/);
   });
 
-  test('文本不脏（纯波形编辑）：win_* 按首末字重算并重生成括号', () => {
-    const stale = mkModel('甲乙', 1000, 2000, { win_start_ms: 500, win_end_ms: 2500 });
-    const text = buildPreText([stale]);
-    const r = commitWith(text, [stale], { clean: true, winDirty: true });
-    assert.equal(r.ok, true, JSON.stringify(r.issues));
-    assert.equal(r.winChanged, true);
-    assert.equal(r.lines[0].win_start_ms, 1000);
-    assert.equal(r.lines[0].win_end_ms, 2000);
-  });
-
-  test('文本干净但没有波形编辑：再按保存也不缩窄 D14 权威窗口', () => {
+  test('文本不脏：原样使用模型，不重写未编辑行的宽窗口', () => {
     const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 500, win_end_ms: 2500 });
     const text = buildPreText([wide]);
     const r = commitWith(text, [wide], { clean: true });
     assert.equal(r.ok, true, JSON.stringify(r.issues));
-    assert.equal(r.winChanged, false);
     assert.equal(r.lines[0].win_start_ms, 500);
     assert.equal(r.lines[0].win_end_ms, 2500);
+  });
+
+  test('波形改首字后立即同步本行窗口，切文本改字仍可保存', () => {
+    const saved = {
+      lines: S.lines, baseline: S.preBaseline, ed: el.draftEditor, bin: S.lineBin,
+      cur: S.curLine, word: S.curWord, rev: S.rev, dirty: S.dirty,
+      undo: S.undo, redo: S.redo, duration: S.durationMs
+    };
+    const raf = globalThis.requestAnimationFrame;
+    try {
+      S.lines = [mkModel('甲乙', 2000, 3000, { win_start_ms: 1000, win_end_ms: 4000 })];
+      S.curLine = 0;
+      S.curWord = 0;
+      S.durationMs = 0;
+      S.preBaseline = null;
+      S.undo = [];
+      S.redo = [];
+      S.lineBin = {};
+      el.draftEditor = { value: '' };
+      globalThis.requestAnimationFrame = function () { return 0; };
+      editWordAt(0, 'start', 800);
+      assert.equal(S.lines[0].start_ms, 800);
+      assert.equal(S.lines[0].win_start_ms, 800);
+      assert.equal(S.lines[0].win_end_ms, 3000);
+      const base = buildPreText(S.lines);
+      el.draftEditor.value = base.replace(']甲(', ']丙('); /* 只改 [语音] 的逐字 token */
+      S.preBaseline = base;
+      const r = commitText();
+      assert.equal(r.ok, true, JSON.stringify(r.issues));
+      assert.equal(r.lines[0].text, '丙乙');
+    } finally {
+      S.lines = saved.lines;
+      S.preBaseline = saved.baseline;
+      S.lineBin = saved.bin;
+      S.curLine = saved.cur;
+      S.curWord = saved.word;
+      S.rev = saved.rev;
+      S.dirty = saved.dirty;
+      S.undo = saved.undo;
+      S.redo = saved.redo;
+      S.durationMs = saved.duration;
+      if (saved.ed === undefined) delete el.draftEditor;
+      else el.draftEditor = saved.ed;
+      if (raf === undefined) delete globalThis.requestAnimationFrame;
+      else globalThis.requestAnimationFrame = raf;
+    }
   });
 
   test('提交被拦不改写会话回收站（lineBin 用副本合并）', () => {
     const saved = {
       lines: S.lines, baseline: S.preBaseline, ed: el.draftEditor,
-      bin: S.lineBin, cur: S.curLine, winDirty: S.winDirty
+      bin: S.lineBin, cur: S.curLine
     };
     try {
       S.lines = [L1, L2];
       S.lineBin = {};
       S.curLine = 0;
-      S.winDirty = false;
       /* 删掉 L1 并复制 L2 -> L2 报错；但 L1 不得进入会话回收站 */
       el.draftEditor = { value: buildPreText([L2]) + '\n\n' + preBlockText(L2) };
       S.preBaseline = '__saved_baseline__';
@@ -1458,7 +1531,6 @@ describe('commitText：L0 / 合并 / L1 / L2 串联', () => {
       S.preBaseline = saved.baseline;
       S.lineBin = saved.bin;
       S.curLine = saved.cur;
-      S.winDirty = saved.winDirty;
       if (saved.ed === undefined) delete el.draftEditor;
       else el.draftEditor = saved.ed;
     }

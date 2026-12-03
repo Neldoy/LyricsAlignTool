@@ -91,6 +91,44 @@ export function checkLines(lines) {
   return out;
 }
 
+/* 问题分类（右上角摘要 / 浮层用）：只做展示，不参与判据。
+ * 返回「哪一块 + 什么问题」里的“什么问题”。 */
+export function issueLabel(issue) {
+  var code = issue && issue.code;
+  var msg = String((issue && issue.message) || '');
+  if (code === 'DOT') return '插字占位符';
+  if (code === 'L0') return '语法错误';
+  if (code === 'BE') return '后端体检';
+  if (code === 'L2') return '行时间重叠/倒挂';
+  if (code === 'L1') {
+    if (/行时长为 0ms/.test(msg)) return '行时长为 0';
+    if (/交叉|重叠/.test(msg)) return '字块重叠';
+    if (/时长为 0ms/.test(msg)) return '字时长为 0';
+    if (/窗口起点|窗口终点/.test(msg)) return '字超出本行窗口';
+    if (/没有任何字/.test(msg)) return '空行没有字';
+    return '行内时间问题';
+  }
+  return '时间问题';
+}
+
+/* 问题涉及的位置：单块「第 3 块」，相邻两块「第 3–4 块」，无块号「全文」。 */
+export function issueWhere(issue) {
+  var bs = (issue && issue.blocks) || [];
+  if (!bs.length) {
+    if (issue && issue.block > 0) return '第 ' + issue.block + ' 块';
+    /* L0 的“无法识别”只带物理行号（block=0），从文案里取出来别显示成“全文” */
+    var m = /^第\s*(\d+)\s*行/.exec(String((issue && issue.message) || ''));
+    return m ? '第 ' + m[1] + ' 行' : '全文';
+  }
+  var lo = bs[0];
+  var hi = bs[0];
+  for (var i = 1; i < bs.length; i++) {
+    if (bs[i] < lo) lo = bs[i];
+    if (bs[i] > hi) hi = bs[i];
+  }
+  return lo === hi ? '第 ' + lo + ' 块' : '第 ' + lo + '–' + hi + ' 块';
+}
+
 /* 导出体检：在 L1/L2 之上再拦插字占位符「·」（HANDOVER §6.2：导出前必须拦截） */
 export function checkModel(lines) {
   var out = [];

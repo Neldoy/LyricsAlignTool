@@ -81,6 +81,17 @@ export function splitEvenly(words, chars, s, e) {
   return words;
 }
 
+/* 波形编辑改了行区间后，把该行 [语音] 权威窗口同步到新首末字（D14）。
+ * 只对真正变过行 start/end 的行调用：未编辑行保持原窗口，1:1 改字不改窗口。
+ * 这样模型与 renderPreText 生成的文本始终一致，不会出现“改完波形再切文本改字就被
+ * 自己生成的旧括号拦住”的组合问题。 */
+export function syncLineWindow(l) {
+  if (!l || !l.words || !l.words.length) return l;
+  l.win_start_ms = l.words[0].start_ms;
+  l.win_end_ms = l.words[l.words.length - 1].end_ms;
+  return l;
+}
+
 export function recomputeLine(l) {
   if (!l.words || !l.words.length) return l;
   var minS = l.words[0].start_ms;

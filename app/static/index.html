@@ -51,7 +51,13 @@
     <div class="editor-panel" id="editorPanel">
       <div class="editor-head">
         <span class="editor-state" id="editorState" title="编辑器状态">未载入</span>
+        <!-- 右上角问题摘要（切行预检 / 提交被拦共用）：第 N 块 · 问题类型；点开列出全部问题 -->
+        <button class="lint-summary" id="lintSummary" type="button" hidden></button>
         <button class="btn editor-sync" id="btnEditorSync" disabled title="保存修改">保存修改</button>
+      </div>
+      <div class="lint-pop" id="lintPop" hidden>
+        <div class="lint-pop-head">检测到的问题（点击定位到块）</div>
+        <div class="lint-pop-list" id="lintPopList"></div>
       </div>
       <!-- 提交被拦时的常驻错误条（改版方案 §6.2）：第一条问题 + 还有 N 条 + 还原到已保存版本；点整条定位到出问题的块 -->
       <div class="draft-lint" id="draftLint" hidden><span class="draft-lint-msg"></span><span class="draft-lint-more"></span><button class="draft-lint-reset" type="button" title="放弃文本框里的修改，回到上次保存的版本">还原到已保存版本</button></div>

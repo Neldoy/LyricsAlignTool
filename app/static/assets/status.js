@@ -4,6 +4,7 @@
 
 import { S, el } from './state.js';
 import { $, pausePlayback } from './util.js';
+import { issueLabel, issueWhere } from './checks.js';
 
 var toastTimer = 0;
 
@@ -114,6 +115,46 @@ export function hideLint() {
   if (el.draftLint) el.draftLint.hidden = true;
 }
 
+/* 右上角问题摘要 + 浮层：切行预检（S.precheck）与提交被拦（S.commitIssues）共用。
+ * 摘要显示第一条的「第 N 块 · 问题类型」，点开浮层列出全部（每条带完整 message）。 */
+export function syncLintSummary() {
+  var issues = (S.commitIssues && S.commitIssues.length ? S.commitIssues : (S.precheck || []));
+  var btn = el.lintSummary;
+  var pop = el.lintPop;
+  var list = el.lintPopList;
+  if (!btn) return;
+  if (!issues.length) {
+    btn.hidden = true;
+    if (pop) pop.hidden = true;
+    if (list) list.replaceChildren();
+    return;
+  }
+  var first = issues[0];
+  var head = issueWhere(first) + ' · ' + issueLabel(first);
+  btn.textContent = head + (issues.length > 1 ? '（还有 ' + (issues.length - 1) + ' 条）' : '');
+  btn.title = issues.map(function (i) { return i.message; }).join('\n');
+  btn.hidden = false;
+  if (!list) return;
+  var frag = document.createDocumentFragment();
+  for (var k = 0; k < issues.length; k++) {
+    var it = issues[k];
+    var item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'lint-item';
+    item.setAttribute('data-block', String(it.block || 0));
+    var h = document.createElement('span');
+    h.className = 'lint-item-head';
+    h.textContent = issueWhere(it) + ' · ' + issueLabel(it);
+    var m = document.createElement('span');
+    m.className = 'lint-item-msg';
+    m.textContent = it.message || '';
+    item.appendChild(h);
+    item.appendChild(m);
+    frag.appendChild(item);
+  }
+  list.replaceChildren(frag);
+}
+
 /* 状态角标唯一渲染口：临时消息优先，其次 未载入 / 预检问题 / 未提交锁定 / 有修改 / 已保存。 */
 export function syncEditorBadge() {
   if (!el.editorState) return;
@@ -141,4 +182,5 @@ export function syncEditorBadge() {
   el.editorState.classList.toggle('warn', cls === 'warn');
   el.editorState.classList.toggle('err', cls === 'err');
   el.editorState.title = title;
+  syncLintSummary();
 }

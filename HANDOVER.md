@@ -24,10 +24,20 @@
 | P1 解析按 `[语音]` 行配对（D11/D14）+ L0 收集式 + 结构合并 `text_sync.js`（LCS 锚定/配对/回收站） | ✅ |
 | P2 L1/L2 `checks.js` + 提交管线 `commitText → saveAll` + 锁定守卫 + 切区失败作废点击 + 脏期联动门 + `#draftLint` + 行号槽红点 + 草稿暂存 `draft.js` + 还原 + 连带修复（最小 1ms、D17 加载丢弃无字行、导入体检） | ✅ 浏览器冒烟通过 |
 | 后端 `_line_ext` 加 `win_start_ms/win_end_ms`、`validate_v2_doc`、save 响应 `warnings`（只报警不阻断） | ✅ |
-| 单测 `frontend_unit_tests.mjs` | ✅ 126 项（含 text_sync / checks / §8.2 故障注入） |
-| 冒烟 `frontend_smoke.mjs` | ✅ 79 项（改 `[语音]` 块数口径 + 复制块→被拦（磁盘未写）→修对→重载场景） |
+| 单测 `frontend_unit_tests.mjs` | ✅ 129 项（含 text_sync / checks / §8.2 故障注入） |
+| 冒烟 `frontend_smoke.mjs` | ✅ 87 项（改 `[语音]` 块数口径 + 复制块→被拦（磁盘未写）→修对→重载场景） |
 | 文档 DESIGN §1.2/§3.1/§4.3/§4.5/§4.9、HANDOVER §3/§8.1 | ✅ |
-| 全量 `run_tests.py` + 子智能体独立复核 | ✅ 188/11/18/79/126 全绿 |
+| 全量 `run_tests.py` + 子智能体独立复核 | ✅ 188/11/18/87/129 全绿 |
+
+**使用反馈补充（12-03 傍晚）**：右上角新增 `#lintSummary` / `#lintPop` / `#lintPopList`，
+预检和提交被拦都直接写出「第 N 块 · 问题类型」（语法错误 / 字块重叠 / 行时间重叠·倒挂 /
+时长为 0 / 占位符），点开列出全部问题并定位；不再只靠行号红点和悬停 title。
+
+**第二轮复核后的补修（12-03 傍晚）**：全局 `S.winDirty` 会在任意波形编辑后重算所有行、
+缩窄未编辑行的宽窗口（真实数据 `tsNvFuMa` 第 7 行可触发），且波形改完切文本改字会被自己
+生成的旧括号 L1 拦住。已改为**行级立即同步**（`model.syncLineWindow`，只同步行首末字真的
+变了的行，1:1 改字/只拖中间字不动窗口），保存不再整表重算；补了“波形改首字 → 切文本改字
+→ 保存”的单测与冒烟。另同步 `使用说明.txt` 的测试计数与模块数。
 
 **独立复核后的补修（12-03 下午）**：多字/英文 ASR token 无法往返（文本编辑整体不可用）、
 字里可输入 ASCII 括号破坏 QRC、手写 `？` 占位不被导出过滤、连续 `[字幕]` 静默丢文本、
@@ -63,7 +73,7 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 
 结果：前端 **19 个 ES 模块**（入口 `main.js`，模块地图见 §3；这是**当时的快照**，当前为 22 个）；
 后端收敛为 `common` / `storage` / `lyrics_doc`（`server.py` 只留路由与导入编排）；测试统一入口
-`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 188/11/18/79/126）。
+`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 188/11/18/87/129）。
 更早的 `8c3ea1b` 已先把 `main.js` 拆成 14 个职责单一脚本，本节 9 个提交从 ESM 化起算。
 
 ### 2026-12-02 晚：OCR/ASR 预处理 + 单文本框编辑器（历史）
@@ -195,20 +205,20 @@ run.bat                                                          # 浏览器自�
 
 | 文件 | 职责 | 规模 |
 |---|---|---|
-| `app/static/assets/main.js` | 薄入口：缓存 DOM、构造 `WaveView`/`WordBar`、绑定工具栏/滚动条/编辑器/区切换、启动与路由 | 193 行 |
-| `app/static/assets/state.js` | 全局应用状态 `S`（含 `precheck/commitIssues/lineBin/winDirty`）、DOM 引用 `el`、共享视图 `rt.view` / `rt.bar` | 41 行 |
+| `app/static/assets/main.js` | 薄入口：缓存 DOM、构造 `WaveView`/`WordBar`、绑定工具栏/滚动条/编辑器/区切换、启动与路由 | 194 行 |
+| `app/static/assets/state.js` | 全局应用状态 `S`（含 `precheck/commitIssues/lineBin`）、DOM 引用 `el`、共享视图 `rt.view` / `rt.bar` | 40 行 |
 | `app/static/assets/util.js` | `$` / `clamp` / `two` / 时间格式化；`pausePlayback`（编辑即暂停） | 42 行 |
-| `app/static/assets/status.js` | toast、状态角标、脏位 UI、波形区锁定（`waveLocked`）、`#draftLint` 文案 | 144 行 |
+| `app/static/assets/status.js` | toast、状态角标、脏位 UI、波形区锁定（`waveLocked`）、`#draftLint` 文案、右上角问题摘要/浮层 | 186 行 |
 | `app/static/assets/model.js` | 歌词模型工具：行规范化/重拼、质量检查、快照、文档构造 | 199 行 |
 | `app/static/assets/viewport.js` | 横向滚动条：滑块几何、拖动与滚轮交互 | 80 行 |
-| `app/static/assets/editor.js` | 单文本框编辑器：raw 文本生成、`commitText`（L0→合并→L1/L2）、切行预检、行号槽、草稿暂存、绑定 | 545 行 |
+| `app/static/assets/editor.js` | 单文本框编辑器：raw 文本生成、`commitText`（L0→合并→L1/L2）、切行预检、行号槽、草稿暂存、问题浮层交互、绑定 | 551 行 |
 | `app/static/assets/pre_text.js` | 预处理文本纯 codec：`buildPreText` / `parsePreText`（按 `[语音]` 行配对、L0 收集式、多字 token）/ `preBlockMeta`（无 DOM） | 228 行 |
 | `app/static/assets/text_sync.js` | 结构合并：逐字签名 LCS 锚定 + 段内配对 + 回收站（无 DOM） | 152 行 |
-| `app/static/assets/checks.js` | L1 行内 / L2 行间校验、导出体检（`·` 占位，无 DOM） | 107 行 |
+| `app/static/assets/checks.js` | L1 行内 / L2 行间校验、导出体检（`·` 占位）、问题分类/位置文案（无 DOM） | 145 行 |
 | `app/static/assets/draft.js` | 编辑器草稿暂存（localStorage，按工程 id） | 29 行 |
 | `app/static/assets/lines.js` | 行列表渲染、当前行/选字状态、三向联动、脏期联动门 | 288 行 |
-| `app/static/assets/editing.js` | 撤销栈 + 时间/文本编辑 + 字块条就地改字（`commitEdit`，锁定期全拦；改字时间时置 `S.winDirty`） | 375 行 |
-| `app/static/assets/playback.js` | 播放控制、切轨、波形数据加载、歌词加载与 `saveAll`（唯一提交入口，按工程去重） | 561 行 |
+| `app/static/assets/editing.js` | 撤销栈 + 时间/文本编辑 + 字块条就地改字（`commitEdit`，锁定期全拦；行区间变了就 `syncLineWindow` 立即同步 D14 窗口） | 380 行 |
+| `app/static/assets/playback.js` | 播放控制、切轨、波形数据加载、歌词加载与 `saveAll`（唯一提交入口，按工程去重） | 554 行 |
 | `app/static/assets/project.js` | 工程切换、启动页列表、`#/p/` 路由、导入与导出（导出前体检） | 345 行 |
 | `app/static/assets/api.js` | 后端 HTTP 接口封装（`Api`，原生 fetch） | 80 行 |
 | `app/static/assets/canvas.js` | WaveView / WordBar 共用的 canvas 工具与主题色 `C` | 87 行 |
@@ -216,17 +226,17 @@ run.bat                                                          # 浏览器自�
 | `app/static/assets/word-bar.js` | `WordBar`：字块条渲染与鼠标交互（共用波形时间轴，锁定期不拖边界） | 305 行 |
 | `app/static/assets/hosts.js` | `WaveView` / `WordBar` 的 host 适配器（视图 ↔ 模型桥接，含 `isLocked`） | 58 行 |
 | `app/static/assets/keyboard.js` | 全局键盘快捷键（`onKeyDown`；锁定期拦改模型键） | 73 行 |
-| `app/static/assets/debug.js` | 调试钩子 `window.__*`（`__saveAll` 会触发保存；`__commitText/__draftLint/__precheck` 只读） | 145 行 |
+| `app/static/assets/debug.js` | 调试钩子 `window.__*`（`__saveAll` 会触发保存；`__commitText/__draftLint/__precheck/__lintSummary` 只读） | 165 行 |
 
 **静态页与脚本**
 
 | 文件 | 职责 | 规模 |
 |---|---|---|
-| `app/static/index.html` | 单页结构，只加载一个模块入口 | 127 行 |
-| `app/static/assets/app.css` | 浅色主题与布局（含 `#draftLint`、行号槽红点） | 809 行 |
-| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，79 项；需要 Node 22+/Chrome/ffmpeg） | 892 行 |
-| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（126 项，无需浏览器） | 1488 行 |
-| `scripts/run_tests.py` | 统一测试入口（5 步：188/11/18/79/126；`--backend-only` 只跑 Python） | 158 行 |
+| `app/static/index.html` | 单页结构，只加载一个模块入口 | 133 行 |
+| `app/static/assets/app.css` | 浅色主题与布局（含 `#draftLint`、行号槽红点、右上角问题摘要/浮层） | 877 行 |
+| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，87 项；需要 Node 22+/Chrome/ffmpeg） | 942 行 |
+| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（129 项，无需浏览器） | 1560 行 |
+| `scripts/run_tests.py` | 统一测试入口（5 步：188/11/18/87/129；`--backend-only` 只跑 Python） | 158 行 |
 | `scripts/setup_env.ps1` | 一条命令还原运行时 | 98 行 |
 | `package.json` | `{"private":true,"type":"module"}`，让 `.js` 按 ESM 解析 | — |
 | `docs/DESIGN.md` | **接口契约 + 交互规格**。改功能前先读，改完同步更新 | — |
@@ -436,13 +446,13 @@ L2 行间全过才落盘；文本语音行数**可与模型行数不等**（一�
 **统一入口（优先用这个）**：
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 5 步：188/11/18/79/126
+workenv\python.exe scripts\run_tests.py        # 5 步：188/11/18/87/129
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
 ```
 
-- 5 步依次是：后端 188、预处理 11、音频 18、前端冒烟 79、Node 单测 126；任一步失败整体退出码为 1。
+- 5 步依次是：后端 188、预处理 11、音频 18、前端冒烟 87、Node 单测 129；任一步失败整体退出码为 1。
 - `--backend-only` 只跑前 3 步 Python 测试（跳过前端，不需要 Node/Chrome/ffmpeg）。
 - 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本用 ffmpeg 现造 20s 测试视频（复用缓存前
   校验 1 视频 + 4 音轨 / 20±1s，不合规自动重建），临时 data / Chrome profile **只写 `%TEMP%`，不碰真实 `data/`**；
@@ -466,6 +476,7 @@ chrome --headless=new --remote-debugging-port=9222 --user-data-dir=<temp> http:/
 - 坐标：`canvasRect.left + 内坐标`，别再踩第 7 节最后那条
 - 测试要改磁盘数据时，**用 `%TEMP%` 的 data 副本 + 非 5002 端口**，别碰真实 `data/`
 - 现成调试钩子：`__lyricsState()` `__waveState()` `__curState()` `__alignProbe(line,word)` `__wordBarRect(k)` `__wordBarRectOf(line,k)` `__preEditorState()` `__gutterState()` `__saveAll()` `__syncPreNav()` `__preNavFromTime(ms)`
+  - 12-03 提交语义新增：`__draftLint()` `__precheck()` `__commitText()` `__runPrecheck()` `__lintSummary()` `__resetToSaved()`（前五个只读；`__commitText` 不落盘）
   - `__curState()` / `__alignProbe()` / `__wordBarRect()` / `__wordBarRectOf()` 仅供手工调试，仓库脚本与冒烟不依赖
 
 ## 11. 发布流程

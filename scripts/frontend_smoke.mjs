@@ -7,7 +7,7 @@
 //   用 ffmpeg 生成 20s / 640x360 / 4 条音轨的测试视频（缓存在系统临时目录），
 //   起一个空数据目录的临时后端和无头 Chrome，通过 CDP 走完整流程：
 //   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 复制块被拦/修对/重载
-//   -> 快捷键 -> 切轨 -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 79 项断言。
+//   -> 快捷键 -> 切轨 -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 87 项断言。
 //
 // 选项:
 //   --repo <path>   仓库根目录（默认：本脚本所在目录的上一级）
@@ -653,6 +653,41 @@ async function main() {
     const undoAfter = await evaluate(`JSON.stringify(__lyricsState())`);
     check('提交后 Ctrl+Z 不会改回旧模型', undoBefore === undoAfter);
 
+    /* 波形改首字 -> 窗口必须当场同步；再切到文本改字，保存不能被自己生成的旧括号拦住 */
+    const waveEdit = await evaluate(`(() => {
+      const st = __curState();
+      if (st.line !== 0 || st.word !== 0) __barClickWord(0, 0);
+      const before = __lyricsState()[0];
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', bubbles: true, cancelable: true }));
+      const after = __lyricsState()[0];
+      return { beforeStart: before.start_ms, afterStart: after.start_ms, winStart: after.win_start_ms };
+    })()`);
+    await sleep(150); /* 等 renderPreText 把新括号写回文本框 */
+    check('波形改首字后 win_* 立即同步',
+      waveEdit.afterStart === waveEdit.beforeStart - 10 && waveEdit.winStart === waveEdit.afterStart,
+      JSON.stringify(waveEdit));
+    const waveTextEdit = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const blocks = ta.value.split('\\n\\n');
+      const m = blocks[0].match(/^(\\[语音\\] \\[\\d+,\\d+\\])(.)/m);
+      if (!m) return { error: '找不到可改字' };
+      const oldCh = m[2];
+      const newCh = oldCh === '波' ? '浪' : '波';
+      blocks[0] = blocks[0].replace(m[0], m[1] + newCh);
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, blocks.join('\\n\\n'));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { oldCh, newCh };
+    })()`);
+    if (waveTextEdit.error) fail(waveTextEdit.error);
+    const waveSave = await evaluate(`window.__saveAll().then(ok => ({ ok, s: __preEditorState() }))`);
+    check('波形改完切文本改字仍可保存', waveSave.ok === true, JSON.stringify(waveSave).slice(0, 400));
+    const diskWave = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
+    check('波形编辑后的窗口与字已落盘',
+      diskWave.lines[0].win_start_ms === waveEdit.afterStart &&
+      diskWave.lines[0].words[0].char === waveTextEdit.newCh,
+      JSON.stringify([diskWave.lines[0].win_start_ms, diskWave.lines[0].words[0].char]));
+
     // ---------- 提交语义：复制块 -> 保存被拦 -> 修对 -> 保存 -> 重载 ----------
     const beforeCopy = await evaluate(`__editState()`);
     const copied = await evaluate(`(() => {
@@ -667,10 +702,25 @@ async function main() {
     check('复制块后文本语音行 = 模型行 + 1', copied.blocks === beforeCopy.lines + 1,
       `${copied.blocks} vs ${beforeCopy.lines + 1}`);
 
+    const preSummary = await evaluate(`(() => { __runPrecheck(); return __lintSummary(); })()`);
+    check('预检右上角写出位置和类型',
+      preSummary.hidden === false && preSummary.text.includes('第 3–4 块') &&
+      preSummary.text.includes('行时间重叠'), JSON.stringify(preSummary));
+    check('预检浮层列出全部问题', preSummary.items.length >= 1, JSON.stringify(preSummary.items));
+    const popOpen = await evaluate(`(() => { document.getElementById('lintSummary').click(); return __lintSummary().popHidden; })()`);
+    check('点摘要展开问题浮层', popOpen === false);
+    const popLocated = await evaluate(`(() => {
+      document.querySelector('#lintPopList .lint-item').click();
+      return { block: __preEditorState().lastPreBlock, pop: __lintSummary().popHidden };
+    })()`);
+    check('点问题条目定位到块并收起浮层', popLocated.block === 4 && popLocated.pop === true, JSON.stringify(popLocated));
+
     const blocked = await evaluate(`window.__saveAll().then(ok => ({
       ok, s: __preEditorState(), lint: __draftLint(), edit: __editState(),
-      gutter: __gutterState().numbers.length
+      gutter: __gutterState().numbers.length, summary: __lintSummary()
     }))`);
+    check('被拦后右上角摘要仍在', blocked.summary.hidden === false &&
+      blocked.summary.text.includes('第 3–4 块'), JSON.stringify(blocked.summary));
     check('复制块后保存被拦', blocked.ok === false, JSON.stringify(blocked).slice(0, 400));
     check('被拦后 #draftLint 显示第一条问题', blocked.lint.hidden === false && blocked.lint.text.length > 0,
       JSON.stringify(blocked.lint));

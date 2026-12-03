@@ -305,7 +305,6 @@ function applyLyrics(res) {
   closeWordEditor();
   S.meta = Object.assign({ title: '', artist: '', offset_ms: 0 }, res.meta || {});
   S.offsetApplied = Number(S.meta.offset_ms) || 0;
-  S.winDirty = false; /* 刚加载：窗口与文本一致，没有待重算的波形编辑 */
   var norm = normalizeLines(res.lines || []);
   S.lines = norm.lines;
   S.curLine = S.lines.length ? 0 : -1;
@@ -345,7 +344,6 @@ export function loadLyrics() {
 
 /* 保存响应回灌：doc = v2 文档（normalize 后的权威版本）。 */
 function applySavedDoc(doc, hadWin) {
-  S.winDirty = false; /* 落盘文档的窗口就是权威值，文本随后按它重生成 */
   if (!doc) { S.dirty = false; updateDirtyUI(); return; }
   S.meta = Object.assign({ title: '', artist: '', offset_ms: 0 }, doc.meta || {});
   S.offsetApplied = Number(S.meta.offset_ms) || 0;
@@ -414,7 +412,6 @@ export function saveAll() {
   if (r.textDirty) {
     var oldCur = S.curLine;
     S.lines = r.lines;
-    S.winDirty = false; /* 文本里的 [语音] 括号是权威窗口，已随候选行落定 */
     S.lineBin = r.bin || S.lineBin; /* 校验通过后才提交回收站副本（失败不污染会话状态） */
     /* 文本框提交没进模型撤销栈，旧快照一旦撤销就会把刚提交的模型改回去 */
     S.undo = [];
@@ -428,10 +425,6 @@ export function saveAll() {
     hideLint();
     refresh(true);
     syncLineCount();
-  } else if (r.winChanged) {
-    S.lines = r.lines; /* 纯波形路径：窗口按首末字重算，括号跟上 */
-    S.winDirty = false;
-    renderPreText(false);
   }
   var rev = S.rev;               /* 本次请求对应的模型版本 */
   var submitted = editorValue(); /* 本次请求对应的文本框内容（防在途输入被覆盖） */

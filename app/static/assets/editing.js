@@ -4,7 +4,7 @@
 
 import { S, el, rt } from './state.js';
 import { clamp } from './util.js';
-import { recomputeLine, reflowLine, curLine, curWord, snapshot } from './model.js';
+import { recomputeLine, reflowLine, syncLineWindow, curLine, curWord, snapshot } from './model.js';
 import { toast, markDirty, waveLocked } from './status.js';
 import { refresh, scheduleRefresh, renderPanel } from './lines.js';
 
@@ -61,9 +61,9 @@ export function editWordAt(idx, kind, ms, opts) {
   if (!opts || !opts.noUndo) pushUndo();
   var v = Math.round(ms);
   v = clamp(v, 0, S.durationMs || v);
+  var oldLineStart = l.start_ms;
+  var oldLineEnd = l.end_ms;
   var w = l.words[idx];
-  var oldStart = w.start_ms;
-  var oldEnd = w.end_ms;
   var prev = idx > 0 ? l.words[idx - 1] : null;
   var next = idx < l.words.length - 1 ? l.words[idx + 1] : null;
   if (kind === 'start') {
@@ -99,13 +99,10 @@ export function editWordAt(idx, kind, ms, opts) {
     }
   }
   recomputeLine(l);
-  /* 只有真的改了字时间才置脏/要求重算窗口：拖了但没动（贴合/0ms 保护）不能
-   * 让下一次保存把 D14 的权威窗口按首末字缩窄。 */
-  if (w.start_ms !== oldStart || w.end_ms !== oldEnd) {
-    S.winDirty = true;
-    markDirty();
-    scheduleRefresh(false);
-  }
+  /* 行区间变了才同步该行窗口；只拖中间字边界（首末字没动）保持原窗口。 */
+  if (l.start_ms !== oldLineStart || l.end_ms !== oldLineEnd) syncLineWindow(l);
+  markDirty();
+  scheduleRefresh(false);
   return kind;
 }
 
@@ -126,7 +123,7 @@ export function shiftLine(delta, opts) {
     l.words[k].end_ms += d;
   }
   recomputeLine(l);
-  S.winDirty = true; /* 整行平移改字时间，窗口需按首末字重算 */
+  syncLineWindow(l); /* 整行平移改了首末字，窗口立即跟上（D14 行级同步） */
   markDirty();
   scheduleRefresh(false);
 }
@@ -146,6 +143,10 @@ function commitEdit(mutate, opts) {
   var keepEmpty = !!(opts && opts.keepEmpty);
   if (waveLocked(true)) return false;
   if (!S.lines.length && !keepEmpty) return false;
+  /* 行对象在编辑中保持不变（只改 words/char 或整行 splice），用引用判断它是否还活着 */
+  var editedLine = S.lines[S.curLine] || null;
+  var oldStart = editedLine ? editedLine.start_ms : 0;
+  var oldEnd = editedLine ? editedLine.end_ms : 0;
   var before = snapshot();
   var plan = mutate();
   if (!plan) { refresh(true); return false; }
@@ -169,10 +170,14 @@ function commitEdit(mutate, opts) {
     S.curLine = clamp(plan.line - removed, 0, S.lines.length - 1);
     S.curWord = clamp(plan.word, 0, Math.max(0, S.lines[S.curLine].words.length - 1));
   }
+  /* 只同步真正改过行首末字的行：1:1 改字不动窗口，删中间字也不动。 */
+  if (editedLine && S.lines.indexOf(editedLine) >= 0 &&
+      (editedLine.start_ms !== oldStart || editedLine.end_ms !== oldEnd)) {
+    syncLineWindow(editedLine);
+  }
   S.undo.push(before);
   if (S.undo.length > UNDO_LIMIT) S.undo.shift();
   S.redo.length = 0;
-  S.winDirty = true; /* 改字/增删/拆并都改了字时间，窗口需按首末字重算 */
   markDirty();
   refresh(true);
   return true;

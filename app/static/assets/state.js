@@ -33,8 +33,7 @@ export const S = {
   precheck: null,          // 切行预检结果（问题数组；null = 未跑/已清），只显示不阻断
   commitIssues: null,      // 最近一次提交被拦的问题（锁定提示文案用）
   lastBlockSig: undefined, // 上次已提示过的问题集合签名（同集合不重复弹）
-  lineBin: {},             // 本次会话被删行的扩展字段回收站（按签名）
-  winDirty: false          // 波形编辑改过字时间：保存时 win_* 要按首末字重算（D14 纯波形路径）
+  lineBin: {}              // 本次会话被删行的扩展字段回收站（按签名）
 };
 
 export const el = {};

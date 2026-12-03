@@ -33,8 +33,6 @@ export function renderPreText(force) {
   if (force || document.activeElement !== el.draftEditor) {
     if (el.draftEditor.value !== txt) el.draftEditor.value = txt;
     S.preBaseline = txt;
-    /* 注意：这里不重置 S.winDirty。波形编辑后的文本重生成仍用模型里的旧窗口，
-     * 真正的重算发生在 saveAll 的纯波形路径；只有提交/加载成功后才清标记。 */
     /* 程序化重写不是"用户移动光标"：光标放到当前行块首，块号记为已同步，避免导航回环 */
     var meta = preBlockMeta(editorValue());
     var bi = (S.curLine >= 0 && S.curLine < meta.length) ? meta[S.curLine] : null;
@@ -49,13 +47,12 @@ export function renderPreText(force) {
 /* 文本 → 候选模型（纯计算，不改 S.lines、不发请求）。
  * 文本脏：解析（L0）→ 合并结构（§5）→ 候选行 = 合并结果，win_* 取 [语音] 括号（D14）。
  * 文本不脏（纯波形编辑）：候选行 = 当前模型，win_* 按首末字重算（复核 B1/B2）。
- * 两条路径都跑 L1 + L2。返回 { ok, issues, total, lines, textDirty, added, removed, winChanged }。 */
+ * 两条路径都跑 L1 + L2。返回 { ok, issues, total, lines, textDirty, added, removed, map, bin }。 */
 export function commitText() {
   var dirty = preTextDirty();
   var lines;
   var added = 0;
   var removed = 0;
-  var winChanged = false;
   var map = null; /* 文本路径：旧下标 → 新下标的映射（§5 第 8 条，当前行保持用） */
   var bin = null; /* 文本路径的回收站副本：校验通过才由 saveAll 提交，失败不污染会话状态 */
   if (dirty) {
@@ -76,20 +73,9 @@ export function commitText() {
     removed = merged.removed;
     map = merged.map;
   } else {
-    lines = [];
-    for (var i = 0; i < S.lines.length; i++) {
-      var l = S.lines[i];
-      var w = l.words || [];
-      var copy = l;
-      /* 只有波形编辑真的改过字时间（S.winDirty）才重算窗口；文本干净但刚保存过的
-       * D14 权威窗口不能因为再按一次 Ctrl+S 就被首末字缩窄。 */
-      if (w.length && S.winDirty &&
-          (l.win_start_ms !== w[0].start_ms || l.win_end_ms !== w[w.length - 1].end_ms)) {
-        winChanged = true;
-        copy = Object.assign({}, l, { win_start_ms: w[0].start_ms, win_end_ms: w[w.length - 1].end_ms });
-      }
-      lines.push(copy);
-    }
+    /* 纯波形路径：win_* 已在编辑当下按行同步（editing.syncLineWindow），
+     * 这里原样使用模型，不再在保存时整表重算——否则未编辑行的宽窗口会被缩窄。 */
+    lines = S.lines.slice();
   }
   /* 空模型保护要覆盖两条路径（复核：文本不脏且 S.lines 为空时曾直接 ok=true，
    * 会把空 JSON 写盘、把 QRC 改名成 <base>_0_qrc.txt 并删掉旧交付物）。 */
@@ -100,7 +86,7 @@ export function commitText() {
     };
   }
   var issues = checkLines(lines);
-  return { ok: !issues.length, issues: issues, total: issues.length, lines: lines, textDirty: dirty, added: added, removed: removed, winChanged: winChanged, map: map, bin: bin };
+  return { ok: !issues.length, issues: issues, total: issues.length, lines: lines, textDirty: dirty, added: added, removed: removed, map: map, bin: bin };
 }
 
 /* 切行预检（§4.6）：对整篇文本跑 L0 + L1 + L2，只显示不阻断、不落盘。 */
@@ -485,7 +471,6 @@ export function resetEditor() {
   S.commitIssues = null;
   S.lastBlockSig = undefined;
   S.lineBin = {};
-  S.winDirty = false;
   S.savingAll = null; /* 切工程后旧工程的在途保存不得挡住新工程的第一次保存 */
   draftHlCache = { val: null, pos: -1, cw: -1, lh: 0, topA: 0, h: 0 };
   setPrecheck(null);
@@ -526,6 +511,27 @@ export function bindEditor() {
   document.addEventListener('selectionchange', function () {
     if (document.activeElement === el.draftEditor) scheduleDraftHl();
   });
+  /* 右上角问题摘要：点开/收起浮层；浮层条目点击 → 定位到该块；点外部收起 */
+  if (el.lintSummary) {
+    el.lintSummary.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (el.lintPop) el.lintPop.hidden = !el.lintPop.hidden;
+    });
+    document.addEventListener('click', function (e) {
+      if (!el.lintPop || el.lintPop.hidden) return;
+      if (el.lintPop.contains(e.target) || el.lintSummary.contains(e.target)) return;
+      el.lintPop.hidden = true;
+    });
+  }
+  if (el.lintPopList) {
+    el.lintPopList.addEventListener('click', function (e) {
+      var item = e.target && e.target.closest ? e.target.closest('.lint-item') : null;
+      if (!item) return;
+      var n = parseInt(item.getAttribute('data-block'), 10);
+      if (el.lintPop) el.lintPop.hidden = true;
+      if (n > 0) locateBlock(n);
+    });
+  }
   /* #draftLint：点整条 → 定位到第一条问题的块；右侧按钮 → 还原到已保存版本 */
   if (el.draftLint) {
     el.draftLint.addEventListener('click', function (e) {

@@ -100,9 +100,29 @@ window.__draftLint = function () {
   };
 };
 window.__precheck = function () { return JSON.parse(JSON.stringify(S.precheck || [])); };
+/* 右上角问题摘要 / 浮层（只读）：摘要文案、浮层开合、全部条目 */
+window.__lintSummary = function () {
+  var btn = el.lintSummary;
+  if (!btn) return null;
+  var items = el.lintPopList ? Array.prototype.slice.call(el.lintPopList.children) : [];
+  return {
+    hidden: !!btn.hidden,
+    text: btn.textContent || '',
+    popHidden: el.lintPop ? !!el.lintPop.hidden : null,
+    items: items.map(function (n) {
+      var h = n.querySelector('.lint-item-head');
+      var m = n.querySelector('.lint-item-msg');
+      return {
+        block: parseInt(n.getAttribute('data-block'), 10) || 0,
+        head: h ? h.textContent : '',
+        msg: m ? m.textContent : ''
+      };
+    })
+  };
+};
 window.__commitText = function () {
   var r = commitText();
-  return { ok: r.ok, stage: r.stage || null, textDirty: r.textDirty, added: r.added, removed: r.removed, winChanged: r.winChanged,
+  return { ok: r.ok, stage: r.stage || null, textDirty: r.textDirty, added: r.added, removed: r.removed,
     lines: r.lines ? r.lines.length : null, issues: JSON.parse(JSON.stringify(r.issues || [])) };
 };
 window.__runPrecheck = function () { return JSON.parse(JSON.stringify(runPrecheck() || [])); };
