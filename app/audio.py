@@ -166,7 +166,7 @@ def _extract_once(video: str, out: str, index: int, copy: bool) -> tuple:
     ] + codec + ["-movflags", "+faststart", "-f", "ipod", out]
     res = _run(args, timeout=900)
     err = res.stderr.decode("utf-8", "replace").strip()
-    ok = res.returncode == 0 and os.path.isfile(out) and os.path.getsize(out) > 1024
+    ok = res.returncode == 0 and _is_usable(out)
     return ok, err
 
 

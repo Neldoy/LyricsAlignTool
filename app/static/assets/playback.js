@@ -15,19 +15,33 @@ import { closeWordEditor } from './editing.js';
 /* 已触发“首帧解码 seek”的视频 src：同一 src 只做一次，避免每次播放都 seek 干扰同步 */
 var videoPrimedSrc = '';
 
+/* 等音频元数据到位再执行的 seek { ms, src }：工程首次载入时歌词可能先到、音频后到，
+ * 直接写 currentTime 会被忽略，音频停在 0，首帧 timeupdate 又把播放头拉回去。
+ * 记下目标位置与当时的 src，loadedmetadata 到达后只对同一 src 生效（换工程/换轨即作废）。 */
+var pendingAudioSeekMs = null;
+
 /* ---------------------------- 播放控制 ---------------------------- */
+
+/* 音频 seek 的唯一入口：元数据未就绪就排队，就绪则立即执行。 */
+function seekAudioTo(ms) {
+  var a = el.player;
+  var src = a.getAttribute('src');
+  if (!src) { pendingAudioSeekMs = null; return; }
+  var target = { ms: Math.round(ms), src: src };
+  pendingAudioSeekMs = target;
+  if (a.readyState < 1) return; /* 等 loadedmetadata */
+  try {
+    a.currentTime = target.ms / 1000;
+    if (pendingAudioSeekMs === target) pendingAudioSeekMs = null;
+  } catch (e) { /* seek 失败：保留 pending，等下一次元数据事件 */ }
+}
 
 export function seekTo(ms, seekAudio, opts) {
   var v = Math.round(ms);
   if (S.durationMs) v = clamp(v, 0, S.durationMs);
   else if (v < 0) v = 0;
   S.playhead = v;
-  if (seekAudio) {
-    var a = el.player;
-    if (a.getAttribute('src')) {
-      try { a.currentTime = v / 1000; } catch (e) { /* 未加载完成时忽略 */ }
-    }
-  }
+  if (seekAudio) seekAudioTo(v);
   el.timeCur.textContent = fmtTime(v);
   if (rt.view) rt.view.setPlayhead(v);
   if (rt.bar) rt.bar.draw();
@@ -191,6 +205,7 @@ var trackPendingSeek = null;
 /* 作废在途的切轨 seek（切工程 / 换轨前调用）。 */
 export function cancelPendingTrackSeek() {
   if (trackPendingSeek) { trackPendingSeek(); trackPendingSeek = null; }
+  pendingAudioSeekMs = null;
 }
 
 /* 切轨（12-02 D14）：只换音频与波形数据，保留 pxPerMs/viewStart/选区/循环/播放头/播放状态。
@@ -285,7 +300,8 @@ function applyLyrics(res) {
   setLoopChip();
   refresh(true);
   if (rt.view) rt.view.fit();
-  seekTo(S.lines.length ? S.lines[0].start_ms : 0, false);
+  /* 歌词到位后对齐音频：元数据未就绪时由 pendingAudioSeekMs 兜底 */
+  seekTo(S.lines.length ? S.lines[0].start_ms : 0, true);
 }
 
 export function loadLyrics() {
@@ -394,6 +410,19 @@ export function bindMedia() {
       S.durationMs = Math.round(d * 1000);
       el.timeTotal.textContent = fmtTime(S.durationMs);
       if (rt.view) rt.view.fit();
+    }
+    /* 歌词先到、元数据后到的时序：把排队中的音频 seek 落到底。
+     * src 不匹配说明已经换工程/换轨，旧目标直接丢弃。 */
+    if (pendingAudioSeekMs) {
+      if (pendingAudioSeekMs.src === a.getAttribute('src')) {
+        var pend = pendingAudioSeekMs;
+        try {
+          a.currentTime = pend.ms / 1000;
+          if (pendingAudioSeekMs === pend) pendingAudioSeekMs = null;
+        } catch (e) { /* 保留 pending，等下一次元数据事件 */ }
+      } else {
+        pendingAudioSeekMs = null;
+      }
     }
   });
   a.addEventListener('timeupdate', function () {

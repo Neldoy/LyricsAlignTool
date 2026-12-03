@@ -26,7 +26,7 @@
 
 结果：前端 **19 个 ES 模块**（入口 `main.js`，模块地图见 §3）；后端收敛为
 `common` / `storage` / `lyrics_doc`（`server.py` 只留路由与导入编排）；测试统一入口
-`workenv\python.exe scripts\run_tests.py`（5 步：162/11/18/43/49）。
+`workenv\python.exe scripts\run_tests.py`（5 步：162/11/18/54/49）。
 更早的 `8c3ea1b` 已先把 `main.js` 拆成 14 个职责单一脚本，本节 9 个提交从 ESM 化起算。
 
 ### 2026-12-02 晚：OCR/ASR 预处理 + 单文本框编辑器（历史）
@@ -168,7 +168,7 @@ run.bat                                                          # 浏览器自�
 | `app/static/assets/pre_text.js` | 预处理文本纯 codec：`buildPreText` / `parsePreText` / `preBlockMeta` / `preBlockAtCaret`（无 DOM） | 139 行 |
 | `app/static/assets/lines.js` | 行列表渲染、当前行/选字状态、列表-波形-编辑器三向联动、本行波形 | 251 行 |
 | `app/static/assets/editing.js` | 撤销栈 + 时间/文本编辑 + 字块条就地改字（`commitEdit`） | 340 行 |
-| `app/static/assets/playback.js` | 播放控制、切轨、波形数据加载、歌词加载与 `saveAll` | 430 行 |
+| `app/static/assets/playback.js` | 播放控制、切轨、波形数据加载、歌词加载与 `saveAll` | 459 行 |
 | `app/static/assets/project.js` | 工程切换、启动页列表、`#/p/` 路由、导入与导出 | 332 行 |
 | `app/static/assets/api.js` | 后端 HTTP 接口封装（`Api`，原生 fetch） | 80 行 |
 | `app/static/assets/canvas.js` | WaveView / WordBar 共用的 canvas 工具与主题色 `C` | 87 行 |
@@ -176,7 +176,7 @@ run.bat                                                          # 浏览器自�
 | `app/static/assets/word-bar.js` | `WordBar`：字块条渲染与鼠标交互（共用波形时间轴） | 304 行 |
 | `app/static/assets/hosts.js` | `WaveView` / `WordBar` 的 host 适配器（视图 ↔ 模型桥接） | 51 行 |
 | `app/static/assets/keyboard.js` | 全局键盘快捷键（`onKeyDown`） | 72 行 |
-| `app/static/assets/debug.js` | 调试钩子 `window.__*`（手工/自动化断言用；多数只读，`__saveAll` 会触发保存） | 121 行 |
+| `app/static/assets/debug.js` | 调试钩子 `window.__*`（手工/自动化断言用；多数只读，`__saveAll` 会触发保存） | 124 行 |
 
 **静态页与脚本**
 
@@ -184,9 +184,9 @@ run.bat                                                          # 浏览器自�
 |---|---|---|
 | `app/static/index.html` | 单页结构，只加载一个模块入口 | 125 行 |
 | `app/static/assets/app.css` | 浅色主题与布局 | 775 行 |
-| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，43 项；需要 Node 22+/Chrome/ffmpeg） | 642 行 |
+| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，54 项；需要 Node 22+/Chrome/ffmpeg） | 733 行 |
 | `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（49 项，无需浏览器） | 633 行 |
-| `scripts/run_tests.py` | 统一测试入口（5 步：162/11/18/43/49；`--backend-only` 只跑 Python） | 140 行 |
+| `scripts/run_tests.py` | 统一测试入口（5 步：162/11/18/54/49；`--backend-only` 只跑 Python） | 158 行 |
 | `scripts/setup_env.ps1` | 一条命令还原运行时 | 98 行 |
 | `package.json` | `{"private":true,"type":"module"}`，让 `.js` 按 ESM 解析 | — |
 | `docs/DESIGN.md` | **接口契约 + 交互规格**。改功能前先读，改完同步更新 | — |
@@ -367,16 +367,17 @@ POST /api/projects/import
 **统一入口（优先用这个）**：
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 5 步：162/11/18/43/49
+workenv\python.exe scripts\run_tests.py        # 5 步：162/11/18/54/49
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
 ```
 
-- 5 步依次是：后端 162、预处理 11、音频 18、前端冒烟 43、Node 单测 49；任一步失败整体退出码为 1。
+- 5 步依次是：后端 162、预处理 11、音频 18、前端冒烟 54、Node 单测 49；任一步失败整体退出码为 1。
 - `--backend-only` 只跑前 3 步 Python 测试（跳过前端，不需要 Node/Chrome/ffmpeg）。
-- 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本用 ffmpeg 现造 20s 测试视频，
-  临时 data / Chrome profile **只写 `%TEMP%`，不碰真实 `data/`**；`--keep` 保留临时目录便于排查。
+- 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本用 ffmpeg 现造 20s 测试视频（复用缓存前
+  校验 1 视频 + 4 音轨 / 20±1s，不合规自动重建），临时 data / Chrome profile **只写 `%TEMP%`，不碰真实 `data/`**；
+  `--keep` 保留临时目录便于排查。
 - Node 单测只覆盖无 DOM 的纯函数模块（`pre_text.js` / `model.js` / `state.js`），不需要浏览器。
 
 **后端（单独跑）**：`workenv\python.exe app\tests_preprocess.py` → 期望 `11 tests OK`；
@@ -395,6 +396,7 @@ chrome --headless=new --remote-debugging-port=9222 --user-data-dir=<temp> http:/
 - 坐标：`canvasRect.left + 内坐标`，别再踩第 7 节最后那条
 - 测试要改磁盘数据时，**用 `%TEMP%` 的 data 副本 + 非 5002 端口**，别碰真实 `data/`
 - 现成调试钩子：`__lyricsState()` `__waveState()` `__curState()` `__alignProbe(line,word)` `__wordBarRect(k)` `__wordBarRectOf(line,k)` `__preEditorState()` `__gutterState()` `__saveAll()` `__syncPreNav()` `__preNavFromTime(ms)`
+  - `__curState()` / `__alignProbe()` / `__wordBarRect()` / `__wordBarRectOf()` 仅供手工调试，仓库脚本与冒烟不依赖
 
 ## 11. 发布流程
 

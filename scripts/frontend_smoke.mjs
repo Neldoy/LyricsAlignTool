@@ -7,7 +7,7 @@
 //   用 ffmpeg 生成 20s / 640x360 / 4 条音轨的测试视频（缓存在系统临时目录），
 //   起一个空数据目录的临时后端和无头 Chrome，通过 CDP 走完整流程：
 //   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 快捷键 -> 切轨
-//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 43 项断言。
+//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 54 项断言。
 //
 // 选项:
 //   --repo <path>   仓库根目录（默认：本脚本所在目录的上一级）
@@ -112,13 +112,33 @@ function findFfmpeg(repo) {
 
 // ---------------------------------------------------------------- 测试素材
 
+/* 校验缓存素材确实是冒烟需要的形状：1 条视频 + 4 条音轨、时长约 20s。
+ * ffprobe 不一定随 ffmpeg 一起分发（仓库 ffmpeg/ 只有 ffmpeg.exe），
+ * 因此用 `ffmpeg -i` 的 stderr 解析流信息。 */
+function clipIsValid(ffmpeg, file = CLIP_PATH) {
+  if (!fs.existsSync(file) || fs.statSync(file).size <= 1024) return false;
+  /* 只探测输入，不产出文件；ffmpeg 对“无输出”会返回非 0，故不看 status */
+  const probe = spawnSync(ffmpeg, ['-hide_banner', '-i', file], {
+    stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, timeout: 30000,
+  });
+  const text = String(probe.stderr || '');
+  const videos = (text.match(/Stream #\d+:\d+.*?: Video:/g) || []).length;
+  const audios = (text.match(/Stream #\d+:\d+.*?: Audio:/g) || []).length;
+  const dm = text.match(/Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/);
+  if (!dm) return false;
+  const duration = Number(dm[1]) * 3600 + Number(dm[2]) * 60 + parseFloat(dm[3]);
+  return videos === 1 && audios === 4 && Math.abs(duration - 20) <= 1;
+}
+
 function ensureClip(ffmpeg) {
-  if (fs.existsSync(CLIP_PATH) && fs.statSync(CLIP_PATH).size > 1024) {
+  if (clipIsValid(ffmpeg)) {
     console.log(`测试视频（复用）: ${CLIP_PATH}`);
     return;
   }
   fs.mkdirSync(ASSET_DIR, { recursive: true });
-  console.log(`生成测试视频: ${CLIP_PATH}`);
+  /* 先写本进程独占的临时文件再原子改名：并发跑冒烟时谁都不会读到半截文件 */
+  const tmpPath = `${CLIP_PATH}.${process.pid}.tmp.mp4`;
+  console.log(`生成测试视频: ${tmpPath}`);
   const args = [
     '-y', '-hide_banner', '-loglevel', 'error',
     '-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=25:d=20',
@@ -131,17 +151,29 @@ function ensureClip(ffmpeg) {
     '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '64k',
     '-shortest', '-t', '20',
-    CLIP_PATH,
+    tmpPath,
   ];
   const res = spawnSync(ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, timeout: 180000 });
-  if (res.error) throw new Error(`ffmpeg 启动失败: ${res.error.message}`);
+  if (res.error) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch (e) { /* ignore */ }
+    throw new Error(`ffmpeg 启动失败: ${res.error.message}`);
+  }
   if (res.status !== 0) {
-    try { fs.rmSync(CLIP_PATH, { force: true }); } catch (e) { /* ignore */ }
+    try { fs.rmSync(tmpPath, { force: true }); } catch (e) { /* ignore */ }
     throw new Error(`ffmpeg 生成测试视频失败（退出码 ${res.status}）: ${String(res.stderr || '').slice(-800)}`);
   }
-  if (!fs.existsSync(CLIP_PATH) || fs.statSync(CLIP_PATH).size <= 1024) {
-    throw new Error(`ffmpeg 未生成有效的测试视频: ${CLIP_PATH}`);
+  if (!clipIsValid(ffmpeg, tmpPath)) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch (e) { /* ignore */ }
+    throw new Error(`ffmpeg 未生成有效的测试视频: ${tmpPath}`);
   }
+  try {
+    fs.renameSync(tmpPath, CLIP_PATH);
+  } catch (e) {
+    /* 另一并发进程可能已先写入目标：丢弃自己的临时文件，复用对方结果 */
+    try { fs.rmSync(tmpPath, { force: true }); } catch (err) { /* ignore */ }
+    if (!clipIsValid(ffmpeg)) throw new Error(`缓存素材写入冲突且现有文件不可用: ${e.message}`);
+  }
+  if (!clipIsValid(ffmpeg)) throw new Error(`缓存素材校验失败: ${CLIP_PATH}`);
 }
 
 // ---------------------------------------------------------------- CDP 客户端
@@ -310,6 +342,27 @@ async function main() {
   }
 
   function fail(msg) { throw new Error(msg); }
+
+  /* 音频对齐探针：等元数据就绪并落定后，断言 currentTime 与 S.playhead 相差 <= 250ms
+   * （回归：工程首次载入时歌词先到、音频后到，旧实现只动 UI，音频停在 0）。 */
+  async function checkAudioAligned(label, srcPart = '') {
+    if (srcPart) {
+      await waitFor(`(document.getElementById('player').getAttribute('src') || '').includes(${JSON.stringify(srcPart)})`,
+        10000, `${label} 的音频 src`);
+    }
+    await waitFor(`document.getElementById('player').readyState >= 1`, 15000, `${label} 的音频元数据`);
+    await sleep(400);
+    const a = await evaluate(`(() => {
+      const p = document.getElementById('player');
+      return {
+        ctMs: Math.round(p.currentTime * 1000),
+        playhead: __preEditorState().playhead,
+        timeCur: document.getElementById('timeCur').textContent
+      };
+    })()`);
+    check(label, Math.abs(a.ctMs - a.playhead) <= 250, JSON.stringify(a));
+    return a;
+  }
 
   function startServer(port) {
     const code = [
@@ -488,6 +541,7 @@ async function main() {
     check('波形跨度 > 0', st.wave.spanMs > 0, JSON.stringify(st.wave));
     check('音轨下拉有选项', st.trackOptions.length > 0, JSON.stringify(st.trackOptions));
     check('编辑器已可编辑', st.readOnly === false && st.editorState === '已保存', `${st.readOnly} / ${st.editorState}`);
+    await checkAudioAligned('工程载入后音频对齐第一句');
 
     // ---------- 三向联动 ----------
     const nav = await evaluate(`(() => {
@@ -585,6 +639,12 @@ async function main() {
     await waitFor(`(document.getElementById('player').getAttribute('src') || '').includes('track=0')`, 8000, '切到音轨 0');
     await waitFor(`window.__waveState() && __waveState().pxPerMs > 0`, 15000, '切轨后波形');
     check('切轨到音轨 0', await evaluate(`document.getElementById('trackSel').value === '0'`));
+    await checkAudioAligned('切轨到音轨 0 后音频对齐播放头', 'track=0');
+    /* 连续切轨（0 -> 1 -> 0）：上一次的 loadedmetadata seek 不得落到新轨上 */
+    await evaluate(`(() => { const s = document.getElementById('trackSel'); s.value = '1'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await checkAudioAligned('连续切轨 0->1 仍对齐', 'track=1');
+    await evaluate(`(() => { const s = document.getElementById('trackSel'); s.value = '0'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await checkAudioAligned('连续切轨 1->0 无旧 seek', 'track=0');
 
     // ---------- 返回启动页 / 重新进入 / 刷新路由 ----------
     await click('#btnHome');
@@ -595,24 +655,55 @@ async function main() {
     await waitFor(`decodeURIComponent(location.hash) === '#/p/${PROJECT_NAME}' && __editState().lines > 0 && __preEditorState().value.includes('[字幕]')`, 25000, '从列表重新进入');
     check('从列表重新进入工程', await evaluate(`decodeURIComponent(location.hash) === '#/p/${PROJECT_NAME}'`),
       await evaluate(`decodeURIComponent(location.hash)`));
+    await checkAudioAligned('从列表重新进入后音频对齐第一句');
 
     await send('Page.navigate', { url: base + '/#/p/' + encodeURIComponent(PROJECT_NAME) });
     await waitFor(`document.readyState === 'complete'`, 20000, '刷新页面');
     await waitFor(`typeof window.__preEditorState === 'function' && __editState().lines > 0`, 30000, '刷新后恢复工程');
     check('刷新 #/p/<id> 恢复工程', await evaluate(`decodeURIComponent(location.hash) === '#/p/${PROJECT_NAME}' && __editState().lines > 0`));
+    await checkAudioAligned('刷新 #/p/<id> 后音频对齐第一句');
 
     // ---------- 播放 ----------
-    await evaluate(`(() => { const p = document.getElementById('player'); try { p.currentTime = 0; } catch (e) {} })()`);
-    await sleep(250);
+    /* 不重置 currentTime：载入后应从第一句继续，不能被首帧 timeupdate 拉回 0 */
     await click('#btnPlay');
-    await sleep(700);
-    const playState = await evaluate(`(() => ({ paused: document.getElementById('player').paused,
-      t: document.getElementById('player').currentTime, label: document.getElementById('btnPlay').textContent }))()`);
+    await sleep(600);
+    const playState = await evaluate(`(() => {
+      const p = document.getElementById('player');
+      return {
+        paused: p.paused,
+        t: p.currentTime,
+        tMs: Math.round(p.currentTime * 1000),
+        timeCur: document.getElementById('timeCur').textContent,
+        playhead: __preEditorState().playhead,
+        label: document.getElementById('btnPlay').textContent
+      };
+    })()`);
     check('播放按钮启动播放', playState.paused === false && playState.t > 0.05 && playState.label === '暂停',
       JSON.stringify(playState));
+    check('播放从第一句继续（未回到 0）', playState.tMs > 500 && playState.timeCur !== '00:00.0',
+      JSON.stringify(playState));
+    check('播放中音频与播放头一致', Math.abs(playState.tMs - playState.playhead) <= 750, JSON.stringify(playState));
     await click('#btnPlay');
     await sleep(200);
     check('再次点击暂停', await evaluate(`document.getElementById('player').paused === true`));
+
+    // ---------- 元数据未就绪时的用户 seek ----------
+    /* 给 <audio> 换一个带探测参数的 src 让 readyState 归 0，立刻按 ArrowRight：
+     * 目标位置应排队到 loadedmetadata 后再生效，而不是留在 0。 */
+    const queuedSeek = await evaluate(`(() => {
+      const p = document.getElementById('player');
+      const before = __preEditorState().playhead;
+      const src = p.getAttribute('src');
+      p.src = src + (src.indexOf('?') >= 0 ? '&' : '?') + 'seekprobe=1';
+      const readyAtSeek = p.readyState;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true }));
+      return { before, readyAtSeek, target: __preEditorState().playhead };
+    })()`);
+    check('用户 seek 确实发生在元数据就绪前', queuedSeek.readyAtSeek === 0 && queuedSeek.target === queuedSeek.before + 1000,
+      JSON.stringify(queuedSeek));
+    const queuedAfter = await checkAudioAligned('元数据未就绪的用户 seek 到达后生效');
+    check('用户 seek 目标未被清零', Math.abs(queuedAfter.ctMs - queuedSeek.target) <= 250,
+      JSON.stringify({ queuedSeek, queuedAfter }));
 
     // ---------- 错误 ----------
     check('无页面脚本错误', pageErrors.length === 0, pageErrors.join(' | ').slice(0, 600));

@@ -23,11 +23,13 @@ window.__waveState = function () {
     width: rt.view.w
   };
 };
+/* 以下 4 个钩子（__curState/__wordBarRect/__wordBarRectOf/__alignProbe）仅供手工调试：
+ * 仓库内脚本与冒烟均不依赖，勿在自动化里新增引用。 */
 window.__curState = function () { return { line: S.curLine, word: S.curWord }; };
-/* 字块条上第 k 个字块的矩形（CSS px，相对 #wordCanvas），供测试点选/双击定位 */
+/* 字块条上第 k 个字块的矩形（CSS px，相对 #wordCanvas）；手工调试专用 */
 window.__wordBarRect = function (k) { return rt.bar ? rt.bar.wordRect(S.curLine, k) : null; };
 window.__wordBarRectOf = function (line, k) { return rt.bar ? rt.bar.wordRect(line, k) : null; };
-/* 时间轴一致性探针：字块条与波形对同一个 ms 的 x，必须逐像素一致 */
+/* 时间轴一致性探针：字块条与波形对同一个 ms 的 x，必须逐像素一致；手工调试专用 */
 window.__alignProbe = function (line, word) {
   if (!rt.bar || !rt.view) return null;
   var li = line == null ? S.curLine : line;
@@ -77,6 +79,7 @@ window.__preEditorState = function () {
     readOnly: !!(el.draftEditor && el.draftEditor.readOnly),
     curLine: S.curLine,
     curWord: S.curWord,
+    playhead: S.playhead,
     activeZone: S.activeZone,
     lastPreBlock: S.lastPreBlock,
     selectionStart: el.draftEditor && el.draftEditor.selectionStart != null ? el.draftEditor.selectionStart : null,

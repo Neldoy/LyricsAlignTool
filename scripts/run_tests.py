@@ -9,7 +9,7 @@
     1. app/tests_backend.py       后端自测（162 项）
     2. app/tests_preprocess.py    预处理单测（11 项）
     3. app/tests_audio.py         音频纯函数单测（18 项，不调 ffmpeg）
-    4. node scripts/frontend_smoke.mjs  前端无头冒烟（43 项，需要 Node 22+ / Chrome / ffmpeg）
+    4. node scripts/frontend_smoke.mjs  前端无头冒烟（54 项，需要 Node 22+ / Chrome / ffmpeg）
     5. node --test scripts/frontend_unit_tests.mjs  前端纯函数单测（49 项，无需浏览器）
 
 Python 解释器优先使用仓库内 workenv，缺失时回退到当前解释器。
@@ -20,6 +20,7 @@ Python 解释器优先使用仓库内 workenv，缺失时回退到当前解释�
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,12 @@ def _python() -> str:
     return sys.executable
 
 
+def _node_major(version_text: str) -> int | None:
+    """从 ``node --version`` 输出（如 v24.1.0）取主版本号；无法解析返回 None。"""
+    match = re.match(r"\s*v?(\d+)", version_text or "")
+    return int(match.group(1)) if match else None
+
+
 def _run(label: str, cmd: list[str], env: dict[str, str]) -> tuple[bool, float]:
     print()
     print("=" * 68)
@@ -56,7 +63,7 @@ def _run(label: str, cmd: list[str], env: dict[str, str]) -> tuple[bool, float]:
     try:
         proc = subprocess.run(cmd, cwd=str(REPO), env=env)
         code = proc.returncode
-    except FileNotFoundError as exc:
+    except OSError as exc:
         print(f"[ERROR] 无法启动: {exc}", flush=True)
         code = 127
     elapsed = time.monotonic() - started
@@ -100,7 +107,18 @@ def main(argv: list[str]) -> int:
         if not (REPO / "scripts" / "frontend_unit_tests.mjs").exists():
             print("[ERROR] 缺少 scripts/frontend_unit_tests.mjs")
             return 1
-        print(f"Node: {node}")
+        try:
+            ver = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=15)
+        except OSError as exc:
+            print(f"[ERROR] 无法运行 node: {exc}")
+            return 1
+        version_text = (ver.stdout or "").strip() or (ver.stderr or "").strip()
+        major = _node_major(version_text)
+        if major is None or major < 22:
+            print(f"[ERROR] 需要 Node 22+，当前: {version_text or '无法识别版本'}")
+            print("        安装/升级 Node 后重试，或加 --backend-only 只跑 Python 测试。")
+            return 1
+        print(f"Node: {node} ({version_text})")
 
     steps: list[tuple[str, list[str]]] = [
         ("后端自测 (app/tests_backend.py)", [python, str(REPO / "app" / "tests_backend.py")]),

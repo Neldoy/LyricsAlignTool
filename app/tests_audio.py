@@ -128,8 +128,18 @@ class TestPathHelpers(unittest.TestCase):
             self.assertTrue(os.path.isdir(os.path.dirname(target)))
 
     def test_ensure_parent_without_dir(self):
-        # 没有目录部分时不应报错
-        audio._ensure_parent("relative.m4a")
+        # 没有目录部分时不应报错，也不应误建目录；相对文件名落在当前目录
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.getcwd()
+            os.chdir(tmp)
+            try:
+                audio._ensure_parent("relative.m4a")
+                self.assertEqual(os.listdir(tmp), [])
+                with open("relative.m4a", "wb") as fh:
+                    fh.write(b"x")
+                self.assertTrue(os.path.isfile(os.path.join(tmp, "relative.m4a")))
+            finally:
+                os.chdir(old)
 
     def test_prepare_part_removes_stale(self):
         with tempfile.TemporaryDirectory() as tmp:
