@@ -64,7 +64,7 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 
 | 项 | 结果 |
 |---|---|
-| 胶囊 `#ocrCopy` | ✅ 光标所在块 OCR 汉字数 == 语音单字 token 数且内容未一致时，块上方空行右端浮出「字幕→语音」 |
+| 胶囊 `#ocrCopy` | ✅ 光标所在块 OCR 汉字数 == 语音单字 token 数且内容未一致时，块上方空行左端浮出「字幕→语音」 |
 | 判定/替换纯函数 | ✅ `pre_text.ocrCopyPlan`；不加时间门，起点差只进 tooltip；内容一致/字数不等/多字 token/语法破损/无字幕均不显示 |
 | 文本槽位 | ✅ `buildPreText` 非空前置一个空行，块 1 也有统一槽位；空行不进模型 / `lyrics.json` / QRC |
 | 写入 | ✅ `execCommand('insertText')` 保 `Ctrl+Z`，失败降级 `setRangeText` + input；恢复光标/`scrollTop`；只改文本、不自动保存 |

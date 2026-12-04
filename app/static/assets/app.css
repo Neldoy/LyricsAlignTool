@@ -385,15 +385,17 @@ button, input, select, textarea {
   color: #4e5969;
 }
 
+/* 与波形区「保存」同款（.wave-tool.primary + .dirty）：主色填充、白字、脏时只加橙圈。
+ * 尺寸也按 .wave-tool 对齐（26px / padding 0 9 / font 12），两处观感一致。 */
 .editor-sync {
   flex: 0 0 auto;
-  height: 24px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 9px;
   font-size: 12px;
 }
 
-/* 文本区脏：保存修改钮描橙圈（与波形区 #btnSync.dirty 同款） */
-.editor-sync.dirty { border-color: #f0a020; box-shadow: 0 0 0 2px rgba(240, 160, 32, .35); color: #c76a00; }
+/* 文本区脏：橙圈与波形区 #btnSync.dirty 完全同款（不改字色，保持白字蓝底） */
+.editor-sync.dirty { border-color: #f0a020; box-shadow: 0 0 0 2px rgba(240, 160, 32, .35); }
 
 /* 提交被拦的错误条（改版方案 §6.2）：编辑器头部下方一条，常驻到文本改动 / 保存成功为止。
  * 红底 = 阻断（L0/L1/L2）；琥珀底 = 只报警（后端镜像 / 导出体检文案同款）。 */
@@ -580,11 +582,11 @@ button, input, select, textarea {
 /* 载入中：只读态灰显（底色走容器 .disabled） */
 .draft-editor.disabled { color: var(--muted); cursor: default; }
 
-/* 「字幕→语音」胶囊（改版方案 §3）：浮在当前块上方空行右端，top 由 editor.js 按测量结果写。
+/* 「字幕→语音」胶囊（改版方案 §3）：浮在当前块上方空行左端（文本列起点），top 由 editor.js 按测量结果写。
  * mousedown preventDefault（保持 textarea 焦点/光标），z-index 必须高于 textarea。 */
 .ocr-copy {
   position: absolute;
-  right: 8px;
+  left: calc(10px + var(--gutter-w));
   top: 0;
   z-index: 5;
   height: 22px;
@@ -604,6 +606,8 @@ button, input, select, textarea {
 .ocr-copy:hover { background: #e2eefa; }
 .ocr-copy:active { background: #d6e6f8; }
 .ocr-copy[hidden] { display: none; }
+/* 窄模式行号槽隐藏、文本内边距回到 10px：胶囊跟着贴到文本列起点 */
+.draft-wrap.no-gutter .ocr-copy { left: 10px; }
 
 /* 复用 #draftWrap/#draftEditor 的编辑器视觉，包括行号槽与分隔线；
  * 左内边距沿用 .draft-editor/.draft-mirror 的 calc(10px + var(--gutter-w))，

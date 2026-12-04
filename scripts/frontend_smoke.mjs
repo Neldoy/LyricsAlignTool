@@ -1180,7 +1180,7 @@ async function main() {
       return {
         o, noGutter: g.noGutter, blank: sub > 0 && parts[sub - 1] === '',
         subTop: numTops[${PILL_BLOCK - 1}], lh: parseFloat(getComputedStyle(ta).lineHeight),
-        scroll: ta.scrollTop
+        scroll: ta.scrollTop, padLeft: parseFloat(getComputedStyle(ta).paddingLeft)
       };
     })()`);
     check('胶囊只出现在当前块上方空行（块 2）', pillPos.blank === true && pillPos.o.block === PILL_BLOCK,
@@ -1190,11 +1190,12 @@ async function main() {
       Number.isFinite(pillPos.subTop) && Math.abs(pillPos.o.top - expectTop) <= 1,
       JSON.stringify({ top: pillPos.o.top, expectTop, subTop: pillPos.subTop, lh: pillPos.lh,
         h: pillPos.o.height, scroll: pillPos.scroll }));
-    check('胶囊在编辑器右端（右对齐 8px，约 70x22）',
-      Math.abs((pillPos.o.wrapRight - pillPos.o.right) - 8) <= 2 &&
+    check('胶囊在编辑器左侧（贴文本列起点，约 70x22）',
+      Math.abs((pillPos.o.left - pillPos.o.wrapLeft) - pillPos.padLeft) <= 2 &&
       pillPos.o.width >= 60 && pillPos.o.width <= 90 &&
       pillPos.o.height >= 20 && pillPos.o.height <= 24,
-      JSON.stringify({ right: pillPos.o.right, wrapRight: pillPos.o.wrapRight, w: pillPos.o.width, h: pillPos.o.height }));
+      JSON.stringify({ left: pillPos.o.left, wrapLeft: pillPos.o.wrapLeft, padLeft: pillPos.padLeft,
+        w: pillPos.o.width, h: pillPos.o.height }));
     check('胶囊文案 = 字幕→语音', pillPos.o.text === '字幕→语音', pillPos.o.text);
     check('胶囊 tooltip 含块号 / 字数 / 起点差',
       /^第 2 块：OCR 3 字 \/ 语音 3 字，起点差 \+440ms；按顺序写入，时间不变$/.test(pillPos.o.title),
@@ -1305,17 +1306,18 @@ async function main() {
     await waitFor(`__ocrCopyState().hidden === false`, 5000, '撤销后胶囊恢复');
     check('撤销后内容已不同：胶囊重新出现', (await evaluate(`__ocrCopyState().hidden`)) === false);
 
-    /* 窄编辑器（<380px，行号槽隐藏）：胶囊仍显示且仍右对齐 */
+    /* 窄编辑器（<380px，行号槽隐藏）：胶囊仍显示且仍贴文本列起点 */
     await evaluate(`document.getElementById('draftWrap').style.maxWidth = '300px'`);
     await waitFor(`__gutterState().noGutter === true`, 5000, '编辑器窄于 380px（行号槽隐藏）');
     await waitFor(`__ocrCopyState().hidden === false`, 5000, '窄编辑器胶囊仍显示');
     const narrow = await evaluate(`(() => {
       const o = __ocrCopyState();
-      return { o, noGutter: __gutterState().noGutter };
+      const ta = document.getElementById('draftEditor');
+      return { o, noGutter: __gutterState().noGutter, padLeft: parseFloat(getComputedStyle(ta).paddingLeft) };
     })()`);
     check('窄窗口（编辑器 <380px，行号槽隐藏）胶囊仍可用',
       narrow.noGutter === true && narrow.o.hidden === false &&
-      Math.abs((narrow.o.wrapRight - narrow.o.right) - 8) <= 2,
+      Math.abs((narrow.o.left - narrow.o.wrapLeft) - narrow.padLeft) <= 2,
       JSON.stringify(narrow).slice(0, 400));
     await evaluate(`document.getElementById('draftWrap').style.maxWidth = ''`);
     await sleep(200);

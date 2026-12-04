@@ -366,7 +366,7 @@ export function syncDraftGutter() {
 }
 
 /* ---------------------- 「字幕→语音」胶囊（方案 §3/§4/§5） ----------------------
- * 位置：当前块上方空行的右端，随 textarea 滚动平移（与行号槽共用一次测量）。
+ * 位置：当前块上方空行的左端（文本列起点），随 textarea 滚动平移（与行号槽共用一次测量）。
  * 只改文本框文本：不自动保存、不落盘、不提交；写入走 execCommand 以保住原生 Ctrl+Z。 */
 var ocrCopyCache = { val: null, block: -1, plan: null };
 
