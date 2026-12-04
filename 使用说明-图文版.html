@@ -1,0 +1,1595 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>歌词校对台 · 图文使用说明</title>
+<style>
+:root{
+  --bg:#f7f8fa; --panel:#fff; --border:#e5e6eb;
+  --primary:#185fa5; --primary-2:#1a6bb8; --primary-soft:#e8f1fb;
+  --accent:#e24b4a; --accent-soft:#fdecea;
+  --warn:#c76a00; --warn-soft:#fff7e6;
+  --ok:#3b6d11; --ok-soft:#eef7e6;
+  --text:#1d2129; --sub:#4e5969; --muted:#86909c;
+  --wave:#3d4553; --code:#f6f8fb;
+  --font:-apple-system,BlinkMacSystemFont,"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;
+  --mono:Consolas,"Cascadia Mono","Courier New",monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.75 var(--font);-webkit-font-smoothing:antialiased}
+::selection{background:#cfe3f8}
+a{color:var(--primary)}
+#progress{position:fixed;left:0;top:0;height:3px;width:100%;transform:scaleX(0);transform-origin:0 50%;background:linear-gradient(90deg,var(--primary),#4a9de0);z-index:80;transition:transform .08s linear}
+
+/* ---------------- 目录 ---------------- */
+.toc{position:fixed;inset:0 auto 0 0;width:252px;background:var(--panel);border-right:1px solid var(--border);padding:24px 16px 40px;overflow-y:auto;z-index:40}
+.toc-brand{display:flex;align-items:center;gap:9px;margin:0 6px 18px;font-weight:700;font-size:14px;color:var(--text);text-decoration:none}
+.toc-brand .logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(145deg,#185fa5,#3f8fd0);display:grid;place-items:center;color:#fff;flex:0 0 auto}
+.toc-brand .logo svg{display:block}
+.toc h2{margin:0 6px 8px;font-size:11px;letter-spacing:.14em;color:var(--muted);font-weight:700}
+.toc a.nav{display:flex;align-items:center;gap:8px;padding:6px 10px;margin:1px 0;border-radius:7px;border-left:2px solid transparent;color:var(--sub);text-decoration:none;font-size:13.5px;line-height:1.45}
+.toc a.nav:hover{background:#f2f6fb;color:var(--primary)}
+.toc a.nav.on{background:var(--primary-soft);border-left-color:var(--primary);color:var(--primary);font-weight:600}
+.toc a.nav .n{width:18px;text-align:right;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.toc a.nav.on .n{color:var(--primary)}
+.toc-foot{margin:18px 8px 0;padding-top:14px;border-top:1px solid var(--border);font-size:11.5px;color:var(--muted);line-height:1.6}
+
+main{margin-left:252px;padding:0 40px 90px;max-width:1200px}
+section{padding-top:26px;scroll-margin-top:18px}
+h2{display:flex;align-items:center;gap:11px;margin:38px 0 8px;font-size:27px;line-height:1.3;letter-spacing:-.01em}
+h2 .num{flex:0 0 auto;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--primary-soft);color:var(--primary);font-size:15px;font-weight:800;font-variant-numeric:tabular-nums}
+h3{margin:28px 0 8px;font-size:18px}
+p{margin:10px 0;max-width:900px}
+.lead{font-size:17.5px;color:var(--sub);line-height:1.8;max-width:820px}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+
+/* ---------------- 首屏 ---------------- */
+.hero{padding:58px 0 34px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:46px;align-items:center}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:700;letter-spacing:.16em;color:var(--primary)}
+.eyebrow::before{content:"";width:22px;height:2px;background:var(--primary)}
+.hero h1{margin:12px 0 14px;font-size:42px;line-height:1.22;letter-spacing:-.02em}
+.hero h1 em{font-style:normal;color:var(--primary)}
+.hero p{margin:0;max-width:660px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 24px}
+.chip{display:inline-flex;align-items:center;height:28px;padding:0 11px;border:1px solid var(--border);border-radius:999px;background:#fff;color:var(--sub);font-size:12.5px}
+.chip b{color:var(--primary);font-weight:700;margin-right:4px}
+.hero-actions{display:flex;gap:10px;flex-wrap:wrap}
+.btn-a,.btn-b{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:40px;padding:0 18px;border-radius:9px;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer;border:1px solid transparent;font-family:var(--font)}
+.btn-a{background:var(--primary);color:#fff;box-shadow:0 3px 10px rgba(24,95,165,.24)}
+.btn-a:hover{background:var(--primary-2)}
+.btn-b{background:#fff;color:var(--sub);border-color:var(--border)}
+.btn-b:hover{border-color:#c9cdd4;color:var(--text)}
+.hero-card{position:relative;background:#fff;border:1px solid var(--border);border-radius:16px;padding:16px;box-shadow:0 14px 40px rgba(29,33,41,.09);overflow:visible}
+.hero-card .hc-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-bottom:10px}
+.hc-dot{display:inline-flex;gap:4px}
+.hc-dot i{width:7px;height:7px;border-radius:50%;background:#e5e6eb;display:block}
+.hc-dot i:first-child{background:#e24b4a}
+.hc-dot i:nth-child(2){background:#f0a020}
+.hc-dot i:nth-child(3){background:#6fbf4a}
+.hero-card svg.wave-svg{display:block;width:100%;height:104px;background:#fbfcfd;border-radius:8px}
+.hc-lyrics{margin-top:12px;font-family:var(--mono);font-size:11.5px;line-height:1.9;color:var(--sub)}
+.hc-lyrics .row{display:flex;gap:8px;align-items:baseline;padding:2px 6px;border-radius:5px;white-space:nowrap;overflow:hidden}
+.hc-lyrics .row.on{background:var(--primary-soft);color:var(--primary)}
+.hc-lyrics .no{width:14px;text-align:right;color:var(--muted);font-size:10px}
+.hc-lyrics .w{display:inline-block;padding:0 2px;border-bottom:2px solid #d9dce3}
+.hc-lyrics .w.cur{border-bottom-color:var(--accent);color:var(--accent);font-weight:700}
+.hc-badge{position:absolute;right:-10px;bottom:86px;background:var(--accent);color:#fff;font-size:11.5px;font-weight:700;padding:5px 10px;border-radius:999px;box-shadow:0 3px 10px rgba(226,75,74,.28);transform:rotate(-3deg)}
+
+/* ---------------- 卡片 / 提示 ---------------- */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:18px 0}
+.card{background:#fff;border:1px solid var(--border);border-radius:11px;padding:16px 18px}
+.card h4{margin:0 0 6px;font-size:14px;display:flex;align-items:center;gap:8px}
+.card p{margin:4px 0;font-size:13.5px;color:var(--sub);line-height:1.7}
+.card .ico{width:26px;height:26px;border-radius:7px;background:var(--primary-soft);color:var(--primary);display:grid;place-items:center;flex:0 0 auto}
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}
+.callout{margin:18px 0;padding:13px 16px 13px 18px;border-left:4px solid var(--primary);border-radius:0 9px 9px 0;background:#eef5fc;font-size:14px}
+.callout b{color:var(--primary)}
+.callout.warn{border-left-color:#f0a020;background:var(--warn-soft)}
+.callout.warn b{color:var(--warn)}
+.callout.danger{border-left-color:var(--accent);background:var(--accent-soft)}
+.callout.danger b{color:var(--accent)}
+.callout.ok{border-left-color:#6fbf4a;background:var(--ok-soft)}
+.callout.ok b{color:var(--ok)}
+kbd{display:inline-block;min-width:22px;padding:1px 6px;border:1px solid #c9cdd4;border-bottom-width:2px;border-radius:5px;background:#fff;font:600 12px/1.6 var(--mono);color:var(--sub);text-align:center;vertical-align:1px;white-space:nowrap}
+code{padding:1px 5px;border-radius:4px;background:var(--code);border:1px solid #eef0f4;font:13px/1.5 var(--mono);color:#2c3e50}
+pre{max-width:100%;overflow:auto;background:#1f2633;color:#e6edf3;padding:15px 17px;border-radius:10px;font:12.5px/1.75 var(--mono);tab-size:2}
+pre .c{color:#8b98a9}
+pre .k{color:#8ec7ff}
+pre .s{color:#a5e3a5}
+.tree{margin:14px 0;background:#fff;border:1px solid var(--border);border-radius:10px;padding:14px 18px;font:12.5px/1.9 var(--mono);color:var(--sub);white-space:pre;overflow:auto}
+.tree b{color:var(--text)}
+.tree i{color:var(--muted);font-style:normal}
+
+/* ---------------- 步骤 ---------------- */
+.steps{counter-reset:st;display:flex;flex-direction:column;gap:14px;margin:18px 0}
+.step{position:relative;background:#fff;border:1px solid var(--border);border-radius:11px;padding:15px 18px 15px 62px}
+.step::before{counter-increment:st;content:counter(st);position:absolute;left:16px;top:14px;width:30px;height:30px;border-radius:50%;background:var(--primary);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:800;font-variant-numeric:tabular-nums}
+.step h4{margin:0 0 4px;font-size:15.5px}
+.step p{margin:2px 0;font-size:14px;color:var(--sub);line-height:1.7;max-width:none}
+.step .sub{font-size:12.5px;color:var(--muted);margin-top:5px}
+
+/* ---------------- 图 ---------------- */
+figure{margin:22px 0 26px;background:#fff;border:1px solid var(--border);border-radius:13px;padding:13px 13px 9px;box-shadow:0 1px 2px rgba(29,33,41,.03)}
+figcaption{margin-top:9px;text-align:center;font-size:12.5px;color:var(--muted);line-height:1.6}
+figcaption b{color:var(--sub)}
+.fig-scroll{overflow-x:auto;padding-bottom:2px}
+.fig-svg{display:block;width:100%;height:auto;background:#fff;border-radius:8px}
+.fig-svg text{font-family:var(--font)}
+.s-title{font-size:13px;font-weight:700;fill:var(--text)}
+.s-sub{font-size:11.5px;fill:var(--sub)}
+.s-note{font-size:10.5px;fill:var(--muted)}
+.s-mono{font-family:var(--mono);font-size:11px;fill:var(--text)}
+.s-badge{font-size:10px;font-weight:800;fill:#fff;font-family:var(--font)}
+.fig-pin{cursor:pointer;outline:none}
+.fig-pin .pin-core{transition:stroke .12s ease,stroke-width .12s ease}
+.fig-pin:hover .pin-core,.fig-pin:focus .pin-core{stroke:#e24b4a;stroke-width:2.4}
+.fig-callout{cursor:pointer}
+.fig-target{transition:filter .12s ease}
+.fig-target.hot{filter:drop-shadow(0 0 3px rgba(226,75,74,.95))}
+.pin-hit{fill:#fff;fill-opacity:0;pointer-events:all}
+.s-blue{fill:var(--primary)}
+.s-red{fill:var(--accent)}
+.s-green{fill:var(--ok)}
+.s-warn{fill:var(--warn)}
+
+/* ---------------- 屏幕示意 ---------------- */
+.mock{position:relative;min-width:940px;background:#f7f8fa;border-radius:10px;padding:6px;font-family:var(--font);color:var(--text)}
+.mock-topbar{height:36px;background:#fff;border:1px solid var(--border);border-radius:6px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:6px;padding:0 8px}
+.mock-btn{display:inline-flex;align-items:center;justify-content:center;height:22px;padding:0 9px;border:1px solid var(--border);border-radius:4px;background:#fff;font-size:10.5px;color:var(--text);white-space:nowrap;justify-self:start}
+.mock-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff;justify-self:end;font-weight:600;height:24px}
+.mock-btn.primary svg{width:11px;height:11px;margin-right:3px}
+.mock-title{font-size:11.5px;font-weight:700;justify-self:center;max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mock-stage{display:flex;gap:6px;height:190px;margin-top:6px}
+.mock-video{flex:0 0 300px;background:#0d0f12;border-radius:6px;color:#8f9aa9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:10.5px}
+.mock-video .play{width:34px;height:34px;border-radius:50%;border:1px solid #46505e;display:grid;place-items:center;margin-bottom:3px}
+.mock-video .play svg{width:12px;height:12px;fill:#aeb8c5}
+.mock-video small{font-size:9.5px;color:#6e7988}
+.mock-editor{flex:1;min-width:0;background:#fff;border:1px solid var(--border);border-radius:6px;display:flex;flex-direction:column;overflow:hidden}
+.mock-editor-head{flex:0 0 25px;display:flex;align-items:center;justify-content:flex-end;gap:5px;padding:0 6px;border-bottom:1px solid var(--border)}
+.mock-pill{height:16px;line-height:16px;padding:0 7px;border-radius:9px;background:#f2f3f5;color:var(--muted);font-size:9.5px;white-space:nowrap}
+.mock-pill.warn{background:var(--warn-soft);color:var(--warn)}
+.mock-pill.bad{background:var(--accent-soft);color:#d93025}
+.mock-save-btn{height:18px;line-height:16px;padding:0 7px;border:1px solid var(--border);border-radius:4px;font-size:9.5px;background:#fff;color:var(--text)}
+.mock-text{flex:1;min-height:0;padding:4px 0;background:#fbfcfd;overflow:hidden;font:10px/1.62 var(--mono)}
+.mock-line{display:grid;grid-template-columns:26px minmax(0,1fr);gap:2px;padding:0 6px 0 0;white-space:nowrap}
+.mock-line .g{text-align:right;color:var(--muted);font-size:9px;padding-right:2px}
+.mock-line .c{overflow:hidden;text-overflow:clip}
+.mock-line.hl{background:#e2eefa}
+.mock-line.bad .g{color:#d93025;font-weight:700}
+.mock-wave-row{display:grid;grid-template-columns:154px minmax(0,1fr);gap:6px;height:286px;margin-top:6px}
+.mock-lines{background:#fff;border:1px solid var(--border);border-radius:6px;display:flex;flex-direction:column;overflow:hidden}
+.mock-lines-head{flex:0 0 22px;display:flex;align-items:center;justify-content:space-between;padding:0 6px;border-bottom:1px solid var(--border);font-size:9.5px;color:var(--sub)}
+.mock-line-item{display:grid;grid-template-columns:15px minmax(0,1fr) 34px;gap:3px;align-items:center;padding:2px 4px;border-left:2px solid transparent;font-size:10px;line-height:1.5;color:var(--text)}
+.mock-line-item .no{text-align:right;color:var(--muted);font-size:9px}
+.mock-line-item .tx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mock-line-item .du{text-align:right;color:var(--muted);font-size:9px}
+.mock-line-item.active{background:var(--primary-soft);border-left-color:var(--primary);color:var(--primary)}
+.mock-line-item.active .no,.mock-line-item.active .du{color:var(--primary)}
+.mock-wave-col{display:flex;flex-direction:column;gap:4px;min-width:0}
+.mock-wave{position:relative;flex:0 0 172px;background:#fff;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.mock-wave svg{position:absolute;inset:0;width:100%;height:100%}
+.mock-tools{position:absolute;left:5px;right:5px;top:19px;display:flex;align-items:center;gap:3px;z-index:2;pointer-events:none}
+.mock-tool{pointer-events:auto;height:17px;line-height:15px;padding:0 5px;border:1px solid var(--border);border-radius:3px;background:rgba(255,255,255,.94);font-size:8.5px;color:var(--sub);white-space:nowrap;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.mock-tool.sel{min-width:52px;text-align:left;color:var(--text)}
+.mock-tool.save{margin-left:auto;background:var(--primary);border-color:var(--primary);color:#fff}
+.mock-scroll{position:relative;flex:0 0 10px;background:#eef0f4;border-radius:5px}
+.mock-scroll span{position:absolute;left:0;top:0;height:100%;width:23%;background:#b9c3d1;border-radius:5px}
+.mock-wordbar{position:relative;flex:0 0 52px;background:#fafbfc;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.wb-title{position:absolute;left:6px;top:3px;font-size:8.5px;color:var(--muted)}
+.wb-band{position:absolute;left:0;right:0;top:16px;height:28px}
+.wb-other{position:absolute;top:0;height:100%;background:#dfe3ea;color:#5f6b7a;font-size:9px;display:grid;place-items:center;overflow:hidden}
+.wb-block{position:absolute;top:0;height:100%;background:#fff;border:1px solid #d9dce3;border-radius:3px;display:grid;place-items:center;font-size:10px;color:var(--text);overflow:hidden}
+.wb-block.cur{background:var(--accent-soft);border:2px solid var(--accent);color:var(--accent);font-weight:700}
+.wb-playhead{position:absolute;top:12px;bottom:2px;width:1px;background:var(--primary)}
+.mock-player{flex:0 0 32px;display:flex;align-items:center;justify-content:center;gap:9px;background:#fff;border:1px solid var(--border);border-radius:6px;font-size:9.5px;color:var(--sub)}
+.mock-player .pb{height:18px;line-height:16px;padding:0 9px;border-radius:4px;background:var(--primary);color:#fff;font-weight:600;font-size:9.5px}
+.mock-player .time{font-family:var(--mono);font-size:9.5px;color:var(--text)}
+.mock-player .speed{display:flex;align-items:center;gap:3px;color:var(--muted)}
+.mock-player .box{height:16px;line-height:14px;padding:0 5px;border:1px solid var(--border);border-radius:3px;background:#fff;color:var(--text);font-size:9px}
+.mock-player .chip{height:15px;line-height:15px;padding:0 7px;border-radius:8px;background:var(--primary-soft);color:var(--primary);font-size:8.5px}
+.mock-player .ghost{height:16px;line-height:14px;padding:0 6px;border:1px solid var(--border);border-radius:3px;background:transparent;color:var(--sub);font-size:8.5px}
+
+/* 启动页示意 */
+.mock-start{min-width:920px;min-height:420px;padding:22px 0}
+.sc-card{width:560px;margin:0 auto;background:#fff;border:1px solid var(--border);border-radius:10px;padding:22px 26px;box-shadow:0 10px 40px rgba(0,0,0,.07)}
+.sc-h1{font-size:18px;font-weight:800;margin:0 0 16px}
+.sc-row{display:flex;align-items:center;gap:9px;margin-bottom:9px}
+.sc-lbl{flex:0 0 58px;color:var(--sub);font-size:11px}
+.sc-input{flex:1;min-width:0;height:27px;line-height:25px;padding:0 8px;border:1px solid var(--border);border-radius:5px;background:#fff;color:var(--text);font-size:10.5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-input.focus{border-color:var(--primary);box-shadow:0 0 0 2px rgba(24,95,165,.10)}
+.sc-input .ph{color:#b7bec9}
+.sc-actions{display:flex;justify-content:center;margin-top:13px}
+.sc-btn{height:29px;line-height:29px;padding:0 20px;border-radius:6px;background:var(--primary);color:#fff;font-size:11.5px;font-weight:700;box-shadow:0 2px 6px rgba(24,95,165,.24)}
+.sc-status{margin-top:8px;text-align:center;color:var(--muted);font-size:9.5px}
+.sc-existing{margin-top:17px;border-top:1px solid var(--border);padding-top:11px}
+.sc-existing-head{color:var(--muted);font-size:10px;margin-bottom:7px}
+.sc-item-row{display:flex;align-items:center;gap:5px;margin-bottom:5px}
+.sc-item{flex:1;min-width:0;height:26px;line-height:24px;padding:0 8px;border:1px solid var(--border);border-radius:5px;font-size:10px;color:var(--text);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-del{flex:0 0 auto;height:26px;line-height:24px;padding:0 8px;border:1px solid var(--border);border-radius:5px;font-size:9.5px;color:var(--sub)}
+
+/* 图上的编号 */
+.pin{position:absolute;width:19px;height:19px;padding:0;border-radius:50%;border:2px solid #fff;background:var(--primary);color:#fff;font:800 10px/15px var(--font);display:grid;place-items:center;cursor:pointer;box-shadow:0 1px 5px rgba(0,0,0,.28);z-index:8;transition:transform .12s,background .12s}
+.pin:hover,.pin:focus{background:var(--accent);transform:scale(1.18);outline:none}
+[data-region].hot{outline:2px dashed var(--accent);outline-offset:-2px;position:relative;z-index:3}
+
+/* 图例 */
+.legend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0 2px}
+.legend-item{display:flex;align-items:flex-start;gap:9px;text-align:left;background:#fbfcfd;border:1px solid var(--border);border-radius:8px;padding:7px 9px;cursor:default;font-family:var(--font)}
+.legend-item:hover,.legend-item:focus{border-color:#b9cfe6;background:#f5f9fe;outline:none}
+.legend-item .n{flex:0 0 20px;width:20px;height:20px;border-radius:50%;background:var(--primary);color:#fff;display:grid;place-items:center;font-size:10px;font-weight:800}
+.legend-item b{display:block;font-size:11.5px;line-height:1.5;color:var(--text)}
+.legend-item small{display:block;font-size:10.5px;line-height:1.5;color:var(--muted)}
+.swatches{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0 0;font-size:12.5px;color:var(--sub)}
+.swatches span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:18px;height:10px;border-radius:2px;display:inline-block}
+
+/* 表格 */
+.table-wrap{overflow-x:auto;margin:14px 0}
+table{width:100%;border-collapse:collapse;background:#fff;font-size:13.5px;min-width:640px}
+th,td{padding:8px 11px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+th{background:#fafbfc;color:var(--sub);font-size:12px;font-weight:700;letter-spacing:.03em}
+tr:last-child td{border-bottom:0}
+td.k{white-space:nowrap;width:170px}
+td .muted{font-size:12px}
+td.s-green{color:var(--ok);font-weight:600}
+td.s-warn{color:var(--warn);font-weight:600}
+kbd.group{background:#fbfcfd}
+
+/* FAQ */
+details.faq{background:#fff;border:1px solid var(--border);border-radius:10px;margin:8px 0;overflow:hidden}
+details.faq summary{cursor:pointer;padding:12px 16px;font-weight:600;font-size:14px;list-style:none;display:flex;align-items:center;gap:9px}
+details.faq summary::-webkit-details-marker{display:none}
+details.faq summary::before{content:"+";flex:0 0 auto;width:18px;height:18px;border-radius:50%;background:var(--primary-soft);color:var(--primary);display:grid;place-items:center;font-weight:800;font-size:12px}
+details.faq[open] summary::before{content:"−"}
+details.faq .a{padding:0 16px 14px 43px;font-size:13.5px;color:var(--sub);line-height:1.75}
+details.faq .a p{margin:4px 0}
+
+/* 检查清单 */
+.checklist{background:#fff;border:1px solid var(--border);border-radius:11px;padding:8px 18px;margin:14px 0}
+.checklist label{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #f2f3f5;font-size:14px;color:var(--sub);cursor:pointer}
+.checklist label:last-child{border-bottom:0}
+.checklist input{margin-top:5px;accent-color:var(--primary);width:15px;height:15px;flex:0 0 auto}
+.checklist input:checked+span{color:var(--muted);text-decoration:line-through}
+
+footer{margin-top:50px;padding-top:20px;border-top:1px solid var(--border);font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+footer a{color:var(--muted)}
+
+@media(max-width:1180px){
+  .hero{grid-template-columns:1fr;gap:28px}
+  .hero-card{max-width:520px}
+}
+@media(max-width:1024px){
+  .toc{position:static;width:auto;height:auto;padding:14px 18px;border-right:0;border-bottom:1px solid var(--border)}
+  .toc h2,.toc-foot{display:none}
+  .toc-brand{margin:0 0 10px}
+  .toc nav{display:flex;flex-wrap:wrap;gap:4px 6px;padding-bottom:2px}
+  .toc a.nav{flex:0 0 auto;border-left:0;border-bottom:2px solid transparent;padding:5px 9px}
+  .toc a.nav.on{border-left:0;border-bottom-color:var(--primary)}
+  .toc a.nav .n{display:none}
+  main{margin-left:0;padding:0 20px 70px;max-width:none}
+  .hero{padding-top:36px}
+  .hero h1{font-size:34px}
+}
+@media(max-width:680px){
+  body{font-size:14px}
+  h2{font-size:23px}
+  .hero h1{font-size:30px}
+  .two-col,.legend{grid-template-columns:1fr}
+  .legend{grid-template-columns:1fr 1fr}
+  .step{padding-left:54px}
+  .hero-card .hc-badge{right:6px}
+}
+@media print{
+  @page{size:A4;margin:14mm}
+  body{background:#fff}
+  #progress,.toc,.hero-actions{display:none!important}
+  main{margin:0;padding:0;max-width:none}
+  .hero{grid-template-columns:1fr;padding-top:0}
+  .hero-card{display:none}
+  section{padding-top:10px;break-inside:auto}
+  h2,h3{break-after:avoid}
+  figure,.step,.card,.callout,.tree,details.faq{break-inside:avoid}
+  .fig-scroll{overflow:visible}
+  .mock{zoom:.66}
+  details.faq summary::before{content:""}
+  details.faq .a{display:block!important}
+  a{color:inherit;text-decoration:none}
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<aside class="toc" aria-label="目录">
+  <a class="toc-brand" href="#top">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="16" height="16"><path d="M2.5 10.5V6.2m2.75 5.6V3.4m2.75 8.4V6.9m2.75 3.5V4.6m2.75 6.9V7.3" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></svg>
+    </span>
+    <span>歌词校对台</span>
+  </a>
+  <h2>使用说明</h2>
+  <nav>
+    <a class="nav" href="#what"><span class="n">01</span>它是干什么的</a>
+    <a class="nav" href="#start"><span class="n">02</span>启动工具</a>
+    <a class="nav" href="#import"><span class="n">03</span>导入素材</a>
+    <a class="nav" href="#interface"><span class="n">04</span>认识主界面</a>
+    <a class="nav" href="#first-align"><span class="n">05</span>第一次对轴</a>
+    <a class="nav" href="#playback"><span class="n">06</span>播放与试听</a>
+    <a class="nav" href="#text"><span class="n">07</span>改文本与校验</a>
+    <a class="nav" href="#words"><span class="n">08</span>改字 / 添字 / 删字</a>
+    <a class="nav" href="#save"><span class="n">09</span>保存与导出</a>
+    <a class="nav" href="#keys"><span class="n">10</span>快捷键速查</a>
+    <a class="nav" href="#faq"><span class="n">11</span>常见问题</a>
+    <a class="nav" href="#checklist"><span class="n">12</span>交付前检查</a>
+  </nav>
+  <div class="toc-foot">
+    适用版本：2026-12-03 master<br>
+    单文件离线，插图全部由<br>内联 SVG / CSS 绘制
+  </div>
+</aside>
+
+<main id="top">
+
+<header class="hero">
+  <div>
+    <div class="eyebrow">LYRICS ALIGN TOOL</div>
+    <h1>歌词校对台<br><em>图文使用说明</em></h1>
+    <p class="lead">把机器生成的歌词初稿，变成可以交付的 QRC。给第一次接触这个工具的同事：不用懂代码，照着图点就行。</p>
+    <div class="chips">
+      <span class="chip"><b>零基础</b>从双击 run.bat 开始</span>
+      <span class="chip"><b>约 15 分钟</b>读完并上手</span>
+      <span class="chip"><b>单文件</b>离线可用</span>
+    </div>
+    <div class="hero-actions">
+      <a class="btn-a" href="#start">从启动开始
+        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9m0 0-3.5-3.5M12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+      <a class="btn-b" href="#first-align">先看 5 步对轴</a>
+      <button class="btn-b" type="button" onclick="window.print()">打印 / 存 PDF</button>
+    </div>
+  </div>
+
+  <div class="hero-card" aria-hidden="true">
+    <div class="hc-head">
+      <span>ep01_ocr.txt · 已载入</span>
+      <span class="hc-dot"><i></i><i></i><i></i></span>
+    </div>
+    <svg class="wave-svg" viewBox="0 0 420 104" preserveAspectRatio="none" data-wave="11" data-w="420" data-h="104">
+      <defs><clipPath id="clipHero" clipPathUnits="userSpaceOnUse"><rect x="0" y="18" width="420" height="86"/></clipPath></defs>
+      <rect x="0" y="0" width="420" height="14" fill="#fafbfc"/>
+      <g stroke="#eef0f4" stroke-width="1">
+        <path d="M0 14h420M0 40h420M0 66h420M0 92h420"/>
+        <path d="M105 0v104M210 0v104M315 0v104"/>
+      </g>
+      <path class="wave" clip-path="url(#clipHero)" fill="#3d4553" opacity=".72" d=""/>
+      <rect x="150" y="0" width="180" height="104" fill="rgba(24,95,165,.10)"/>
+      <rect x="238" y="0" width="38" height="104" fill="rgba(226,75,74,.12)"/>
+      <line x1="258" y1="0" x2="258" y2="104" stroke="#185fa5" stroke-width="1.5"/>
+      <path d="M252 0h12l-6 7z" fill="#185fa5"/>
+      <text x="6" y="10" font-size="7" fill="#86909c">0:00</text>
+      <text x="190" y="10" font-size="7" fill="#86909c">0:18</text>
+      <text x="385" y="10" font-size="7" fill="#86909c">0:36</text>
+    </svg>
+    <div class="hc-lyrics">
+      <div class="row"><span class="no">1</span><span><span class="w">小</span><span class="w">姐</span><span class="w">好</span><span class="w">在</span><span class="w">十</span><span class="w">里</span><span class="w">船</span></span></div>
+      <div class="row on"><span class="no">2</span><span><span class="w">穆</span><span class="w">柯</span><span class="w cur">大</span><span class="w">寨</span><span class="w">上</span></span></div>
+      <div class="row"><span class="no">3</span><span><span class="w">辕</span><span class="w">门</span><span class="w">外</span><span class="w">三</span><span class="w">声</span><span class="w">炮</span></span></div>
+    </div>
+    <div class="hc-badge">时间由你定</div>
+  </div>
+</header>
+
+<!-- ============================================================ 01 -->
+<section id="what">
+  <h2><span class="num">01</span>它是干什么的</h2>
+  <p class="lead">这个工具不负责“识别”，它负责“校对”。上游把 OCR 字幕和 ASR 语音识别拼成一份带时间戳的对比文件；工具先把它们整理成逐字初稿，然后让你一边听、一边把每个字的起止时间和错字修正。校对完成后导出 QRC，交给后面的流水线。</p>
+
+  <div class="cards">
+    <div class="card">
+      <h4><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 6h6M5 9h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span>输入</h4>
+      <p>一个片段视频（建议 1 视频 + 4 音轨）+ 一份 <code>*_ocr.txt</code> 对比文件（含 <code>[字幕]</code> 与 <code>[语音]</code> 行）。</p>
+    </div>
+    <div class="card">
+      <h4><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 2.5v7m0 0 3-3m-3 3-3-3M3.5 12.5h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>输出</h4>
+      <p>校对后的交付 QRC：<code>&lt;输入名&gt;_&lt;首字ms&gt;_qrc.txt</code>。工程目录里同时保留 <code>lyrics.json</code> 和这份 QRC。</p>
+    </div>
+    <div class="card">
+      <h4><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 5v3.2l2 1.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>你要做的</h4>
+      <p>听音频，确认每个字什么时候开始、什么时候结束；顺手改掉识别错的字。机器只给初稿，最终以你的耳朵为准。</p>
+    </div>
+  </div>
+
+  <figure class="fig-scroll">
+    <svg class="fig-svg" viewBox="0 0 960 252" role="img" aria-label="从源视频和对比文件到交付 QRC 的流程图">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#8fb3d6"/></marker>
+        <linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4f9ff"/><stop offset="1" stop-color="#e8f1fb"/></linearGradient>
+      </defs>
+      <text x="20" y="20" class="s-title">一张图看懂流程</text>
+
+      <rect x="20" y="34" width="190" height="78" rx="9" fill="#fff" stroke="#d9dce3"/>
+      <rect x="34" y="48" width="24" height="18" rx="2" fill="none" stroke="#185fa5" stroke-width="1.4"/>
+      <path d="M38 53h16M38 58h16M38 63h10" stroke="#185fa5" stroke-width="1.1"/>
+      <text x="68" y="62" class="s-title">源视频</text>
+      <text x="68" y="80" class="s-sub">片段 mp4，建议 4 音轨</text>
+      <text x="34" y="100" class="s-note">原音 / 伴奏 / 人声 / 左伴右唱</text>
+
+      <rect x="20" y="144" width="190" height="78" rx="9" fill="#fff" stroke="#d9dce3"/>
+      <path d="M34 158h20v25H34z" fill="none" stroke="#185fa5" stroke-width="1.3"/>
+      <path d="M39 164h10M39 169h10M39 174h7" stroke="#185fa5" stroke-width="1.1"/>
+      <text x="62" y="172" class="s-title">对比文件</text>
+      <text x="62" y="190" class="s-sub">*_ocr.txt</text>
+      <text x="34" y="210" class="s-note">[字幕] 分句 + [语音] 逐字时间</text>
+
+      <path d="M210 73h28v48h22" fill="none" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
+      <path d="M210 183h28v-42h22" fill="none" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
+
+      <rect x="270" y="64" width="168" height="116" rx="9" fill="url(#bg1)" stroke="#b9cfe6"/>
+      <text x="286" y="88" class="s-title">导入 + 预处理</text>
+      <text x="286" y="108" class="s-sub">自动完成</text>
+      <text x="286" y="126" class="s-note">OCR 分句做锚点</text>
+      <text x="286" y="142" class="s-note">ASR token 逐字落位</text>
+      <text x="286" y="158" class="s-note">一键匹配同字数替换</text>
+
+      <rect x="500" y="64" width="168" height="116" rx="9" fill="#fff" stroke="#d9dce3"/>
+      <text x="516" y="88" class="s-title">人工校对</text>
+      <text x="516" y="108" class="s-sub">你来听、你来定</text>
+      <text x="516" y="126" class="s-note">拖边界 / I O / 微调</text>
+      <text x="516" y="142" class="s-note">改错字 / 增删字</text>
+      <text x="516" y="158" class="s-note">保存即校验</text>
+
+      <rect x="730" y="64" width="210" height="116" rx="9" fill="#fff" stroke="#d9dce3"/>
+      <text x="746" y="88" class="s-title">交付 QRC</text>
+      <text x="746" y="108" class="s-sub">交给流水线</text>
+      <text x="746" y="128" class="s-mono" font-size="10.5">&lt;base&gt;_&lt;首字ms&gt;_qrc.txt</text>
+      <text x="746" y="146" class="s-note">壳 + 逐字时间</text>
+      <text x="746" y="162" class="s-note">无语音占位行自动过滤</text>
+
+      <path d="M438 122h52" fill="none" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
+      <path d="M668 122h52" fill="none" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
+
+      <rect x="270" y="188" width="168" height="20" rx="10" fill="#e8f1fb"/>
+      <text x="354" y="202" class="s-note" text-anchor="middle" fill="#185fa5">机器初稿 · 秒级</text>
+      <rect x="500" y="188" width="168" height="20" rx="10" fill="#fdecea"/>
+      <text x="584" y="202" class="s-note" text-anchor="middle" fill="#e24b4a">人工确认 · 逐字</text>
+      <rect x="730" y="188" width="210" height="20" rx="10" fill="#eef7e6"/>
+      <text x="835" y="202" class="s-note" text-anchor="middle" fill="#3b6d11">可上线 · 可评分</text>
+
+      <text x="20" y="240" class="s-note">记住一句话：机器给初稿，时间由你定。点击波形只移动播放头，不会偷偷改时间。</text>
+    </svg>
+    <figcaption><b>图 1</b>　整体流程：两个输入，一步自动预处理，一步人工校对，一个 QRC 产物。</figcaption>
+  </figure>
+
+  <h3>你需要准备什么</h3>
+  <div class="two-col">
+    <div class="card">
+      <h4>必需</h4>
+      <p>· Windows 10 / 11 电脑<br>
+         · 完整解压的歌词校对台文件夹<br>
+         · 一个片段视频（.mp4 / .mkv / .mov / .webm / .m4v / .ts）<br>
+         · 一份 UTF-8 的 <code>*_ocr.txt</code> 对比文件</p>
+    </div>
+    <div class="card">
+      <h4>不需要</h4>
+      <p>· 不需要安装 Python<br>
+         · 不需要安装 ffmpeg<br>
+         · 不需要联网<br>
+         · 不需要把视频上传到浏览器（工具按本机路径读取并复制到工程目录）</p>
+    </div>
+  </div>
+  <p class="small muted">视频最好是流水线产出的片段：1 条视频 + 4 条音轨（原音 / 伴奏 / 人声 / 左伴右唱）。只有一条音轨也能用，在界面左上角把音轨换成“原音”即可。</p>
+</section>
+
+<!-- ============================================================ 02 -->
+<section id="start">
+  <h2><span class="num">02</span>启动工具</h2>
+  <p>整个工具是绿色便携的：解压、双击、浏览器打开，不需要安装。</p>
+
+  <div class="steps">
+    <div class="step">
+      <h4>把压缩包完整解压</h4>
+      <p>解压到一个普通文件夹，不要在压缩软件的预览窗口里直接双击 <code>run.bat</code>。</p>
+      <p class="sub">解压后至少应看到：<code>run.bat</code>、<code>launch.py</code>、<code>app\</code>、<code>workenv\</code>、<code>ffmpeg\</code>、<code>data\</code>。</p>
+    </div>
+    <div class="step">
+      <h4>双击 <code>run.bat</code></h4>
+      <p>会弹出一个黑色命令行窗口，大约 1–2 秒后自动打开浏览器。黑窗口就是服务本身，<b>使用期间不能关</b>；关掉网页不等于关服务。</p>
+    </div>
+    <div class="step">
+      <h4>看到启动页就成功了</h4>
+      <p>浏览器地址通常是 <code>http://127.0.0.1:5002/</code>。如果 5002 被占用，工具会自动尝试 5003–5011，以黑窗口里打印的地址为准。</p>
+    </div>
+  </div>
+
+  <div class="tree"><b>歌词校对台\</b>
+├─ run.bat              <i>双击这个启动</i>
+├─ launch.py            <i>选端口 / 开浏览器 / 起服务</i>
+├─ app\                 <i>程序本体（不用动）</i>
+├─ workenv\             <i>自带 Python 运行时（不能少）</i>
+├─ ffmpeg\              <i>自带 ffmpeg.exe（不能少）</i>
+└─ data\                <i>工程素材，一个子文件夹一个项目</i>
+   └─ 穆桂英挂帅\
+      ├─ video.mp4
+      ├─ lyrics_ocr.txt
+      ├─ lyrics.json
+      └─ 穆桂英挂帅_14520_qrc.txt</div>
+
+  <div class="callout danger"><b>黑窗口一闪就没了？</b>　几乎都是压缩包没解压完整（最常见是少了 <code>workenv</code> 文件夹）。重新完整解压一次，不要在压缩包里直接运行。</div>
+  <div class="callout"><b>用完怎么关？</b>　先关浏览器页面，再关黑色命令行窗口。文件都已保存到工程目录，不会因为关窗口丢失。</div>
+</section>
+
+<!-- ============================================================ 03 -->
+<section id="import">
+  <h2><span class="num">03</span>导入素材</h2>
+  <p>启动页只有三行输入框。路径可以直接粘贴，不用点“浏览”。</p>
+
+  <figure class="fig-scroll">
+    <div class="mock mock-start" id="startMock">
+      <div class="sc-card">
+        <div class="sc-h1">歌词校对台</div>
+        <div class="sc-row" data-region="1">
+          <span class="sc-lbl">视频文件</span>
+          <div class="sc-input focus">D:\素材\穆桂英挂帅\ep01.mp4</div>
+        </div>
+        <div class="sc-row" data-region="2">
+          <span class="sc-lbl">歌词文件</span>
+          <div class="sc-input">D:\素材\穆桂英挂帅\ep01_ocr.txt</div>
+        </div>
+        <div class="sc-row" data-region="3">
+          <span class="sc-lbl">项目名</span>
+          <div class="sc-input"><span class="ph">留空则用视频文件名</span></div>
+        </div>
+        <div class="sc-actions" data-region="4"><span class="sc-btn">导入</span></div>
+        <div class="sc-status">预处理完成：12 条字幕 / 96 个语音 token / 8 处替换</div>
+        <div class="sc-existing">
+          <div class="sc-existing-head">已有项目（放在工具的 data 目录下）</div>
+          <div class="sc-item-row"><div class="sc-item" data-region="5">穆桂英挂帅 · 01:32</div><span class="sc-del" data-region="6">删除</span></div>
+          <div class="sc-item-row"><div class="sc-item" data-region="5">三家店 · 00:48</div><span class="sc-del" data-region="6">删除</span></div>
+        </div>
+      </div>
+      <button class="pin" style="left:74.5%;top:88px" data-pin="1" aria-label="视频路径">1</button>
+      <button class="pin" style="left:74.5%;top:126px" data-pin="2" aria-label="歌词路径">2</button>
+      <button class="pin" style="left:74.5%;top:164px" data-pin="3" aria-label="项目名">3</button>
+      <button class="pin" style="left:57%;top:198px" data-pin="4" aria-label="导入按钮">4</button>
+      <button class="pin" style="left:74.5%;top:318px" data-pin="5" aria-label="已有项目">5</button>
+      <button class="pin" style="left:74.5%;top:354px" data-pin="6" aria-label="删除项目">6</button>
+    </div>
+    <figcaption><b>图 2</b>　启动页：三行路径 + 导入按钮 + 已有项目列表。鼠标移到编号上，右侧对应区域会亮起。</figcaption>
+  </figure>
+
+  <div class="legend">
+    <button class="legend-item" data-pin="1" data-fig="startMock"><span class="n">1</span><span><b>视频文件</b><small>粘贴完整本机路径</small></span></button>
+    <button class="legend-item" data-pin="2" data-fig="startMock"><span class="n">2</span><span><b>歌词文件</b><small>自动带出同名 _ocr.txt</small></span></button>
+    <button class="legend-item" data-pin="3" data-fig="startMock"><span class="n">3</span><span><b>项目名</b><small>可留空，默认视频文件名</small></span></button>
+    <button class="legend-item" data-pin="4" data-fig="startMock"><span class="n">4</span><span><b>导入</b><small>按路径复制素材并预处理</small></span></button>
+    <button class="legend-item" data-pin="5" data-fig="startMock"><span class="n">5</span><span><b>已有项目</b><small>点一下直接进入继续改</small></span></button>
+    <button class="legend-item" data-pin="6" data-fig="startMock"><span class="n">6</span><span><b>删除</b><small>二次确认，删了不能恢复</small></span></button>
+  </div>
+
+  <h3>三行怎么填</h3>
+  <div class="steps">
+    <div class="step">
+      <h4>视频文件</h4>
+      <p>在资源管理器里选中视频，<kbd>Shift</kbd> + 右键 →「复制文件地址」，回到启动页粘贴。带首尾引号也没关系，工具会自动去掉。</p>
+      <p class="sub">支持 <code>.mp4</code> <code>.mkv</code> <code>.mov</code> <code>.webm</code> <code>.m4v</code> <code>.ts</code>。大视频导入时要复制到工程目录，请等进度提示结束。</p>
+    </div>
+    <div class="step">
+      <h4>歌词文件</h4>
+      <p>输入视频路径后自动带出：去掉视频最后一个后缀，拼 <code>_ocr.txt</code>。例如 <code>ep01.mp4</code> → <code>ep01_ocr.txt</code>，<code>ep01_v2.mkv</code> → <code>ep01_v2_ocr.txt</code>。</p>
+      <p class="sub">文件不在同目录、或名字不按这个规则，直接手动改这一行。必须是 <code>[字幕]</code> + <code>[语音]</code> 对比文件；旧 QRC 初稿或纯文本会被拒绝。</p>
+    </div>
+    <div class="step">
+      <h4>项目名（可留空）</h4>
+      <p>留空就用视频文件名。同名项目会自动加 <code>_2</code>、<code>_3</code>，不会覆盖旧工程。</p>
+    </div>
+    <div class="step">
+      <h4>点「导入」</h4>
+      <p>工具会复制视频、读取歌词、自动跑预处理，然后直接进入校对界面。成功时页面下方会闪现一行统计：多少条字幕、多少个语音 token、多少处同字数替换。</p>
+    </div>
+  </div>
+
+  <p class="small muted">如果文件里只有 <code>[字幕]</code> 没有 <code>[语音]</code>，也能导入，但所有行都会变成无语音占位（<code>？</code>），没法真正对轴；正常请让上游提供带 <code>[语音]</code> 的对比文件。</p>
+  <div class="callout warn"><b>歌词文件必须是 UTF-8。</b>　如果提示“歌词文件不是 UTF-8 编码”，用记事本另存为 UTF-8，或回到上游重新导出。工具原样保存你的歌词文件，不会改它。</div>
+
+  <h3>已有项目与删除</h3>
+  <p>导入过的项目会出现在启动页下方。点项目名直接进入，进度还在；点右侧「删除」会弹窗确认，确认后连同该项目的视频、歌词、QRC 一起删掉，<b>不进回收站，不能恢复</b>。</p>
+  <p>也可以手动把视频和 <code>lyrics_ocr.txt</code> 放进 <code>data\&lt;项目名&gt;\</code>，刷新页面即可出现在列表里。没有 <code>lyrics_ocr.txt</code> 的旧工程不会显示。</p>
+  <p>改到一半想换项目：点左上角「返回」回启动页。切换前会自动保存；保存失败会留在当前工程并提示，不会带着坏文本离开。</p>
+
+  <div class="callout"><b>导入后工程目录里有什么？</b>　<code>video.mp4</code>（或原扩展名）、<code>lyrics_ocr.txt</code>（原始对比文件，永不修改）、<code>lyrics.json</code>（当前进度）、<code>&lt;base&gt;_&lt;首字ms&gt;_qrc.txt</code>（交付物）、<code>.cache\</code>（抽轨与预览缓存）。</div>
+</section>
+
+<!-- ============================================================ 04 -->
+<section id="interface">
+  <h2><span class="num">04</span>认识主界面</h2>
+  <p>主界面从上到下分三块：<b>顶栏</b>、<b>舞台区</b>（视频 + 文本编辑器）、<b>波形行</b>（左侧歌词行列表 + 右侧波形、字块条、播放条）。第一次用，先把下面 9 个位置对上号。</p>
+
+  <figure class="fig-scroll">
+    <div class="mock" id="uiMock">
+      <div class="mock-topbar" data-region="1">
+        <span class="mock-btn">返回</span>
+        <span class="mock-title">穆桂英挂帅 · 第 1 段</span>
+        <span class="mock-btn primary"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7m0 0 3-3m-3 3-3-3M3.5 12.5h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>导出歌词</span>
+      </div>
+
+      <div class="mock-stage">
+        <div class="mock-video" data-region="2">
+          <span class="play"><svg viewBox="0 0 12 12"><path d="M3 1.5v9l7-4.5z"/></svg></span>
+          <span>视频小窗</span>
+          <small>静音，跟随音频播放</small>
+        </div>
+        <div class="mock-editor" data-region="3">
+          <div class="mock-editor-head">
+            <span class="mock-pill warn">有修改</span>
+            <span class="mock-pill bad">第 3 块 · 字块重叠</span>
+            <span class="mock-save-btn">保存修改</span>
+          </div>
+          <div class="mock-text">
+            <div class="mock-line hl"><span class="g">1</span><span class="c">[字幕] [13800,10200]家住后山十里村</span></div>
+            <div class="mock-line hl"><span class="g"></span><span class="c">[语音] [14520,8780]小(14520,200)姐(14720,440)好(17080,640)在(17720,1999)十(19720,639)里(20360,1879)船(22440,860)</span></div>
+            <div class="mock-line"><span class="g"></span><span class="c"></span></div>
+            <div class="mock-line"><span class="g">2</span><span class="c">[字幕] [25800,4200]穆柯大寨上</span></div>
+            <div class="mock-line"><span class="g"></span><span class="c">[语音] [25920,3420]穆(25920,39)柯(25960,1079)大(27040,439)寨(27480,599)上(28080,1260)</span></div>
+            <div class="mock-line"><span class="g"></span><span class="c"></span></div>
+            <div class="mock-line bad"><span class="g">3</span><span class="c">[字幕] [30100,2600]辕门外三声炮</span></div>
+            <div class="mock-line"><span class="g"></span><span class="c">[语音] [30220,2400]辕(30220,300)门(30520,400)外(30920,300)三(31220,300)声(31520,800)炮(31820,700)</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mock-wave-row">
+        <div class="mock-lines" data-region="4">
+          <div class="mock-lines-head"><span>歌词行</span><span>3 行</span></div>
+          <div class="mock-line-item"><span class="no">1</span><span class="tx">小姐好在十里船</span><span class="du">8.78s</span></div>
+          <div class="mock-line-item active"><span class="no">2</span><span class="tx">穆柯大寨上</span><span class="du">3.42s</span></div>
+          <div class="mock-line-item"><span class="no">3</span><span class="tx">辕门外三声炮</span><span class="du">2.40s</span></div>
+        </div>
+
+        <div class="mock-wave-col">
+          <div class="mock-wave" data-region="6">
+            <svg viewBox="0 0 900 172" preserveAspectRatio="none" data-wave="23" data-w="900" data-h="172" aria-hidden="true">
+              <defs><clipPath id="clipUi" clipPathUnits="userSpaceOnUse"><rect x="0" y="20" width="900" height="152"/></clipPath></defs>
+              <rect x="0" y="0" width="900" height="18" fill="#fafbfc"/>
+              <g stroke="#eef0f4" stroke-width="1"><path d="M0 18h900M0 60h900M0 102h900M0 144h900"/><path d="M150 0v172M300 0v172M450 0v172M600 0v172M750 0v172"/></g>
+              <text x="6" y="12" font-size="8" fill="#86909c">0:00</text>
+              <text x="140" y="12" font-size="8" fill="#86909c">0:05</text>
+              <text x="290" y="12" font-size="8" fill="#86909c">0:10</text>
+              <text x="440" y="12" font-size="8" fill="#86909c">0:15</text>
+              <text x="590" y="12" font-size="8" fill="#86909c">0:20</text>
+              <text x="740" y="12" font-size="8" fill="#86909c">0:25</text>
+              <rect x="300" y="0" width="260" height="172" fill="rgba(24,95,165,.10)"/>
+              <rect x="405" y="0" width="55" height="172" fill="rgba(226,75,74,.12)"/>
+              <path class="wave" clip-path="url(#clipUi)" fill="#3d4553" opacity=".62" d=""/>
+              <line x1="405" y1="0" x2="405" y2="172" stroke="#e24b4a" stroke-width="1" stroke-dasharray="3 3" opacity=".55"/>
+              <line x1="470" y1="0" x2="470" y2="172" stroke="#185fa5" stroke-width="1.4"/>
+              <path d="M463 0h14l-7 8z" fill="#185fa5"/>
+            </svg>
+            <div class="mock-tools" data-region="5">
+              <span class="mock-tool sel">人声 ▾</span>
+              <span class="mock-tool">整曲波形</span>
+              <span class="mock-tool">本行波形</span>
+              <span class="mock-tool">前添字</span>
+              <span class="mock-tool">后添字</span>
+              <span class="mock-tool">删字</span>
+              <span class="mock-tool save">保存</span>
+            </div>
+          </div>
+          <div class="mock-scroll" data-region="7"><span></span></div>
+          <div class="mock-wordbar" data-region="8">
+            <div class="wb-title">第 2/3 行 · 5 字 · 3.42s</div>
+            <div class="wb-band">
+              <span class="wb-other" style="left:1%;width:20%">小姐好</span>
+              <span class="wb-other" style="left:72%;width:22%">辕门外</span>
+              <span class="wb-block" style="left:24%;width:7%">穆</span>
+              <span class="wb-block" style="left:31.5%;width:15%">柯</span>
+              <span class="wb-block cur" style="left:47%;width:6%">大</span>
+              <span class="wb-block" style="left:53.5%;width:8%">寨</span>
+              <span class="wb-block" style="left:62%;width:9%">上</span>
+              <span class="wb-playhead" style="left:47.5%"></span>
+            </div>
+          </div>
+          <div class="mock-player" data-region="9">
+            <span class="pb">播放</span>
+            <span class="time">00:12.4 / 00:36.0</span>
+            <span class="speed">倍速 <span class="box">0.5 ▾</span></span>
+            <span class="chip">循环 00:12.0–00:15.0</span>
+            <span class="ghost">清除选区</span>
+          </div>
+        </div>
+      </div>
+
+      <button class="pin" style="left:6%;top:15px" data-pin="1" aria-label="顶栏">1</button>
+      <button class="pin" style="left:7%;top:78px" data-pin="2" aria-label="视频小窗">2</button>
+      <button class="pin" style="left:45%;top:64px" data-pin="3" aria-label="文本编辑器">3</button>
+      <button class="pin" style="left:0.6%;top:310px" data-pin="4" aria-label="歌词行列表">4</button>
+      <button class="pin" style="left:15.9%;top:268px" data-pin="5" aria-label="波形工具条">5</button>
+      <button class="pin" style="right:1px;top:300px" data-pin="6" aria-label="波形">6</button>
+      <button class="pin" style="right:1px;top:422px" data-pin="7" aria-label="滚动条">7</button>
+      <button class="pin" style="right:1px;top:456px" data-pin="8" aria-label="字块条">8</button>
+      <button class="pin" style="right:1px;top:505px" data-pin="9" aria-label="播放条">9</button>
+    </div>
+    <figcaption><b>图 3</b>　主界面鸟瞰。编号可以悬停；下面有逐项说明。</figcaption>
+  </figure>
+
+  <div class="legend">
+    <button class="legend-item" data-pin="1" data-fig="uiMock"><span class="n">1</span><span><b>顶栏</b><small>返回 / 项目名 / 导出歌词</small></span></button>
+    <button class="legend-item" data-pin="2" data-fig="uiMock"><span class="n">2</span><span><b>视频小窗</b><small>静音，跟着音频走</small></span></button>
+    <button class="legend-item" data-pin="3" data-fig="uiMock"><span class="n">3</span><span><b>文本编辑器</b><small>[字幕] + [语音] 单文本框</small></span></button>
+    <button class="legend-item" data-pin="4" data-fig="uiMock"><span class="n">4</span><span><b>歌词行列表</b><small>当前行蓝色，点行跳转</small></span></button>
+    <button class="legend-item" data-pin="5" data-fig="uiMock"><span class="n">5</span><span><b>波形工具条</b><small>音轨 / 缩放 / 添删字 / 保存</small></span></button>
+    <button class="legend-item" data-pin="6" data-fig="uiMock"><span class="n">6</span><span><b>波形</b><small>点一下只移动播放头</small></span></button>
+    <button class="legend-item" data-pin="7" data-fig="uiMock"><span class="n">7</span><span><b>横向滚动条</b><small>拖滑块或点轨道平移</small></span></button>
+    <button class="legend-item" data-pin="8" data-fig="uiMock"><span class="n">8</span><span><b>字块条</b><small>块宽 = 这个字唱多久</small></span></button>
+    <button class="legend-item" data-pin="9" data-fig="uiMock"><span class="n">9</span><span><b>播放条</b><small>播放 / 时间 / 倍速 / 循环</small></span></button>
+  </div>
+
+  <h3>颜色与线型的意思</h3>
+  <div class="swatches">
+    <span><i class="sw" style="background:#185fa5"></i>蓝色竖线：播放头</span>
+    <span><i class="sw" style="background:#e24b4a"></i>红色框 / 红字：当前选中的字</span>
+    <span><i class="sw" style="background:rgba(226,75,74,.16);border:1px solid #e8b4b3"></i>红色浅带：当前字的时间范围</span>
+    <span><i class="sw" style="background:rgba(24,95,165,.14);border:1px solid #c9dcf0"></i>蓝色浅带：当前行的时间范围</span>
+    <span><i class="sw" style="background:#dfe3ea"></i>灰色块：其它行的字</span>
+    <span><i class="sw" style="background:rgba(24,95,165,.14);border:1px solid #8fb3d6"></i>蓝色选区：循环播放区间</span>
+  </div>
+  <p class="small muted">字块条和波形共用同一根时间轴：波形缩放、平移时，字块会跟着动；一个字块正好落在它那段波形下面。</p>
+</section>
+
+<!-- ============================================================ 05 -->
+<section id="first-align">
+  <h2><span class="num">05</span>第一次对轴：5 步</h2>
+  <p>对轴 = 给每个字定“什么时候开始、什么时候结束”。照下面 5 步做一遍，就掌握了 80% 的日常操作。</p>
+
+  <div class="steps">
+    <div class="step">
+      <h4>点字块，选中一个字</h4>
+      <p>在下方彩色字块条上点一个字，它会出现红色边框，表示“当前字”。再点同一个字，或按 <kbd>Esc</kbd>，取消选中。</p>
+      <p class="sub">不选字也能播放、缩放、切换音轨；但改时间必须先选中字。</p>
+    </div>
+    <div class="step">
+      <h4>听：空格播放 / 暂停</h4>
+      <p>按 <kbd>Space</kbd> 从头或从播放头开始播；按 <kbd>S</kbd> 只播当前行。默认 0.5 倍速，方便听清字头字尾。</p>
+      <p class="sub">播放条右侧可改 1.0 / 0.7 / 0.5 / 0.3 / 0.2 倍速。编辑（拖边界、改字等）会自动暂停。</p>
+    </div>
+    <div class="step">
+      <h4>定起点：播放头到字头，按 I</h4>
+      <p>在波形上点一下把蓝色播放头移到这个字开始唱的位置，按 <kbd>I</kbd>，这个字的起点就贴到播放头。也可以直接拖字的左边界。</p>
+    </div>
+    <div class="step">
+      <h4>定终点：播放头到字尾，按 O</h4>
+      <p>把播放头移到这个字唱完的位置，按 <kbd>O</kbd>。也可以拖右边界。想微调，用 <kbd>[</kbd> <kbd>]</kbd> 改字头、<kbd>;</kbd> <kbd>'</kbd> 改字尾，每次 10ms（加 <kbd>Shift</kbd> 是 50ms）。</p>
+    </div>
+    <div class="step">
+      <h4>保存：Ctrl+S</h4>
+      <p>按 <kbd>Ctrl</kbd> + <kbd>S</kbd>，或点工具条右侧「保存」。编辑器头部角标变成“已保存”就落盘了：工程目录里的 <code>lyrics.json</code> 和交付 QRC 会一起更新。</p>
+    </div>
+  </div>
+
+  <div class="callout danger"><b>重要：点击波形只移动播放头，永远不改字的时间。</b>　这是故意设计的，防止手滑。改时间只有三种入口：拖选中字的边界、按 <kbd>I</kbd> / <kbd>O</kbd>、按 <kbd>[</kbd> <kbd>]</kbd> <kbd>;</kbd> <kbd>'</kbd> 微调。</div>
+  <div class="callout"><b>高级拖拽：</b>拖边界时按住 <kbd>Shift</kbd> 会吸附到相邻字的边界；按住 <kbd>Alt</kbd> 拖动是整行平移。刚开始可以不用，先把基本操作练熟。</div>
+
+  <figure class="fig-scroll">
+    <svg class="fig-svg" viewBox="0 0 960 300" role="img" aria-label="选字、拖边界、I/O 定起止的三种操作">
+      <text x="20" y="20" class="s-title">三种最常用的操作</text>
+
+      <!-- panel 1 -->
+      <rect x="20" y="34" width="290" height="238" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="38" y="58" class="s-title">① 点字块 = 选中</text>
+      <text x="38" y="76" class="s-note">红色边框 = 当前字；再点一次 / Esc 取消</text>
+      <rect x="40" y="104" width="46" height="36" rx="4" fill="#fff" stroke="#d9dce3"/>
+      <text x="63" y="127" text-anchor="middle" class="s-mono">小</text>
+      <rect x="88" y="104" width="58" height="36" rx="4" fill="#fff" stroke="#d9dce3"/>
+      <text x="117" y="127" text-anchor="middle" class="s-mono">姐</text>
+      <rect x="148" y="104" width="56" height="36" rx="4" fill="#fdecea" stroke="#e24b4a" stroke-width="2"/>
+      <text x="176" y="127" text-anchor="middle" class="s-mono" fill="#e24b4a" font-weight="700">好</text>
+      <rect x="206" y="104" width="50" height="36" rx="4" fill="#fff" stroke="#d9dce3"/>
+      <text x="231" y="127" text-anchor="middle" class="s-mono">在</text>
+      <rect x="258" y="104" width="34" height="36" rx="4" fill="#fff" stroke="#d9dce3"/>
+      <text x="275" y="127" text-anchor="middle" class="s-mono">十</text>
+      <text x="38" y="206" class="s-note">块的宽度 = 这个字唱多久</text>
+      <text x="38" y="224" class="s-note">白色 = 当前行，灰色 = 其它行</text>
+      <text x="38" y="242" class="s-note">点空白处不会取消选中</text>
+
+      <!-- panel 2 -->
+      <rect x="335" y="34" width="290" height="238" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="353" y="58" class="s-title">② 拖边界 = 改起止</text>
+      <text x="353" y="76" class="s-note">只有选中字的左右边界能拖</text>
+      <rect x="353" y="104" width="250" height="44" rx="4" fill="#fff" stroke="#d9dce3"/>
+      <rect x="353" y="104" width="78" height="44" rx="4" fill="#fdecea" stroke="#e24b4a" stroke-width="2"/>
+      <text x="392" y="131" text-anchor="middle" class="s-mono" fill="#e24b4a" font-weight="700">好</text>
+      <line x1="353" y1="96" x2="353" y2="156" stroke="#e24b4a" stroke-width="1.5"/>
+      <line x1="431" y1="96" x2="431" y2="156" stroke="#e24b4a" stroke-width="1.5"/>
+      <path d="M344 96l-8 8 8 8M440 96l8 8-8 8" fill="none" stroke="#e24b4a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M317 126h-22" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
+      <path d="M467 126h22" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
+      <text x="353" y="184" class="s-note">拖动超过 3px 才生效，单击只移播放头</text>
+      <text x="353" y="204" class="s-note">不会压到相邻字：最多贴到邻字边缘</text>
+      <text x="353" y="224" class="s-note">拖过头时两端光标自动交换</text>
+      <text x="353" y="242" class="s-note">永远保证 start ≤ end</text>
+
+      <!-- panel 3 -->
+      <rect x="650" y="34" width="290" height="238" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="668" y="58" class="s-title">③ I / O = 贴到播放头</text>
+      <text x="668" y="76" class="s-note">先在波形上点一下，移动播放头</text>
+      <rect x="668" y="104" width="254" height="34" rx="3" fill="#eef0f4"/>
+      <rect x="700" y="104" width="52" height="34" fill="#fdecea" stroke="#e24b4a"/>
+      <text x="726" y="126" text-anchor="middle" class="s-mono" fill="#e24b4a" font-weight="700">好</text>
+      <line x1="700" y1="96" x2="700" y2="148" stroke="#185fa5" stroke-width="1.6"/>
+      <path d="M694 96h12l-6 7z" fill="#185fa5"/>
+      <text x="700" y="162" text-anchor="middle" class="s-note">播放头在字头 → 按 I</text>
+      <rect x="668" y="184" width="254" height="34" rx="3" fill="#eef0f4"/>
+      <rect x="700" y="184" width="52" height="34" fill="#fdecea" stroke="#e24b4a"/>
+      <text x="726" y="206" text-anchor="middle" class="s-mono" fill="#e24b4a" font-weight="700">好</text>
+      <line x1="752" y1="176" x2="752" y2="228" stroke="#185fa5" stroke-width="1.6"/>
+      <path d="M746 176h12l-6 7z" fill="#185fa5"/>
+      <text x="752" y="242" text-anchor="middle" class="s-note">播放头在字尾 → 按 O</text>
+    </svg>
+    <figcaption><b>图 4</b>　选字、拖边界、用播放头定起止。三种操作各管一件事。</figcaption>
+  </figure>
+
+  <h3>拖过头会怎样</h3>
+  <figure class="fig-scroll" id="fig5">
+    <svg class="fig-svg" viewBox="0 0 960 280" role="img" aria-label="边界贴合与光标交换规则">
+      <text x="20" y="20" class="s-title">两条保护规则（对所有改时间的入口都生效）</text>
+
+      <!-- 左：不能压到邻字 -->
+      <rect x="20" y="34" width="440" height="232" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="38" y="58" class="s-title">① 不会压到相邻字</text>
+      <text x="38" y="76" class="s-note">拖 end 最多贴到“后字 start − 1ms”</text>
+
+      <rect x="40" y="104" width="86" height="40" rx="4" fill="#fff" stroke="#d9dce3"/>
+      <text x="83" y="129" text-anchor="middle" class="s-mono">前字</text>
+
+      <rect x="136" y="104" width="124" height="40" rx="4" fill="#fdecea" stroke="#e24b4a" stroke-width="2"/>
+      <text x="198" y="129" text-anchor="middle" class="s-mono" fill="#e24b4a" font-weight="700">当前字</text>
+
+      <!-- 可填满的空隙 -->
+      <rect x="260" y="104" width="88" height="40" fill="#fdecea" opacity=".35"/>
+      <line x1="260" y1="96" x2="260" y2="152" stroke="#e24b4a" stroke-width="2"/>
+      <text x="260" y="90" text-anchor="middle" class="s-note" fill="#e24b4a">end</text>
+      <line x1="348" y1="96" x2="348" y2="152" stroke="#e24b4a" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <text x="348" y="90" text-anchor="middle" class="s-note" fill="#e24b4a">极限</text>
+
+      <rect x="348" y="104" width="94" height="40" rx="4" fill="#fff" stroke="#d9dce3"/>
+      <text x="395" y="129" text-anchor="middle" class="s-mono">后字</text>
+
+      <path d="M266 158h76" stroke="#e24b4a" stroke-width="1.5" marker-end="url(#ar)"/>
+      <text x="304" y="176" text-anchor="middle" class="s-note" fill="#e24b4a">最远到这里，不会压过去</text>
+      <text x="38" y="202" class="s-note">浅红区域 = 可以填满的空隙</text>
+      <text x="38" y="222" class="s-note">红色虚线 = 拖动尽头（后字 start − 1ms）</text>
+
+      <!-- 右：拖过自己的另一端 -->
+      <rect x="500" y="34" width="440" height="232" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="518" y="58" class="s-title">② start 拖过 end：交换身份</text>
+      <text x="518" y="76" class="s-note">被拖的光标继续拖，区间不会变成负数</text>
+
+      <!-- 拖动前 -->
+      <text x="530" y="88" text-anchor="middle" class="s-note">start</text>
+      <text x="710" y="88" text-anchor="middle" class="s-note">end</text>
+      <rect x="530" y="100" width="180" height="34" rx="4" fill="#fdecea" stroke="#e24b4a" stroke-width="2"/>
+      <line x1="530" y1="92" x2="530" y2="142" stroke="#e24b4a" stroke-width="2"/>
+      <line x1="710" y1="92" x2="710" y2="142" stroke="#e24b4a" stroke-width="2"/>
+      <text x="620" y="122" text-anchor="middle" class="s-note" fill="#e24b4a">原区间</text>
+
+      <path d="M535 152h272" stroke="#185fa5" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+      <text x="675" y="170" text-anchor="middle" class="s-note" fill="#185fa5">把 start 一直往右拖</text>
+
+      <!-- 拖动后 -->
+      <rect x="530" y="190" width="180" height="34" rx="4" fill="none" stroke="#d9dce3" stroke-dasharray="4 3"/>
+      <text x="620" y="212" text-anchor="middle" class="s-note">原区间（让位）</text>
+      <rect x="710" y="190" width="110" height="34" rx="4" fill="#fdecea" stroke="#e24b4a" stroke-width="2"/>
+      <line x1="710" y1="182" x2="710" y2="234" stroke="#e24b4a" stroke-width="2"/>
+      <line x1="820" y1="182" x2="820" y2="234" stroke="#e24b4a" stroke-width="2"/>
+      <text x="765" y="212" text-anchor="middle" class="s-note" fill="#e24b4a">新的区间</text>
+
+      <text x="710" y="250" text-anchor="middle" class="s-note">旧 end = 新 start</text>
+      <text x="820" y="250" text-anchor="middle" class="s-note" fill="#185fa5">拖动点 = 新 end</text>
+      <text x="518" y="262" class="s-note">区间仍然 start ≤ end</text>
+    </svg>
+    <figcaption><b>图 5</b>　左：空隙可以填满，但会停在后字起点前 1ms；右：start 拖过 end 后两根光标交换，旧 end 变成新 start。</figcaption>
+  </figure>
+
+  <h3>缩放与平移</h3>
+  <figure class="fig-scroll">
+    <svg class="fig-svg" viewBox="0 0 960 230" role="img" aria-label="全曲、本行、滚轮三种缩放方式">
+      <text x="20" y="20" class="s-title">看远处用全曲，抠细节用本行</text>
+
+      <rect x="20" y="34" width="290" height="176" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="38" y="58" class="s-title">整曲波形</text>
+      <text x="38" y="76" class="s-note">F / 双击波形 / 工具条按钮</text>
+      <rect x="40" y="96" width="250" height="50" fill="#eef0f4"/>
+      <path d="M40 121h250" stroke="#b9c3d1" stroke-width="1"/>
+      <rect x="120" y="96" width="50" height="50" fill="rgba(24,95,165,.18)"/>
+      <text x="165" y="164" text-anchor="middle" class="s-note">全曲缩略，方便找位置</text>
+      <text x="40" y="188" class="s-note">再按一次也不会有副作用</text>
+
+      <rect x="335" y="34" width="290" height="176" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="353" y="58" class="s-title">本行波形</text>
+      <text x="353" y="76" class="s-note">Z / 工具条「本行波形」</text>
+      <rect x="355" y="96" width="250" height="50" fill="#eef0f4"/>
+      <path d="M355 121h250" stroke="#b9c3d1" stroke-width="1"/>
+      <rect x="365" y="96" width="190" height="50" fill="rgba(24,95,165,.18)"/>
+      <text x="460" y="164" text-anchor="middle" class="s-note">当前句 ±0.3s，跳转 + 放大一步到位</text>
+      <text x="355" y="188" class="s-note">不要求先选字</text>
+
+      <rect x="650" y="34" width="290" height="176" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="668" y="58" class="s-title">滚轮缩放 / 平移</text>
+      <text x="668" y="76" class="s-note">以鼠标位置为中心；Shift+滚轮平移</text>
+      <rect x="670" y="96" width="250" height="50" fill="#eef0f4"/>
+      <path d="M670 121h250" stroke="#b9c3d1" stroke-width="1"/>
+      <line x1="795" y1="90" x2="795" y2="152" stroke="#185fa5" stroke-width="1.5"/>
+      <path d="M789 90h12l-6 7z" fill="#185fa5"/>
+      <path d="M780 78l-16 0m32 0 16 0" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
+      <text x="795" y="170" text-anchor="middle" class="s-note">向上滚放大，向下滚缩小</text>
+      <text x="670" y="192" class="s-note">缩放范围：全曲 ↔ 至少 200ms</text>
+    </svg>
+    <figcaption><b>图 6</b>　滚轮是唯一的放大/缩小入口；工具条按钮和 Z / F 负责一步到位。</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 06 -->
+<section id="playback">
+  <h2><span class="num">06</span>播放与试听</h2>
+  <p>对轴主要靠耳朵。先把播放控制练熟，效率会高很多。</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th class="k">按键 / 控件</th><th>作用</th><th>什么时候用</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><kbd>Space</kbd></td><td>播放 / 暂停</td><td>最常用；从播放头继续播</td></tr>
+        <tr><td class="k"><kbd>S</kbd></td><td>播放当前行</td><td>整行听一遍，确认句子连贯</td></tr>
+        <tr><td class="k"><kbd>Q</kbd></td><td>当前字起点前 0.5s</td><td>反复听一个字怎么起</td></tr>
+        <tr><td class="k"><kbd>W</kbd></td><td>当前字终点后 0.5s</td><td>听字尾有没有拖长/吞音</td></tr>
+        <tr><td class="k"><kbd>E</kbd></td><td>行首起 0.5s</td><td>听这一句的开头</td></tr>
+        <tr><td class="k"><kbd>D</kbd></td><td>行尾前 0.5s</td><td>听这一句的收尾</td></tr>
+        <tr><td class="k"><kbd>←</kbd> <kbd>→</kbd></td><td>播放头 ∓1 秒（加 Shift ∓5 秒）</td><td>快速找位置</td></tr>
+        <tr><td class="k">倍速下拉</td><td>1.0 / 0.7 / 0.5 / 0.3 / 0.2，默认 0.5</td><td>0.5 听字头字尾最稳；熟练后可 0.7</td></tr>
+        <tr><td class="k">空白处拖一下</td><td>选中一段并循环播放</td><td>同一句反复听，不用反复点</td></tr>
+        <tr><td class="k">「清除选区」</td><td>取消循环区间</td><td>听完恢复普通播放</td></tr>
+        <tr><td class="k">音轨下拉</td><td>原音 / 伴奏 / 人声 / 左伴右唱</td><td>默认人声；波形空白时换原音</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout"><b>为什么默认人声？</b>　人声轨去掉了伴奏，字头字尾最清楚，打轴最准。想听整体效果时再切回原音。切轨不会重置缩放、播放头和选区，只会换波形与声音。</div>
+  <div class="callout warn"><b>Q / W / E / D 需要先选中一个字。</b>　它们都围绕“当前字”工作；没选字时按了不会有反应。</div>
+  <div class="callout"><b>循环选区怎么用？</b>　在波形空白处按住左键拖出一段蓝色区域，松开后自动循环播放。播放条会出现「循环 00:12.0–00:15.0」的提示；点「清除选区」结束。</div>
+</section>
+
+<!-- ============================================================ 07 -->
+<section id="text">
+  <h2><span class="num">07</span>改文本与校验</h2>
+  <p>右侧的大文本框不是普通歌词，而是一份“带时间戳的校对文档”。它由两种行组成：<code>[字幕]</code> 和 <code>[语音]</code>。理解这两行，后面的报错就都能看懂。</p>
+
+  <figure class="fig-scroll">
+    <svg class="fig-svg" viewBox="0 0 1040 430" role="img" aria-label="歌词文本编辑器结构与各字段含义">
+      <rect x="16" y="16" width="700" height="398" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <rect x="16" y="16" width="42" height="398" rx="10" fill="#f7f8fa"/>
+      <line x1="58" y1="16" x2="58" y2="414" stroke="#e7eaf0"/>
+      <text x="37" y="42" text-anchor="middle" class="s-note">行号</text>
+
+      <rect x="58" y="58" width="658" height="84" fill="#e2eefa"/>
+      <g class="fig-target" data-region="1"><text x="40" y="92" text-anchor="middle" class="s-mono" fill="#185fa5" font-weight="700">1</text></g>
+      <text x="70" y="88" class="s-mono" font-size="10.5">[字幕] [13800,10200]家住后山十里村</text>
+      <text x="70" y="116" class="s-mono" font-size="10.5">[语音]</text>
+      <text x="112" y="116" class="s-mono" font-size="10.5">[14520,8780]</text>
+      <text x="193" y="116" class="s-mono" font-size="10.5">小(14520,200)</text>
+      <text x="277" y="116" class="s-mono" font-size="10.5">姐(14720,440)好(17080,640)在(17720,1999)十(19720,639)里(20360,1879)船(22440,860)</text>
+      <line x1="58" y1="142" x2="716" y2="142" stroke="#eef0f4"/>
+
+      <text x="40" y="188" text-anchor="middle" class="s-mono" fill="#86909c">2</text>
+      <text x="70" y="184" class="s-mono" font-size="10.5">[字幕] [25800,4200]穆柯大寨上</text>
+      <text x="70" y="212" class="s-mono" font-size="10.5">[语音] [25920,3420]穆(25920,39)柯(25960,1079)大(27040,439)寨(27480,599)上(28080,1260)</text>
+      <line x1="58" y1="238" x2="716" y2="238" stroke="#eef0f4"/>
+
+      <g class="fig-target" data-region="6">
+        <text x="40" y="282" text-anchor="middle" class="s-mono" fill="#d93025" font-weight="700">3</text>
+        <circle cx="49" cy="272" r="3" fill="#d93025"/>
+      </g>
+      <text x="70" y="280" class="s-mono" font-size="10.5">[字幕] [30100,2600]辕门外三声炮</text>
+      <text x="70" y="308" class="s-mono" font-size="10.5">[语音] [30220,2400]辕(30220,300)门(30520,400)外(30920,300)三(31220,300)声(31520,800)炮(31820,700)</text>
+      <line x1="58" y1="334" x2="716" y2="334" stroke="#eef0f4"/>
+
+      <text x="70" y="370" class="s-note">空行只是排版，不影响块号和时间</text>
+      <text x="70" y="392" class="s-note">一条 [语音] 行 = 一块 = 一行歌词 = 左列表的一项</text>
+
+      <!-- 目标高亮：与编号一一对应，不再画引导线 -->
+      <g class="fig-target" data-region="1"><rect x="27" y="77" width="22" height="21" rx="4" fill="none" stroke="#185fa5" stroke-width="1.4" opacity=".85"/></g>
+      <g class="fig-target" data-region="2"><line x1="70" y1="94" x2="262" y2="94" stroke="#185fa5" stroke-width="1.5" opacity=".65"/></g>
+      <g class="fig-target" data-region="3"><rect x="110" y="102" width="82" height="18" rx="3" fill="none" stroke="#185fa5" stroke-width="1.3"/></g>
+      <g class="fig-target" data-region="4"><rect x="192" y="102" width="84" height="18" rx="3" fill="none" stroke="#e24b4a" stroke-width="1.3"/></g>
+      <g class="fig-target" data-region="5"><rect x="58" y="146" width="658" height="9" fill="#dfe3ea" opacity=".55"/></g>
+
+      <!-- 左侧定位编号：可悬停，对应目标会发光 -->
+      <g class="fig-pin" data-region="1" tabindex="0" role="button" aria-label="块号 / 行号">
+        <circle class="pin-core" cx="37" cy="68" r="8" fill="#185fa5" stroke="#fff" stroke-width="1.5"/>
+        <text x="37" y="72" text-anchor="middle" class="s-badge">1</text>
+        <circle class="pin-hit" cx="37" cy="68" r="12"/>
+      </g>
+      <g class="fig-pin" data-region="2" tabindex="0" role="button" aria-label="[字幕] 是参考">
+        <circle class="pin-core" cx="270" cy="84" r="8" fill="#185fa5" stroke="#fff" stroke-width="1.5"/>
+        <text x="270" y="88" text-anchor="middle" class="s-badge">2</text>
+        <circle class="pin-hit" cx="270" cy="84" r="12"/>
+      </g>
+      <g class="fig-pin" data-region="3" tabindex="0" role="button" aria-label="[语音] 的括号是权威窗口">
+        <circle class="pin-core" cx="150" cy="130" r="8" fill="#185fa5" stroke="#fff" stroke-width="1.5"/>
+        <text x="150" y="134" text-anchor="middle" class="s-badge">3</text>
+        <circle class="pin-hit" cx="150" cy="130" r="12"/>
+      </g>
+      <g class="fig-pin" data-region="4" tabindex="0" role="button" aria-label="每个字 start,dur 是一个字">
+        <circle class="pin-core" cx="234" cy="130" r="8" fill="#e24b4a" stroke="#fff" stroke-width="1.5"/>
+        <text x="234" y="134" text-anchor="middle" class="s-badge">4</text>
+        <circle class="pin-hit" cx="234" cy="130" r="12"/>
+      </g>
+      <g class="fig-pin" data-region="5" tabindex="0" role="button" aria-label="空行">
+        <circle class="pin-core" cx="300" cy="151" r="8" fill="#7a8494" stroke="#fff" stroke-width="1.5"/>
+        <text x="300" y="155" text-anchor="middle" class="s-badge">5</text>
+        <circle class="pin-hit" cx="300" cy="151" r="12"/>
+      </g>
+      <g class="fig-pin" data-region="6" tabindex="0" role="button" aria-label="行号旁红点：这块有问题">
+        <circle class="pin-core" cx="36" cy="252" r="8" fill="#d93025" stroke="#fff" stroke-width="1.5"/>
+        <text x="36" y="256" text-anchor="middle" class="s-badge">6</text>
+        <circle class="pin-hit" cx="36" cy="252" r="12"/>
+      </g>
+
+      <!-- 右栏说明：圆形编号标签，颜色对应上面的高亮；悬停也会联动左侧 -->
+      <g class="fig-callout" data-region="1">
+        <circle cx="748" cy="52" r="9" fill="#185fa5"/>
+        <text x="748" y="56" text-anchor="middle" class="s-badge">1</text>
+        <text x="764" y="58" class="s-title">块号 / 行号</text>
+        <text x="764" y="76" class="s-sub">1..N，和左列表、字块条是同一个数</text>
+      </g>
+
+      <g class="fig-callout" data-region="2">
+        <circle cx="748" cy="120" r="9" fill="#185fa5"/>
+        <text x="748" y="124" text-anchor="middle" class="s-badge">2</text>
+        <text x="764" y="126" class="s-title">[字幕] 是参考</text>
+        <text x="764" y="144" class="s-sub">OCR 的句子与文本；可改，</text>
+        <text x="764" y="161" class="s-sub">但不参与校验、不参与导出</text>
+      </g>
+
+      <g class="fig-callout" data-region="3">
+        <circle cx="748" cy="184" r="9" fill="#185fa5"/>
+        <text x="748" y="188" text-anchor="middle" class="s-badge">3</text>
+        <text x="764" y="190" class="s-title">[语音] 的括号是权威窗口</text>
+        <text x="764" y="208" class="s-sub">[start,dur] = win_start / win_end，</text>
+        <text x="764" y="225" class="s-sub">L1 校验用它判断字有没有越界</text>
+      </g>
+
+      <g class="fig-callout" data-region="4">
+        <circle cx="748" cy="248" r="9" fill="#e24b4a"/>
+        <text x="748" y="252" text-anchor="middle" class="s-badge">4</text>
+        <text x="764" y="254" class="s-title">每个 字(start,dur) = 一个字</text>
+        <text x="764" y="272" class="s-sub">时间为毫秒；dur 是时长，</text>
+        <text x="764" y="289" class="s-sub">end = start + dur</text>
+      </g>
+
+      <g class="fig-callout" data-region="5">
+        <circle cx="748" cy="336" r="9" fill="#7a8494"/>
+        <text x="748" y="340" text-anchor="middle" class="s-badge">5</text>
+        <text x="764" y="342" class="s-title">空行</text>
+        <text x="764" y="360" class="s-sub">只影响阅读，不产生块</text>
+      </g>
+
+      <g class="fig-callout" data-region="6">
+        <circle cx="748" cy="396" r="9" fill="#d93025"/>
+        <text x="748" y="400" text-anchor="middle" class="s-badge">6</text>
+        <text x="764" y="402" class="s-title" fill="#d93025">行号旁红点 = 这块有问题</text>
+        <text x="764" y="420" class="s-sub">悬停行号看原因；点右上角摘要可定位</text>
+      </g>
+    </svg>
+    <figcaption><b>图 7</b>　文本编辑器的结构：行号、[字幕]、[语音]、逐字 token、空行、问题红点。编号可以悬停。</figcaption>
+  </figure>
+
+  <h3>两种行分别管什么</h3>
+  <div class="two-col">
+    <div class="card">
+      <h4><code>[字幕] [start,dur]文本</code></h4>
+      <p>来自 OCR，负责“这句话是什么、大概在哪一段”。它只做参考和展示：改它不会改字的时间，也不参与保存校验和 QRC 导出。</p>
+      <p class="small muted">一个块可以没有 [字幕]；有的话通常放在 [语音] 上一行。</p>
+    </div>
+    <div class="card">
+      <h4><code>[语音] [start,dur]字(start,dur)…</code></h4>
+      <p>来自 ASR，负责“每个字什么时候唱”。方括号里的 <code>[start,dur]</code> 是这个块的权威窗口，校验字有没有越界时以它为准；真正导出的是每个字自己的起止。</p>
+      <p class="small muted">一条 [语音] 行就是一行歌词；行首和行尾时间由首字/末字自动决定。</p>
+    </div>
+  </div>
+
+  <h3>直接改文本</h3>
+  <p>右侧文本框可以直接编辑，像改普通文本一样：改错字、改标点、增删整块。改完点「保存修改」或按 <kbd>Ctrl</kbd> + <kbd>S</kbd>，工具会走一次完整校验，全过才落盘。</p>
+  <div class="callout"><b>保存 = 提交。</b>　不是“先存着以后再说”。每次保存都会：解析文本 → 合并新旧块 → 校验行内/行间时间 → 写 <code>lyrics.json</code> 和 QRC。任何一步不过，都会拦住并保持原样。</div>
+
+  <h3>增删块与拆行</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>操作</th><th>支持</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>改字 / 改整行文本</td><td class="s-green">支持</td><td>直接改文本框；保存时按逐字文本签名做 LCS 锚定合并，尽量保留原来的 OCR/ASR 字段。</td></tr>
+        <tr><td>加一块 / 删一块</td><td class="s-green">支持</td><td>加一条 <code>[语音]</code> 行就是加一块；删掉就是删一块。新增行必须把时间写完整，工具不会自动顺延或均分。</td></tr>
+        <tr><td>拆行 / 合并行</td><td class="s-warn">暂不支持</td><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd> / <kbd>Ctrl</kbd> + <kbd>M</kbd> 只会提示。需要改句子结构时，重新生成对比文件再导入。</td></tr>
+        <tr><td>多出的旧行</td><td class="s-green">自动回收</td><td>文本里删掉的块，旧数据进本次会话的回收站；后面再加回来还能恢复字段。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout warn"><b>文本框有未保存修改时，波形区会锁定。</b>　编辑器头部显示「未提交 · 波形区已锁定」，拖边界、添删字、改字、时间微调都无效；播放、切轨、缩放、点行仍然可用。先保存，或点一下波形区触发提交检测，通过后才解锁。</div>
+
+  <h3>保存时到底检查什么</h3>
+  <figure class="fig-scroll">
+    <svg class="fig-svg" viewBox="0 0 960 330" role="img" aria-label="保存时的 L0 到 L2 校验流程">
+      <text x="20" y="20" class="s-title">保存 / 提交的四道关</text>
+
+      <rect x="20" y="42" width="132" height="64" rx="8" fill="#fff" stroke="#d9dce3"/>
+      <text x="86" y="68" text-anchor="middle" class="s-title">文本 / 波形修改</text>
+      <text x="86" y="88" text-anchor="middle" class="s-note">候选新状态</text>
+
+      <rect x="180" y="42" width="132" height="64" rx="8" fill="#e8f1fb" stroke="#b9cfe6"/>
+      <text x="246" y="68" text-anchor="middle" class="s-title">L0 语法</text>
+      <text x="246" y="88" text-anchor="middle" class="s-note">行格式 / 配对 / 标记</text>
+
+      <rect x="340" y="42" width="132" height="64" rx="8" fill="#e8f1fb" stroke="#b9cfe6"/>
+      <text x="406" y="68" text-anchor="middle" class="s-title">结构合并</text>
+      <text x="406" y="88" text-anchor="middle" class="s-note">新旧块 LCS 锚定</text>
+
+      <rect x="500" y="42" width="132" height="64" rx="8" fill="#e8f1fb" stroke="#b9cfe6"/>
+      <text x="566" y="68" text-anchor="middle" class="s-title">L1 行内</text>
+      <text x="566" y="88" text-anchor="middle" class="s-note">窗口 / 零时长 / 字交叉</text>
+
+      <rect x="660" y="42" width="132" height="64" rx="8" fill="#e8f1fb" stroke="#b9cfe6"/>
+      <text x="726" y="68" text-anchor="middle" class="s-title">L2 行间</text>
+      <text x="726" y="88" text-anchor="middle" class="s-note">相邻行不重叠 / 不倒挂</text>
+
+      <rect x="820" y="42" width="120" height="64" rx="8" fill="#eef7e6" stroke="#b7d8a2"/>
+      <text x="880" y="68" text-anchor="middle" class="s-title" fill="#3b6d11">落盘</text>
+      <text x="880" y="88" text-anchor="middle" class="s-note">json + QRC</text>
+
+      <path d="M152 74h22" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
+      <path d="M312 74h22" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
+      <path d="M472 74h22" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
+      <path d="M632 74h22" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
+      <path d="M792 74h22" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
+
+      <rect x="180" y="156" width="600" height="56" rx="8" fill="#fdecea" stroke="#f0b4b1"/>
+      <text x="480" y="180" text-anchor="middle" class="s-title" fill="#d93025">任何一道不过：拦住，不写盘</text>
+      <text x="480" y="199" text-anchor="middle" class="s-note">文本与内存模型保持提交前状态；错误条列出第一条 + 还有 N 条</text>
+
+      <path d="M246 106v50" stroke="#e24b4a" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+      <path d="M566 106v50" stroke="#e24b4a" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+      <path d="M726 106v50" stroke="#e24b4a" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+
+      <text x="20" y="248" class="s-sub">L0 语法：每行必须是可解析的 [字幕] / [语音]；[语音] 行必须配对完整。</text>
+      <text x="20" y="270" class="s-sub">L1 行内：块窗口正时长；首字不早于窗口起点、末字不晚于窗口终点；每字正时长；相邻字不交叉。</text>
+      <text x="20" y="292" class="s-sub">L2 行间：按文本顺序，相邻两行的前一行 end 不能大于后一行 start（首尾相接可以）。</text>
+      <text x="20" y="314" class="s-note">只提示、不阻断的：单行时长 &lt; 500ms；整行时间越出视频总时长。</text>
+    </svg>
+    <figcaption><b>图 8</b>　保存不是“写入磁盘”这么简单，而是一次完整提交：四道关全过才落盘。</figcaption>
+  </figure>
+
+  <h3>报错怎么看</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>现象</th><th>含义</th><th>怎么处理</th></tr></thead>
+      <tbody>
+        <tr><td>编辑器头部「N 个问题」/ 行号旁红点</td><td>切行预检发现问题，只提示不阻断</td><td>点右上角摘要，浮层里逐条点，定位到出问题的块</td></tr>
+        <tr><td>头部下方红色错误条</td><td>提交被拦；第一条问题 + 还有 N 条</td><td>点整条跳到问题块；改完再保存；也可「还原到已保存版本」</td></tr>
+        <tr><td>第 N 块没有任何字</td><td>L1：块里没有 token</td><td>补一个字，或把整块删掉；想留空位写 <code>？(start,dur)</code></td></tr>
+        <tr><td>时长为 0ms</td><td>L1：某个字 start == end</td><td>给它一个正时长，或删掉这个字</td></tr>
+        <tr><td>超出本行窗口</td><td>L1：首字早于窗口起点 / 末字晚于窗口终点</td><td>改字的时间，或改 [语音] 的窗口括号</td></tr>
+        <tr><td>字块交叉 / 行时间重叠、倒挂</td><td>L1 / L2：相邻字或相邻行时间压住了</td><td>拖开边界；相邻行相接（==）是允许的</td></tr>
+        <tr><td>还是插字占位符「※」</td><td>添加了字但没填真字</td><td>双击字块改成真正的字；导出前会再体检一次</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============================================================ 08 -->
+<section id="words">
+  <h2><span class="num">08</span>改字 / 添字 / 删字</h2>
+  <p>语音识别常见两类错：<b>错字</b>，和<b>漏字/多字</b>。前者直接改，后者用「前添字 / 后添字 / 删字」在波形区补。</p>
+
+  <h3>改字：双击字块</h3>
+  <div class="steps">
+    <div class="step">
+      <h4>双击字块条上的字</h4>
+      <p>字块上会出现一个输入框，直接输入正确内容，按 <kbd>Enter</kbd> 确认。</p>
+      <p class="sub">输入 1 个字 = 替换；输入 N 个字 = 把这个字拆成 N 个字，时间在它原来的区间内均分，后续字不动。</p>
+    </div>
+    <div class="step">
+      <h4>或者选中字后按 Enter</h4>
+      <p>和双击效果一样，适合键盘操作。输入框里按 <kbd>Esc</kbd> 取消。</p>
+    </div>
+    <div class="step">
+      <h4>改整行文本</h4>
+      <p>在右侧文本框里直接改那一行，点「保存修改」。注意：文本框有改动时波形区会锁定，保存通过后才解锁。</p>
+    </div>
+  </div>
+
+  <h3>添字：前添字 / 后添字</h3>
+  <p>当 ASR 漏掉一个字，或一句话里多出一个气口，需要在当前字附近插一个占位字 <code>※</code>，再把 <code>※</code> 改成真字。插入位置和分到的时间按下面的规则走：</p>
+
+  <figure class="fig-scroll">
+    <svg class="fig-svg" viewBox="0 0 960 420" role="img" aria-label="前添字与后添字在空隙大小不同时的分配规则">
+      <text x="20" y="20" class="s-title">前添字（Insert / 工具条按钮）</text>
+
+      <rect x="20" y="34" width="440" height="150" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="38" y="58" class="s-title">情况 A：前面空隙 ≥ 50ms</text>
+      <text x="38" y="76" class="s-note">新字填满空隙，前后字都不动</text>
+      <rect x="48" y="96" width="110" height="40" rx="3" fill="#fff" stroke="#d9dce3"/><text x="103" y="121" text-anchor="middle" class="s-mono">前字</text>
+      <rect x="158" y="96" width="80" height="40" fill="#eef7e6" stroke="#b7d8a2" stroke-dasharray="3 2"/><text x="198" y="121" text-anchor="middle" class="s-mono" fill="#3b6d11">空隙</text>
+      <rect x="238" y="96" width="110" height="40" rx="3" fill="#fdecea" stroke="#e24b4a" stroke-width="2"/><text x="293" y="121" text-anchor="middle" class="s-mono" fill="#e24b4a">当前字</text>
+      <path d="M158 152h80" stroke="#3b6d11" stroke-width="1.4" marker-end="url(#ar)"/>
+      <text x="198" y="170" text-anchor="middle" class="s-note" fill="#3b6d11">※ 新字占满这里</text>
+
+      <rect x="500" y="34" width="440" height="150" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="518" y="58" class="s-title">情况 B：空隙 &lt; 50ms 或行首</text>
+      <text x="518" y="76" class="s-note">新字拿走空隙 + 当前字前 40%</text>
+      <rect x="528" y="96" width="70" height="40" fill="#fff7e6" stroke="#f0a020" stroke-dasharray="3 2"/><text x="563" y="121" text-anchor="middle" class="s-mono" fill="#c76a00">小空隙</text>
+      <rect x="598" y="96" width="150" height="40" rx="3" fill="#fdecea" stroke="#e24b4a" stroke-width="2"/><text x="673" y="121" text-anchor="middle" class="s-mono" fill="#e24b4a">当前字</text>
+      <line x1="658" y1="90" x2="658" y2="142" stroke="#e24b4a" stroke-dasharray="3 2"/>
+      <text x="528" y="156" class="s-note">新字：空隙 + 前 40%</text>
+      <text x="748" y="156" text-anchor="end" class="s-note">当前字：后 60%</text>
+      <text x="528" y="174" class="s-note">行首时没有空隙，直接从当前字前 40% 开始</text>
+
+      <text x="20" y="228" class="s-title">后添字（完全镜像）</text>
+
+      <rect x="20" y="242" width="440" height="150" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="38" y="266" class="s-title">情况 C：后面空隙 ≥ 50ms</text>
+      <text x="38" y="284" class="s-note">新字填满空隙，前后字都不动</text>
+      <rect x="48" y="304" width="110" height="40" rx="3" fill="#fdecea" stroke="#e24b4a" stroke-width="2"/><text x="103" y="329" text-anchor="middle" class="s-mono" fill="#e24b4a">当前字</text>
+      <rect x="158" y="304" width="80" height="40" fill="#eef7e6" stroke="#b7d8a2" stroke-dasharray="3 2"/><text x="198" y="329" text-anchor="middle" class="s-mono" fill="#3b6d11">空隙</text>
+      <rect x="238" y="304" width="110" height="40" rx="3" fill="#fff" stroke="#d9dce3"/><text x="293" y="329" text-anchor="middle" class="s-mono">后字</text>
+      <path d="M158 360h80" stroke="#3b6d11" stroke-width="1.4" marker-end="url(#ar)"/>
+      <text x="198" y="378" text-anchor="middle" class="s-note" fill="#3b6d11">※ 新字占满这里</text>
+
+      <rect x="500" y="242" width="440" height="150" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="518" y="266" class="s-title">情况 D：空隙 &lt; 50ms 或行末</text>
+      <text x="518" y="284" class="s-note">新字拿走当前字后 40% + 空隙</text>
+      <rect x="528" y="304" width="150" height="40" rx="3" fill="#fdecea" stroke="#e24b4a" stroke-width="2"/><text x="603" y="329" text-anchor="middle" class="s-mono" fill="#e24b4a">当前字</text>
+      <line x1="618" y1="298" x2="618" y2="350" stroke="#e24b4a" stroke-dasharray="3 2"/>
+      <rect x="678" y="304" width="70" height="40" fill="#fff7e6" stroke="#f0a020" stroke-dasharray="3 2"/><text x="713" y="329" text-anchor="middle" class="s-mono" fill="#c76a00">小空隙</text>
+      <text x="528" y="364" class="s-note">当前字：前 60%</text>
+      <text x="748" y="364" text-anchor="end" class="s-note">新字：后 40% + 空隙</text>
+      <text x="528" y="382" class="s-note">行末不占用窗口余量，后面的字不动</text>
+    </svg>
+    <figcaption><b>图 9</b>　添字的时间分配：先看空隙。≥50ms 就填满空隙；不足 50ms 或到行首/行末，就分走当前字 40%。</figcaption>
+  </figure>
+
+  <div class="two-col">
+    <div class="card">
+      <h4>前添字</h4>
+      <p>快捷键 <kbd>Insert</kbd>，或工具条「前添字」。在当前字<b>之前</b>插入 <code>※</code>。</p>
+      <p class="small muted">前面空隙 ≥50ms：新字填满空隙；不足 50ms 或行首：空隙连同当前字前 40% 给新字。</p>
+    </div>
+    <div class="card">
+      <h4>后添字</h4>
+      <p>工具条「后添字」。在当前字<b>之后</b>插入 <code>※</code>，是前添字的完全镜像。</p>
+      <p class="small muted">后面空隙 ≥50ms：新字填满空隙；不足 50ms 或行末：新字分走当前字后 40%，后面的字不动。</p>
+    </div>
+  </div>
+
+  <p class="small muted">如果当前字太短、分不出两段，工具会提示“无法插字”；先把字拖长一点再插。</p>
+
+  <h3>删字</h3>
+  <p>选中字后按 <kbd>Delete</kbd>，或点工具条「删字」。如果这一行只剩这一个字，整行会一起删掉。删多了用 <kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销。</p>
+
+  <div class="callout danger"><b><code>※</code> 不是真正的歌词字。</b>　它只是插字占位符。导出前工具会做一次无条件体检，只要还有 <code>※</code> 就阻止下载。记得双击它改成真字。</div>
+  <div class="callout"><b>撤销范围：</b>　波形区的修改走工具自己的撤销栈（<kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd>）；文本框里的输入走浏览器原生撤销。保存成功后，波形区的撤销栈会清空，避免和已落盘内容分叉。</div>
+</section>
+
+<!-- ============================================================ 09 -->
+<section id="save">
+  <h2><span class="num">09</span>保存与导出</h2>
+  <p>「保存」和「导出」解决的是一件事的两半：保存把进度写进工程目录；导出再跑一次体检，把 QRC 下载给你。</p>
+
+  <div class="cards">
+    <div class="card">
+      <h4>保存（Ctrl+S）</h4>
+      <p>写 <code>lyrics.json</code>，并重新生成工程目录里的交付 QRC。中途关掉工具，下次打开还能接着改。</p>
+    </div>
+    <div class="card">
+      <h4>导出歌词（右上角）</h4>
+      <p>有未保存修改会先保存；然后做一次只读体检（占位符、L1/L2）；通过才下载 QRC 到浏览器默认下载目录。</p>
+    </div>
+  </div>
+
+  <figure class="fig-scroll">
+    <svg class="fig-svg" viewBox="0 0 960 230" role="img" aria-label="导出流程与文件名规则">
+      <text x="20" y="20" class="s-title">导出只做三件事</text>
+
+      <rect x="20" y="42" width="200" height="66" rx="8" fill="#fff" stroke="#d9dce3"/>
+      <text x="120" y="68" text-anchor="middle" class="s-title">1　必要时先保存</text>
+      <text x="120" y="88" text-anchor="middle" class="s-note">有脏修改才写盘</text>
+
+      <rect x="260" y="42" width="230" height="66" rx="8" fill="#e8f1fb" stroke="#b9cfe6"/>
+      <text x="375" y="68" text-anchor="middle" class="s-title">2　只读体检</text>
+      <text x="375" y="88" text-anchor="middle" class="s-note">※ 占位 / L1 / L2 / 空模型</text>
+
+      <rect x="530" y="42" width="200" height="66" rx="8" fill="#eef7e6" stroke="#b7d8a2"/>
+      <text x="630" y="68" text-anchor="middle" class="s-title">3　浏览器下载</text>
+      <text x="630" y="88" text-anchor="middle" class="s-note">QRC 文本</text>
+
+      <path d="M220 75h28" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
+      <path d="M490 75h28" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
+
+      <rect x="760" y="42" width="180" height="66" rx="8" fill="#fdecea" stroke="#f0b4b1"/>
+      <text x="850" y="68" text-anchor="middle" class="s-title" fill="#d93025">体检不过</text>
+      <text x="850" y="88" text-anchor="middle" class="s-note">阻止下载，先改问题</text>
+      <path d="M490 108v0" stroke="none"/>
+      <path d="M375 108v22h390v-14" fill="none" stroke="#e24b4a" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+
+      <rect x="20" y="148" width="920" height="58" rx="8" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="38" y="172" class="s-mono" font-size="11">文件名：&lt;输入名去掉 _ocr&gt;_&lt;第一个真实字的 start_ms&gt;_qrc.txt</text>
+      <text x="38" y="192" class="s-mono" font-size="11" fill="#4e5969">例：ep01_ocr.txt 且首字 14520ms　→　ep01_14520_qrc.txt</text>
+    </svg>
+    <figcaption><b>图 10</b>　导出流程与文件名规则。文件名里的毫秒数是“第一个非 ？字”的 start_ms。</figcaption>
+  </figure>
+
+  <h3>QRC 里有什么</h3>
+  <p>导出文件是一个带壳的 QRC 变体：外面是固定模板，里面是逐字时间。壳里只有 <code>SaveTime</code> 和 <code>LyricContent</code> 会随内容变化；标题固定为“未知”，专辑为“未知专辑”，方便下游统一消费。</p>
+<pre><span class="c">&lt;QrcInfos&gt;</span>
+  <span class="c">&lt;QrcHeadInfo</span> <span class="k">SaveTime</span>=<span class="s">"36"</span> <span class="k">Version</span>=<span class="s">"100"</span><span class="c">/&gt;</span>
+  <span class="c">&lt;LyricInfo</span> <span class="k">LyricCount</span>=<span class="s">"1"</span><span class="c">&gt;</span>
+    <span class="c">&lt;Lyric_1</span> <span class="k">LyricType</span>=<span class="s">"1"</span> <span class="k">LyricContent</span>=<span class="s">"[ti:未知]\n[ar:]\n[al:未知专辑]\n[by:]\n[offset:0]\n
+[14520,8780]小(14520,200)姐(14720,440)好(17080,640)…"</span><span class="c">/&gt;</span>
+  <span class="c">&lt;/LyricInfo&gt;</span>
+<span class="c">&lt;/QrcInfos&gt;</span></pre>
+  <p class="small muted">实际文件是单行转义后的 XML 属性；上面为便于阅读做了换行。导出时会自动过滤“没有语音”的 <code>？</code> 占位行。</p>
+
+  <h3>交付什么</h3>
+  <div class="callout ok"><b>交付物只有一个：</b>工程目录里（以及浏览器下载目录里）的 <code>&lt;base&gt;_&lt;首字ms&gt;_qrc.txt</code>。把这份文件交给流水线即可；<code>lyrics.json</code> 是工具自己的进度文件，不用交付。</div>
+  <div class="callout"><b>旧的 QRC 不会被误当成输入。</b>　导入时只认 <code>[字幕]</code> + <code>[语音]</code> 对比文件；旧 QRC 初稿或纯文本会提示格式不支持。这样可以避免拿半成品当原料。</div>
+</section>
+
+<!-- ============================================================ 10 -->
+<section id="keys">
+  <h2><span class="num">10</span>快捷键速查</h2>
+  <p>不用全记。先记住 <kbd>Space</kbd>、<kbd>Tab</kbd>、<kbd>I</kbd>、<kbd>O</kbd>、<kbd>Ctrl</kbd>+<kbd>S</kbd> 五个，就够开始干活。</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th class="k">按键</th><th>作用</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><kbd>Space</kbd></td><td>播放 / 暂停</td></tr>
+        <tr><td class="k"><kbd>S</kbd></td><td>播放当前行</td></tr>
+        <tr><td class="k"><kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>D</kbd></td><td>当前字前 0.5s / 后 0.5s / 行首 0.5s / 行尾 0.5s（需先选字）</td></tr>
+        <tr><td class="k"><kbd>←</kbd> <kbd>→</kbd></td><td>播放头 −1s / +1s；加 <kbd>Shift</kbd> 为 −5s / +5s</td></tr>
+        <tr><td class="k"><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>下一个字 / 上一个字（会跨行）</td></tr>
+        <tr><td class="k"><kbd>↑</kbd> / <kbd>↓</kbd></td><td>上一行 / 下一行</td></tr>
+        <tr><td class="k"><kbd>Esc</kbd></td><td>取消选中当前字</td></tr>
+        <tr><td class="k"><kbd>[</kbd> / <kbd>]</kbd></td><td>当前字起点 −10ms / +10ms；加 <kbd>Shift</kbd> 为 50ms</td></tr>
+        <tr><td class="k"><kbd>;</kbd> / <kbd>'</kbd></td><td>当前字终点 −10ms / +10ms；加 <kbd>Shift</kbd> 为 50ms</td></tr>
+        <tr><td class="k"><kbd>I</kbd> / <kbd>O</kbd></td><td>当前字起点 / 终点 = 播放头</td></tr>
+        <tr><td class="k"><kbd>Z</kbd></td><td>本行波形：放大到当前句 ±0.3s</td></tr>
+        <tr><td class="k"><kbd>F</kbd> / 双击波形</td><td>整曲波形（适配全曲）</td></tr>
+        <tr><td class="k">滚轮 / <kbd>Shift</kbd>+滚轮</td><td>以光标为中心缩放 / 横向平移</td></tr>
+        <tr><td class="k"><kbd>Enter</kbd></td><td>就地编辑当前字（输入多个字 = 拆分）</td></tr>
+        <tr><td class="k"><kbd>Insert</kbd></td><td>前添字（插入 <code>※</code>）</td></tr>
+        <tr><td class="k"><kbd>Delete</kbd></td><td>删除当前字；行里只剩它时整行删除</td></tr>
+        <tr><td class="k"><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>撤销 / 重做（波形区）</td></tr>
+        <tr><td class="k"><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>保存（文本框聚焦时也生效）</td></tr>
+        <tr><td class="k"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> / <kbd>Ctrl</kbd>+<kbd>M</kbd></td><td>拆行 / 合并行：本版不支持，只提示</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small muted">焦点在输入框（文本框、字块就地输入框、下拉框）时，除了 <kbd>Ctrl</kbd>+<kbd>S</kbd>，其它快捷键都不拦截，避免打字时误触。</p>
+</section>
+
+<!-- ============================================================ 11 -->
+<section id="faq">
+  <h2><span class="num">11</span>常见问题</h2>
+
+  <details class="faq" open>
+    <summary>双击 run.bat，黑窗口一闪就没了</summary>
+    <div class="a"><p>压缩包没解压完整，最常见是缺少 <code>workenv</code> 文件夹。把 zip 完整解压到一个新目录再试，不要在压缩软件预览里直接运行。还不行就看黑窗口里的报错，通常是缺文件或被安全软件拦截。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>启动页「已有项目」里没有我的素材</summary>
+    <div class="a"><p>素材必须放在 <code>data\</code> 下的<b>子文件夹</b>里，且文件夹中要有视频和 <code>lyrics_ocr.txt</code>。放好后刷新页面（F5）。只有旧 QRC 初稿、没有 <code>lyrics_ocr.txt</code> 的工程不会显示。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>导入失败：找不到文件 / 格式不支持 / 不是 UTF-8</summary>
+    <div class="a">
+      <p>· “找不到文件”：路径拼错，或文件被移走。重新复制完整路径。</p>
+      <p>· “歌词文件缺少 [字幕]/[语音] 标记”：拿错文件了，需要 OCR+ASR 对比文件，不是旧 QRC 或纯歌词。</p>
+      <p>· “不是 UTF-8 编码”：用记事本另存为 UTF-8，或让上游重新导出。</p>
+      <p>· 视频扩展名只能是 <code>.mp4 .mkv .mov .webm .m4v .ts</code>。</p>
+    </div>
+  </details>
+
+  <details class="faq">
+    <summary>波形是空白</summary>
+    <div class="a"><p>该片段可能只有 1 条音轨，而默认选的是“人声”。把波形区左上角的音轨下拉换成“原音”试试。如果换轨后仍然空白，检查视频里是否真的带音轨（可用播放器打开确认）。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>视频小窗能关掉吗？为什么有黑边？</summary>
+    <div class="a"><p>不能关（12-02 起去掉了折叠按钮）。小窗高度跟着上方舞台区走，宽度按 16:9 自适应。正常 16:9 窗口不会有黑边；把窗口拖成又高又窄（比如竖屏比例）或很大的 4:3 时，为了给右侧编辑器留宽度，视频上下会出现黑边，这是预期行为。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>编辑器左边的数字是什么？</summary>
+    <div class="a"><p>块号。每个 <code>[字幕]</code> + <code>[语音]</code> 块编一个号（1..N），和左下角歌词行列表的序号、字块条上的“第 N 行”是同一个数。光标落在块内任一行时，这个号会变蓝；块与块之间的浅色横线是分隔线，末块下面不画。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>左边歌词行只显示了一部分</summary>
+    <div class="a"><p>歌词行区域和右边波形区（波形 + 滚动条 + 字块条 + 播放条）等高，底边与播放条齐平。行多时在列表里上下滚动即可；点行或用 <kbd>↑</kbd> <kbd>↓</kbd> 翻页时，会自动滚到当前行。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>提示「未提交 · 波形区已锁定」</summary>
+    <div class="a"><p>你在右侧文本框里改了内容但还没保存。工具要求“文本先提交，再改波形”，避免两套时间打架。点「保存修改」/ <kbd>Ctrl</kbd>+<kbd>S</kbd> 提交；如果有问题被拦，先按错误条修；也可以点「还原到已保存版本」放弃这次文本修改。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>保存 / 导出被拦住，说还有问题</summary>
+    <div class="a"><p>点右上角的问题摘要或红色错误条，会列出「第 N 块 · 问题类型」，点一条就定位过去。常见原因：块里没有字、字时长 0、字超出 <code>[语音]</code> 括号窗口、相邻字/行时间重叠、还有 <code>※</code> 占位符。改完再保存。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>播放没声音 / 提示音频加载失败</summary>
+    <div class="a"><p>先换一条音轨（比如原音）。如果仍然失败，确认视频里是否有对应音轨；也检查系统音量与浏览器标签页是否被静音。切轨不会重置缩放和播放头，放心换。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>视频很大，导入很久</summary>
+    <div class="a"><p>导入会把视频复制进工程目录，大文件需要时间；这是为了之后按路径稳定读取，不经过浏览器上传。等启动页的“导入中…”结束即可，不要重复点导入。空间不够时先清理 <code>data\</code> 里的旧工程。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>删掉的项目还能恢复吗？</summary>
+    <div class="a"><p>不能。删除会连同视频、歌词、QRC、缓存一起删掉，不进回收站。确认弹窗里看一遍项目名再点。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>端口 5002 被占用 / 能开多个窗口吗？</summary>
+    <div class="a"><p>启动器会自动尝试 5003–5011，以黑窗口打印的地址为准；如果 5002–5011 都被占用，会提示关闭占用端口的程序。工具默认只服务本机；不建议同时开多个实例改同一个工程。</p></div>
+  </details>
+
+  <details class="faq">
+    <summary>为什么点击波形没有改字的时间？</summary>
+    <div class="a"><p>这是故意的。点击波形（左键或右键）永远只移动播放头，不改任何字；改时间必须拖选中字的边界，或用 <kbd>I</kbd> <kbd>O</kbd> / <kbd>[</kbd> <kbd>]</kbd> <kbd>;</kbd> <kbd>'</kbd>。这样可以避免手滑改坏已经对好的字。</p></div>
+  </details>
+</section>
+
+<!-- ============================================================ 12 -->
+<section id="checklist">
+  <h2><span class="num">12</span>交付前检查</h2>
+  <p>导出前照着过一遍，能挡住绝大多数返工。</p>
+
+  <div class="checklist">
+    <label><input type="checkbox"><span>每个块都有真实的字，没有留下 <code>※</code> 占位符</span></label>
+    <label><input type="checkbox"><span>编辑器头部没有「N 个问题」，行号旁没有红点</span></label>
+    <label><input type="checkbox"><span>随机抽 3 行，按 <kbd>S</kbd> 完整听一遍，字头字尾都对得上</span></label>
+    <label><input type="checkbox"><span>每行首字不早于 <code>[语音]</code> 窗口起点，末字不晚于窗口终点</span></label>
+    <label><input type="checkbox"><span>相邻行不重叠（首尾相接可以），没有倒挂</span></label>
+    <label><input type="checkbox"><span>保存后编辑器角标显示「已保存」</span></label>
+    <label><input type="checkbox"><span>导出的文件名符合 <code>&lt;base&gt;_&lt;首字ms&gt;_qrc.txt</code></span></label>
+    <label><input type="checkbox"><span>用文本编辑器打开 QRC，壳完整、<code>LyricContent</code> 里有逐字时间</span></label>
+  </div>
+
+  <h3>10 分钟练习</h3>
+  <div class="steps">
+    <div class="step"><h4>导入一个样本</h4><p>视频 + <code>*_ocr.txt</code>，项目名留空，点导入，等预处理完成。</p></div>
+    <div class="step"><h4>选中第 1 块第 1 个字</h4><p>点字块条最左边的字，看到红框；按 <kbd>Z</kbd> 放大到本行。</p></div>
+    <div class="step"><h4>用 S / I / O 对一遍</h4><p>按 <kbd>S</kbd> 听整行；把播放头放到首字起点按 <kbd>I</kbd>，放到末字终点按 <kbd>O</kbd>。</p></div>
+    <div class="step"><h4>拖一个中间字的边界</h4><p>选中中间字，拖它的左边界和右边界，感受“贴合不重叠”。</p></div>
+    <div class="step"><h4>改一个错字</h4><p>双击字块，输入正确的字，回车；或到右侧文本框改整行。</p></div>
+    <div class="step"><h4>插一个字再改成真字</h4><p>按 <kbd>Insert</kbd> 插入 <code>※</code>，双击它改成真字。</p></div>
+    <div class="step"><h4>保存并导出</h4><p><kbd>Ctrl</kbd>+<kbd>S</kbd> 保存；点右上角「导出歌词」，检查下载文件名。</p></div>
+    <div class="step"><h4>关掉再打开</h4><p>关浏览器和黑窗口，重新双击 <code>run.bat</code>，从「已有项目」进入，确认进度还在。</p></div>
+  </div>
+
+  <div class="callout ok"><b>做到这里，你已经能独立对轴了。</b>　剩下的就是熟练度：多用 <kbd>Tab</kbd> 走字、用 <kbd>Q</kbd>/<kbd>W</kbd> 反复听一个字、用循环选区抠难句。速度会越打越快。</div>
+</section>
+
+<footer>
+  <span>LyricsAlignTool · 歌词校对台 · 图文使用说明 v1 · 2026-12-04</span>
+  <span>所有插图由内联 SVG / CSS 绘制，无外部图片与依赖。交互细节以 <code>docs/DESIGN.md</code> 为准。</span>
+</footer>
+
+</main>
+
+<script>
+(function(){
+  'use strict';
+
+  /* 波形路径：用确定性伪随机生成一条左右对称的音频包络，替代外部图片。 */
+  function wavePath(seed, n, w, h){
+    var s = (seed >>> 0) || 7;
+    function rnd(){ s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }
+    var top = [], bot = [], mid = h * 0.5, i;
+    for (i = 0; i <= n; i++){
+      var x = i * w / n;
+      var env = 0.2 + 0.8 * Math.pow(Math.sin(Math.PI * i / n), 0.55);
+      var a = (0.06 + 0.94 * Math.pow(rnd(), 1.6)) * env * h * 0.46;
+      top.push(x.toFixed(1) + ' ' + (mid - a).toFixed(1));
+      bot.push(x.toFixed(1) + ' ' + (mid + a).toFixed(1));
+    }
+    return 'M' + top.join(' L') + ' L' + bot.reverse().join(' L') + ' Z';
+  }
+
+  document.querySelectorAll('svg[data-wave]').forEach(function(svg){
+    var p = svg.querySelector('path.wave');
+    if (!p) return;
+    var seed = parseInt(svg.getAttribute('data-wave'), 10) || 7;
+    var w = parseFloat(svg.getAttribute('data-w')) || 900;
+    var h = parseFloat(svg.getAttribute('data-h')) || 140;
+    p.setAttribute('d', wavePath(seed, 128, w, h));
+  });
+
+  /* 图上编号与图例联动：悬停/聚焦时高亮对应区域。 */
+  var pins = Array.prototype.slice.call(document.querySelectorAll('[data-pin]'));
+  pins.forEach(function(pin){
+    var n = pin.getAttribute('data-pin');
+    var figId = pin.getAttribute('data-fig');
+    var root = figId ? document.getElementById(figId) : pin.closest('.mock');
+    var targets = root ? Array.prototype.slice.call(root.querySelectorAll('[data-region="' + n + '"]')) : [];
+    if (!targets.length) return;
+    function on(){ targets.forEach(function(t){ t.classList.add('hot'); }); }
+    function off(){ targets.forEach(function(t){ t.classList.remove('hot'); }); }
+    pin.addEventListener('mouseenter', on);
+    pin.addEventListener('mouseleave', off);
+    pin.addEventListener('focus', on);
+    pin.addEventListener('blur', off);
+    pin.addEventListener('click', function(){ on(); setTimeout(off, 1600); });
+  });
+
+  /* 图 7：左侧编号悬停/聚焦，对应目标发光。 */
+  document.querySelectorAll('svg .fig-pin, svg .fig-callout').forEach(function(pin){
+    var n = pin.getAttribute('data-region');
+    var svg = pin.closest('svg');
+    var targets = svg ? Array.prototype.slice.call(svg.querySelectorAll('.fig-target[data-region="' + n + '"]')) : [];
+    if (!targets.length) return;
+    function on(){ targets.forEach(function(t){ t.classList.add('hot'); }); }
+    function off(){ targets.forEach(function(t){ t.classList.remove('hot'); }); }
+    pin.addEventListener('mouseenter', on);
+    pin.addEventListener('mouseleave', off);
+    pin.addEventListener('focus', on);
+    pin.addEventListener('blur', off);
+    pin.addEventListener('click', function(){ on(); setTimeout(off, 1400); });
+  });
+
+  /* 滚动进度条 */
+  var bar = document.getElementById('progress');
+  function onScroll(){
+    var doc = document.documentElement;
+    var max = doc.scrollHeight - doc.clientHeight;
+    var ratio = max > 0 ? doc.scrollTop / max : 0;
+    bar.style.transform = 'scaleX(' + Math.min(1, Math.max(0, ratio)) + ')';
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  /* 目录高亮 */
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a.nav'));
+  var sections = links.map(function(a){ return document.querySelector(a.getAttribute('href')); }).filter(Boolean);
+  function mark(){
+    var y = window.scrollY + 120;
+    var idx = 0;
+    for (var i = 0; i < sections.length; i++){
+      if (sections[i].offsetTop <= y) idx = i;
+    }
+    links.forEach(function(a, i){ a.classList.toggle('on', i === idx); });
+  }
+  var ticking = false;
+  window.addEventListener('scroll', function(){
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(function(){ ticking = false; mark(); });
+  }, { passive: true });
+  mark();
+
+  /* 打印时展开全部 FAQ：否则 PDF 里只剩问题标题，答案会被 <details> 收起。 */
+  window.addEventListener('beforeprint', function(){
+    document.querySelectorAll('details.faq').forEach(function(d){ d.open = true; });
+  });
+})();
+</script>
+</body>
+</html>

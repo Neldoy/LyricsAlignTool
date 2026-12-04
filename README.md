@@ -5,6 +5,8 @@
 
 ## 快速开始
 
+第一次用建议先看 [使用说明-图文版.html](使用说明-图文版.html)（单文件，双击用浏览器打开）。
+
 ```powershell
 # 1. 还原运行时（workenv + ffmpeg，约 150MB，只需一次）
 powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
