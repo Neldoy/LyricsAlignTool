@@ -234,8 +234,9 @@ function opReplaceWord(idx, chars) {
  * 前面空隙 ≥50ms：新字填满整个空隙；
  * 空隙 <50ms（含贴合，前字 end == 当前字 start）或行首：空隙连同当前字前 40% 一起给新字，
  * 当前字保留后 60%。50ms 以下单独成字没有意义，视为紧贴。
- * 新字与当前字都至少 1ms（§4.1 连带修复）：放不下就不插。 */
-function opInsertWord(idx) {
+ * 新字与当前字都至少 1ms（§4.1 连带修复）：放不下就不插。
+ * 导出供单测直接覆盖紧贴分支；生产入口仍是 insertWord。 */
+export function opInsertWord(idx) {
   var l = curLine();
   if (!l || !l.words || !l.words[idx]) return null;
   var cur = l.words[idx];
@@ -289,8 +290,9 @@ export function insertWord() {
  * 后面空隙 ≥50ms：新字填满整个空隙；
  * 空隙 <50ms（含贴合）或行末：分走当前字后 40%（新字吸收那段小空隙），
  * 当前字保留前 60%。50ms 以下单独成字没有意义，视为紧贴。
- * 新字与当前字都至少 1ms：放不下就不插。行末不占用窗口余量（与"前添字行首不用窗口余量"镜像）。 */
-function opInsertWordAfter(idx) {
+ * 新字与当前字都至少 1ms：放不下就不插。行末不占用窗口余量（与"前添字行首不用窗口余量"镜像）。
+ * 导出供单测直接覆盖紧贴分支；生产入口仍是 insertWordAfter。 */
+export function opInsertWordAfter(idx) {
   var l = curLine();
   if (!l || !l.words || !l.words[idx]) return null;
   var cur = l.words[idx];

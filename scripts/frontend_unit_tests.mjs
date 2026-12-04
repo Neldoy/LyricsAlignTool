@@ -49,7 +49,7 @@ import {
   reflowLine,
   syncLineWindow
 } from '../app/static/assets/model.js';
-import { editWordAt } from '../app/static/assets/editing.js';
+import { editWordAt, opInsertWord, opInsertWordAfter } from '../app/static/assets/editing.js';
 import { commitText, runPrecheck } from '../app/static/assets/editor.js';
 import { S, el } from '../app/static/assets/state.js';
 
@@ -2038,6 +2038,67 @@ describe('editWordAt：左闭右开贴合', () => {
       assert.equal(kind, 'start');
       assert.equal(S.lines[0].words[1].start_ms, 1400); /* 前字 end，相接合法 */
       assert.equal(S.lines[0].words[1].end_ms, 1500);   /* 旧 start 变新 end */
+    });
+  });
+});
+
+// ---------------------------------------------------------------- 插字紧贴分支
+
+describe('插字紧贴分支：1ms 拒绝 / 2ms 接受', () => {
+  function withWords(words, curWord, fn) {
+    const saved = { lines: S.lines, curLine: S.curLine, curWord: S.curWord };
+    try {
+      S.lines = [{
+        start_ms: 900, end_ms: 1100, text: words.map((w) => w.char).join(''),
+        words, win_start_ms: 900, win_end_ms: 1100
+      }];
+      S.curLine = 0;
+      S.curWord = curWord;
+      return fn();
+    } finally {
+      S.lines = saved.lines;
+      S.curLine = saved.curLine;
+      S.curWord = saved.curWord;
+    }
+  }
+
+  test('前添字：1ms 字拒绝；2ms 字拆成 1+1', () => {
+    withWords([
+      { char: '甲', start_ms: 900, end_ms: 1000 },
+      { char: '乙', start_ms: 1000, end_ms: 1001 }
+    ], 1, () => {
+      assert.equal(opInsertWord(1), null); /* 1ms 分不出两段 */
+      assert.equal(S.lines[0].words.length, 2);
+    });
+    withWords([
+      { char: '甲', start_ms: 900, end_ms: 1000 },
+      { char: '乙', start_ms: 1000, end_ms: 1002 }
+    ], 1, () => {
+      assert.ok(opInsertWord(1));
+      const ws = S.lines[0].words;
+      assert.equal(ws.length, 3);
+      assert.deepEqual([ws[1].start_ms, ws[1].end_ms], [1000, 1001]);
+      assert.deepEqual([ws[2].start_ms, ws[2].end_ms], [1001, 1002]);
+    });
+  });
+
+  test('后添字：1ms 字拒绝；2ms 字拆成 1+1', () => {
+    withWords([
+      { char: '甲', start_ms: 1000, end_ms: 1001 },
+      { char: '乙', start_ms: 1001, end_ms: 1100 }
+    ], 0, () => {
+      assert.equal(opInsertWordAfter(0), null); /* 1ms 分不出两段 */
+      assert.equal(S.lines[0].words.length, 2);
+    });
+    withWords([
+      { char: '甲', start_ms: 1000, end_ms: 1002 },
+      { char: '乙', start_ms: 1002, end_ms: 1100 }
+    ], 0, () => {
+      assert.ok(opInsertWordAfter(0));
+      const ws = S.lines[0].words;
+      assert.equal(ws.length, 3);
+      assert.deepEqual([ws[0].start_ms, ws[0].end_ms], [1000, 1001]);
+      assert.deepEqual([ws[1].start_ms, ws[1].end_ms], [1001, 1002]);
     });
   });
 });
