@@ -385,7 +385,7 @@ footer a{color:var(--muted)}
 <!-- ============================================================ 01 -->
 <section id="what">
   <h2><span class="num">01</span>它是干什么的</h2>
-  <p class="lead">这个工具不负责“识别”，它负责“校对”。上游把 OCR 字幕和 ASR 语音识别拼成一份带时间戳的对比文件；工具先把它们整理成逐字初稿，然后让你一边听、一边把每个字的起止时间和错字修正。校对完成后导出 QRC，交给后面的流水线。</p>
+  <p class="lead">这个工具不负责“识别”，它负责“校对”。上游会把字幕识别和语音识别的结果拼成一份带时间戳的对照文件，工具先整理成逐字初稿；你一边听，一边校准每个字的起止时间和错字，最后导出一份 QRC 歌词。</p>
 
   <div class="cards">
     <div class="card">
@@ -394,7 +394,7 @@ footer a{color:var(--muted)}
     </div>
     <div class="card">
       <h4><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 2.5v7m0 0 3-3m-3 3-3-3M3.5 12.5h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>输出</h4>
-      <p>校对后的交付 QRC：<code>&lt;输入名&gt;_&lt;首字ms&gt;_qrc.txt</code>。工程目录里同时保留 <code>lyrics.json</code> 和这份 QRC。</p>
+      <p>一份 QRC 歌词文件。工程目录里也会留一份，方便随时取用。</p>
     </div>
     <div class="card">
       <h4><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 5v3.2l2 1.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>你要做的</h4>
@@ -422,7 +422,7 @@ footer a{color:var(--muted)}
       <path d="M39 164h10M39 169h10M39 174h7" stroke="#185fa5" stroke-width="1.1"/>
       <text x="62" y="172" class="s-title">对比文件</text>
       <text x="62" y="190" class="s-sub">*_ocr.txt</text>
-      <text x="34" y="210" class="s-note">[字幕] 分句 + [语音] 逐字时间</text>
+      <text x="34" y="210" class="s-note">[字幕] + [语音] 两种行</text>
 
       <path d="M210 73h28v48h22" fill="none" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
       <path d="M210 183h28v-42h22" fill="none" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
@@ -430,9 +430,9 @@ footer a{color:var(--muted)}
       <rect x="270" y="64" width="168" height="116" rx="9" fill="url(#bg1)" stroke="#b9cfe6"/>
       <text x="286" y="88" class="s-title">导入 + 预处理</text>
       <text x="286" y="108" class="s-sub">自动完成</text>
-      <text x="286" y="126" class="s-note">OCR 分句做锚点</text>
-      <text x="286" y="142" class="s-note">ASR token 逐字落位</text>
-      <text x="286" y="158" class="s-note">一键匹配同字数替换</text>
+      <text x="286" y="126" class="s-note">字幕分句</text>
+      <text x="286" y="142" class="s-note">语音逐字落位</text>
+      <text x="286" y="158" class="s-note">自动匹配</text>
 
       <rect x="500" y="64" width="168" height="116" rx="9" fill="#fff" stroke="#d9dce3"/>
       <text x="516" y="88" class="s-title">人工校对</text>
@@ -443,10 +443,10 @@ footer a{color:var(--muted)}
 
       <rect x="730" y="64" width="210" height="116" rx="9" fill="#fff" stroke="#d9dce3"/>
       <text x="746" y="88" class="s-title">交付 QRC</text>
-      <text x="746" y="108" class="s-sub">交给流水线</text>
-      <text x="746" y="128" class="s-mono" font-size="10.5">&lt;base&gt;_&lt;首字ms&gt;_qrc.txt</text>
-      <text x="746" y="146" class="s-note">壳 + 逐字时间</text>
-      <text x="746" y="162" class="s-note">无语音占位行自动过滤</text>
+      <text x="746" y="108" class="s-sub">交付物</text>
+      <text x="746" y="128" class="s-sub">QRC 歌词文件</text>
+      <text x="746" y="146" class="s-note">文件名里带首字时间</text>
+      <text x="746" y="162" class="s-note">交给流水线</text>
 
       <path d="M438 122h52" fill="none" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
       <path d="M668 122h52" fill="none" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
@@ -464,23 +464,12 @@ footer a{color:var(--muted)}
   </figure>
 
   <h3>你需要准备什么</h3>
-  <div class="two-col">
-    <div class="card">
-      <h4>必需</h4>
-      <p>· Windows 10 / 11 电脑<br>
-         · 完整解压的歌词校对台文件夹<br>
-         · 一个片段视频（.mp4 / .mkv / .mov / .webm / .m4v / .ts）<br>
-         · 一份 UTF-8 的 <code>*_ocr.txt</code> 对比文件</p>
-    </div>
-    <div class="card">
-      <h4>不需要</h4>
-      <p>· 不需要安装 Python<br>
-         · 不需要安装 ffmpeg<br>
-         · 不需要联网<br>
-         · 不需要把视频上传到浏览器（工具按本机路径读取并复制到工程目录）</p>
-    </div>
+  <div class="card">
+    <p>· Windows 10 / 11 电脑，完整解压的工具文件夹<br>
+       · 一个片段视频（.mp4 / .mkv / .mov / .webm / .m4v / .ts）<br>
+       · 一份 UTF-8 的 <code>*_ocr.txt</code> 对照文件</p>
+    <p class="small muted">工具自带运行环境，不用装 Python 或 ffmpeg。视频最好有 4 条音轨；只有一条也能用。</p>
   </div>
-  <p class="small muted">视频最好是流水线产出的片段：1 条视频 + 4 条音轨（原音 / 伴奏 / 人声 / 左伴右唱）。只有一条音轨也能用，在界面左上角把音轨换成“原音”即可。</p>
 </section>
 
 <!-- ============================================================ 02 -->
@@ -506,16 +495,14 @@ footer a{color:var(--muted)}
 
   <div class="tree"><b>歌词校对台\</b>
 ├─ run.bat              <i>双击这个启动</i>
-├─ launch.py            <i>选端口 / 开浏览器 / 起服务</i>
 ├─ app\                 <i>程序本体（不用动）</i>
-├─ workenv\             <i>自带 Python 运行时（不能少）</i>
-├─ ffmpeg\              <i>自带 ffmpeg.exe（不能少）</i>
+├─ workenv\             <i>自带运行环境（不能少）</i>
+├─ ffmpeg\              <i>自带 ffmpeg（不能少）</i>
 └─ data\                <i>工程素材，一个子文件夹一个项目</i>
    └─ 穆桂英挂帅\
-      ├─ video.mp4
+      ├─ 视频
       ├─ lyrics_ocr.txt
-      ├─ lyrics.json
-      └─ 穆桂英挂帅_14520_qrc.txt</div>
+      └─ …（进度和导出文件）</div>
 
   <div class="callout danger"><b>黑窗口一闪就没了？</b>　几乎都是压缩包没解压完整（最常见是少了 <code>workenv</code> 文件夹）。重新完整解压一次，不要在压缩包里直接运行。</div>
   <div class="callout"><b>用完怎么关？</b>　先关浏览器页面，再关黑色命令行窗口。文件都已保存到工程目录，不会因为关窗口丢失。</div>
@@ -543,7 +530,7 @@ footer a{color:var(--muted)}
           <div class="sc-input"><span class="ph">留空则用视频文件名</span></div>
         </div>
         <div class="sc-actions" data-region="4"><span class="sc-btn">导入</span></div>
-        <div class="sc-status">预处理完成：12 条字幕 / 96 个语音 token / 8 处替换</div>
+        <div class="sc-status">预处理完成，正在进入校对界面…</div>
         <div class="sc-existing">
           <div class="sc-existing-head">已有项目（放在工具的 data 目录下）</div>
           <div class="sc-item-row"><div class="sc-item" data-region="5">穆桂英挂帅 · 01:32</div><span class="sc-del" data-region="6">删除</span></div>
@@ -579,7 +566,7 @@ footer a{color:var(--muted)}
     <div class="step">
       <h4>歌词文件</h4>
       <p>输入视频路径后自动带出：去掉视频最后一个后缀，拼 <code>_ocr.txt</code>。例如 <code>ep01.mp4</code> → <code>ep01_ocr.txt</code>，<code>ep01_v2.mkv</code> → <code>ep01_v2_ocr.txt</code>。</p>
-      <p class="sub">文件不在同目录、或名字不按这个规则，直接手动改这一行。必须是 <code>[字幕]</code> + <code>[语音]</code> 对比文件；旧 QRC 初稿或纯文本会被拒绝。</p>
+      <p class="sub">文件不在同目录、或名字不按这个规则，直接手动改这一行。文件里要有 <code>[字幕]</code> 和 <code>[语音]</code> 两种行。</p>
     </div>
     <div class="step">
       <h4>项目名（可留空）</h4>
@@ -587,19 +574,15 @@ footer a{color:var(--muted)}
     </div>
     <div class="step">
       <h4>点「导入」</h4>
-      <p>工具会复制视频、读取歌词、自动跑预处理，然后直接进入校对界面。成功时页面下方会闪现一行统计：多少条字幕、多少个语音 token、多少处同字数替换。</p>
+      <p>工具会复制视频、读取歌词、自动整理成逐字初稿，然后直接进入校对界面。稍等片刻即可。</p>
     </div>
   </div>
 
-  <p class="small muted">如果文件里只有 <code>[字幕]</code> 没有 <code>[语音]</code>，也能导入，但所有行都会变成无语音占位（<code>？</code>），没法真正对轴；正常请让上游提供带 <code>[语音]</code> 的对比文件。</p>
-  <div class="callout warn"><b>歌词文件必须是 UTF-8。</b>　如果提示“歌词文件不是 UTF-8 编码”，用记事本另存为 UTF-8，或回到上游重新导出。工具原样保存你的歌词文件，不会改它。</div>
+  <div class="callout warn"><b>歌词文件必须是 UTF-8。</b>　如果提示编码不对，用记事本另存为 UTF-8，或回到上游重新导出。</div>
 
   <h3>已有项目与删除</h3>
-  <p>导入过的项目会出现在启动页下方。点项目名直接进入，进度还在；点右侧「删除」会弹窗确认，确认后连同该项目的视频、歌词、QRC 一起删掉，<b>不进回收站，不能恢复</b>。</p>
-  <p>也可以手动把视频和 <code>lyrics_ocr.txt</code> 放进 <code>data\&lt;项目名&gt;\</code>，刷新页面即可出现在列表里。没有 <code>lyrics_ocr.txt</code> 的旧工程不会显示。</p>
-  <p>改到一半想换项目：点左上角「返回」回启动页。切换前会自动保存；保存失败会留在当前工程并提示，不会带着坏文本离开。</p>
-
-  <div class="callout"><b>导入后工程目录里有什么？</b>　<code>video.mp4</code>（或原扩展名）、<code>lyrics_ocr.txt</code>（原始对比文件，永不修改）、<code>lyrics.json</code>（当前进度）、<code>&lt;base&gt;_&lt;首字ms&gt;_qrc.txt</code>（交付物）、<code>.cache\</code>（抽轨与预览缓存）。</div>
+  <p>导入过的项目会出现在启动页下方。点项目名直接进入，进度还在；点右侧「删除」会弹窗确认，确认后视频、歌词和导出文件一起删掉，<b>不能恢复</b>。</p>
+  <p>改到一半想换项目：点左上角「返回」回启动页。切换前会自动保存；保存失败会留在当前工程并提示。</p>
 </section>
 
 <!-- ============================================================ 04 -->
@@ -733,9 +716,8 @@ footer a{color:var(--muted)}
     <span><i class="sw" style="background:rgba(226,75,74,.16);border:1px solid #e8b4b3"></i>红色浅带：当前字的时间范围</span>
     <span><i class="sw" style="background:rgba(24,95,165,.14);border:1px solid #c9dcf0"></i>蓝色浅带：当前行的时间范围</span>
     <span><i class="sw" style="background:#dfe3ea"></i>灰色块：其它行的字</span>
-    <span><i class="sw" style="background:rgba(24,95,165,.14);border:1px solid #8fb3d6"></i>蓝色选区：循环播放区间</span>
   </div>
-  <p class="small muted">字块条和波形共用同一根时间轴：波形缩放、平移时，字块会跟着动；一个字块正好落在它那段波形下面。</p>
+  <p class="small muted">字块条和波形共用同一根时间轴，缩放、平移时一起动。</p>
 </section>
 
 <!-- ============================================================ 05 -->
@@ -764,12 +746,11 @@ footer a{color:var(--muted)}
     </div>
     <div class="step">
       <h4>保存：Ctrl+S</h4>
-      <p>按 <kbd>Ctrl</kbd> + <kbd>S</kbd>，或点工具条右侧「保存」。编辑器头部角标变成“已保存”就落盘了：工程目录里的 <code>lyrics.json</code> 和交付 QRC 会一起更新。</p>
+      <p>按 <kbd>Ctrl</kbd> + <kbd>S</kbd>，或点工具条右侧「保存」。编辑器头部角标变成“已保存”就写好了。</p>
     </div>
   </div>
 
-  <div class="callout danger"><b>重要：点击波形只移动播放头，永远不改字的时间。</b>　这是故意设计的，防止手滑。改时间只有三种入口：拖选中字的边界、按 <kbd>I</kbd> / <kbd>O</kbd>、按 <kbd>[</kbd> <kbd>]</kbd> <kbd>;</kbd> <kbd>'</kbd> 微调。</div>
-  <div class="callout"><b>高级拖拽：</b>拖边界时按住 <kbd>Shift</kbd> 会吸附到相邻字的边界；按住 <kbd>Alt</kbd> 拖动是整行平移。刚开始可以不用，先把基本操作练熟。</div>
+  <div class="callout danger"><b>重要：点击波形只移动播放头，永远不改字的时间。</b>　这是故意设计的，防止手滑。改时间用拖边界、<kbd>I</kbd> / <kbd>O</kbd> 或微调键。</div>
 
   <figure class="fig-scroll">
     <svg class="fig-svg" viewBox="0 0 960 300" role="img" aria-label="选字、拖边界、I/O 定起止的三种操作">
@@ -892,71 +873,71 @@ footer a{color:var(--muted)}
     <figcaption><b>图 5</b>　左：空隙可以填满，但会停在后字起点前 1ms；右：start 拖过 end 后两根光标交换，旧 end 变成新 start。</figcaption>
   </figure>
 
-  <h3>缩放与平移</h3>
-  <figure class="fig-scroll">
-    <svg class="fig-svg" viewBox="0 0 960 230" role="img" aria-label="全曲、本行、滚轮三种缩放方式">
-      <text x="20" y="20" class="s-title">看远处用全曲，抠细节用本行</text>
-
-      <rect x="20" y="34" width="290" height="176" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
-      <text x="38" y="58" class="s-title">整曲波形</text>
-      <text x="38" y="76" class="s-note">F / 双击波形 / 工具条按钮</text>
-      <rect x="40" y="96" width="250" height="50" fill="#eef0f4"/>
-      <path d="M40 121h250" stroke="#b9c3d1" stroke-width="1"/>
-      <rect x="120" y="96" width="50" height="50" fill="rgba(24,95,165,.18)"/>
-      <text x="165" y="164" text-anchor="middle" class="s-note">全曲缩略，方便找位置</text>
-      <text x="40" y="188" class="s-note">再按一次也不会有副作用</text>
-
-      <rect x="335" y="34" width="290" height="176" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
-      <text x="353" y="58" class="s-title">本行波形</text>
-      <text x="353" y="76" class="s-note">Z / 工具条「本行波形」</text>
-      <rect x="355" y="96" width="250" height="50" fill="#eef0f4"/>
-      <path d="M355 121h250" stroke="#b9c3d1" stroke-width="1"/>
-      <rect x="365" y="96" width="190" height="50" fill="rgba(24,95,165,.18)"/>
-      <text x="460" y="164" text-anchor="middle" class="s-note">当前句 ±0.3s，跳转 + 放大一步到位</text>
-      <text x="355" y="188" class="s-note">不要求先选字</text>
-
-      <rect x="650" y="34" width="290" height="176" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
-      <text x="668" y="58" class="s-title">滚轮缩放 / 平移</text>
-      <text x="668" y="76" class="s-note">以鼠标位置为中心；Shift+滚轮平移</text>
-      <rect x="670" y="96" width="250" height="50" fill="#eef0f4"/>
-      <path d="M670 121h250" stroke="#b9c3d1" stroke-width="1"/>
-      <line x1="795" y1="90" x2="795" y2="152" stroke="#185fa5" stroke-width="1.5"/>
-      <path d="M789 90h12l-6 7z" fill="#185fa5"/>
-      <path d="M780 78l-16 0m32 0 16 0" stroke="#8fb3d6" stroke-width="1.4" marker-end="url(#ar)"/>
-      <text x="795" y="170" text-anchor="middle" class="s-note">向上滚放大，向下滚缩小</text>
-      <text x="670" y="192" class="s-note">缩放范围：全曲 ↔ 至少 200ms</text>
-    </svg>
-    <figcaption><b>图 6</b>　滚轮是唯一的放大/缩小入口；工具条按钮和 Z / F 负责一步到位。</figcaption>
-  </figure>
+  <div class="callout"><b>缩放：</b>滚轮以鼠标位置为中心缩放；按 <kbd>Z</kbd> 或点「本行波形」放大当前句；按 <kbd>F</kbd>、双击波形或点「整曲波形」回到全曲。</div>
 </section>
 
 <!-- ============================================================ 06 -->
 <section id="playback">
   <h2><span class="num">06</span>播放与试听</h2>
-  <p>对轴主要靠耳朵。先把播放控制练熟，效率会高很多。</p>
+  <p>时间主要靠耳朵定。播放条在波形下面，平时用的就几个控件。</p>
 
   <div class="table-wrap">
     <table>
-      <thead><tr><th class="k">按键 / 控件</th><th>作用</th><th>什么时候用</th></tr></thead>
+      <thead><tr><th class="k">控件</th><th>作用</th></tr></thead>
       <tbody>
-        <tr><td class="k"><kbd>Space</kbd></td><td>播放 / 暂停</td><td>最常用；从播放头继续播</td></tr>
-        <tr><td class="k"><kbd>S</kbd></td><td>播放当前行</td><td>整行听一遍，确认句子连贯</td></tr>
-        <tr><td class="k"><kbd>Q</kbd></td><td>当前字起点前 0.5s</td><td>反复听一个字怎么起</td></tr>
-        <tr><td class="k"><kbd>W</kbd></td><td>当前字终点后 0.5s</td><td>听字尾有没有拖长/吞音</td></tr>
-        <tr><td class="k"><kbd>E</kbd></td><td>行首起 0.5s</td><td>听这一句的开头</td></tr>
-        <tr><td class="k"><kbd>D</kbd></td><td>行尾前 0.5s</td><td>听这一句的收尾</td></tr>
-        <tr><td class="k"><kbd>←</kbd> <kbd>→</kbd></td><td>播放头 ∓1 秒（加 Shift ∓5 秒）</td><td>快速找位置</td></tr>
-        <tr><td class="k">倍速下拉</td><td>1.0 / 0.7 / 0.5 / 0.3 / 0.2，默认 0.5</td><td>0.5 听字头字尾最稳；熟练后可 0.7</td></tr>
-        <tr><td class="k">空白处拖一下</td><td>选中一段并循环播放</td><td>同一句反复听，不用反复点</td></tr>
-        <tr><td class="k">「清除选区」</td><td>取消循环区间</td><td>听完恢复普通播放</td></tr>
-        <tr><td class="k">音轨下拉</td><td>原音 / 伴奏 / 人声 / 左伴右唱</td><td>默认人声；波形空白时换原音</td></tr>
+        <tr><td class="k"><kbd>Space</kbd></td><td>播放 / 暂停</td></tr>
+        <tr><td class="k"><kbd>S</kbd></td><td>播放当前行</td></tr>
+        <tr><td class="k">倍速下拉</td><td>1.0 / 0.7 / 0.5 / 0.3 / 0.2，默认 0.5。0.5 听字头字尾最稳</td></tr>
+        <tr><td class="k">音轨下拉</td><td>默认人声；波形空白时换原音</td></tr>
       </tbody>
     </table>
   </div>
 
-  <div class="callout"><b>为什么默认人声？</b>　人声轨去掉了伴奏，字头字尾最清楚，打轴最准。想听整体效果时再切回原音。切轨不会重置缩放、播放头和选区，只会换波形与声音。</div>
-  <div class="callout warn"><b>Q / W / E / D 需要先选中一个字。</b>　它们都围绕“当前字”工作；没选字时按了不会有反应。</div>
-  <div class="callout"><b>循环选区怎么用？</b>　在波形空白处按住左键拖出一段蓝色区域，松开后自动循环播放。播放条会出现「循环 00:12.0–00:15.0」的提示；点「清除选区」结束。</div>
+  <div class="callout"><b>默认人声：</b>人声轨去掉了伴奏，字头字尾最清楚；想听整体效果再切回原音。切轨不会重置缩放和播放头。</div>
+
+  <h3>循环选区：同一句反复听</h3>
+  <figure class="fig-scroll">
+    <svg class="fig-svg" viewBox="0 0 960 270" role="img" aria-label="在波形上拖出选区并循环播放的示意">
+      <rect x="20" y="34" width="920" height="140" rx="10" fill="#fff" stroke="#e5e6eb"/>
+      <rect x="20" y="34" width="920" height="18" fill="#fafbfc"/>
+      <g stroke="#eef0f4" stroke-width="1">
+        <path d="M20 52h920M20 82h920M20 112h920M20 142h920"/>
+        <path d="M250 52v122M480 52v122M710 52v122"/>
+      </g>
+      <text x="26" y="47" font-size="8" fill="#86909c">0:00</text>
+      <text x="268" y="47" font-size="8" fill="#86909c">0:10</text>
+      <text x="524" y="47" font-size="8" fill="#86909c">0:20</text>
+      <text x="780" y="47" font-size="8" fill="#86909c">0:30</text>
+
+      <svg x="20" y="52" width="920" height="122" viewBox="0 0 920 122" preserveAspectRatio="none" data-wave="41" data-w="920" data-h="122">
+        <path class="wave" fill="#3d4553" opacity=".55" d=""/>
+      </svg>
+
+      <rect x="288" y="52" width="192" height="122" fill="rgba(24,95,165,.16)" stroke="#185fa5" stroke-width="1.2" stroke-dasharray="4 3"/>
+      <line x1="327" y1="52" x2="327" y2="174" stroke="#185fa5" stroke-width="1.5"/>
+
+      <circle cx="302" cy="68" r="8" fill="#185fa5" stroke="#fff" stroke-width="1.4"/>
+      <text x="302" y="72" text-anchor="middle" class="s-badge">1</text>
+
+      <rect x="20" y="190" width="920" height="50" rx="8" fill="#fff" stroke="#e5e6eb"/>
+      <rect x="310" y="203" width="54" height="24" rx="4" fill="#185fa5"/>
+      <text x="337" y="219" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">播放</text>
+      <text x="380" y="219" font-size="11" fill="#1d2129" font-family="Consolas,monospace">00:12.4 / 00:36.0</text>
+      <text x="482" y="219" font-size="11" fill="#86909c">倍速 0.5</text>
+      <rect x="560" y="202" width="170" height="24" rx="12" fill="#e8f1fb"/>
+      <text x="645" y="218" text-anchor="middle" font-size="10.5" fill="#185fa5">循环 00:10.5–00:18.0</text>
+      <rect x="744" y="203" width="76" height="22" rx="4" fill="#fff" stroke="#e5e6eb"/>
+      <text x="782" y="218" text-anchor="middle" font-size="10.5" fill="#4e5969">清除选区</text>
+
+      <circle cx="548" cy="214" r="8" fill="#185fa5" stroke="#fff" stroke-width="1.4"/>
+      <text x="548" y="218" text-anchor="middle" class="s-badge">2</text>
+      <circle cx="732" cy="214" r="8" fill="#185fa5" stroke="#fff" stroke-width="1.4"/>
+      <text x="732" y="218" text-anchor="middle" class="s-badge">3</text>
+
+      <text x="20" y="262" class="s-note">① 在波形空白处拖出选区　② 播放条出现循环提示　③ 点「清除选区」结束</text>
+    </svg>
+    <figcaption><b>图 6</b>　循环选区：在波形空白处拖一下，就会反复播放这一段；点「清除选区」恢复普通播放。</figcaption>
+  </figure>
 </section>
 
 <!-- ============================================================ 07 -->
@@ -1047,24 +1028,24 @@ footer a{color:var(--muted)}
         <circle cx="748" cy="120" r="9" fill="#185fa5"/>
         <text x="748" y="124" text-anchor="middle" class="s-badge">2</text>
         <text x="764" y="126" class="s-title">[字幕] 是参考</text>
-        <text x="764" y="144" class="s-sub">OCR 的句子与文本；可改，</text>
-        <text x="764" y="161" class="s-sub">但不参与校验、不参与导出</text>
+        <text x="764" y="144" class="s-sub">字幕识别结果；可改，</text>
+        <text x="764" y="161" class="s-sub">但不影响时间，也不参与导出</text>
       </g>
 
       <g class="fig-callout" data-region="3">
         <circle cx="748" cy="184" r="9" fill="#185fa5"/>
         <text x="748" y="188" text-anchor="middle" class="s-badge">3</text>
-        <text x="764" y="190" class="s-title">[语音] 的括号是权威窗口</text>
-        <text x="764" y="208" class="s-sub">[start,dur] = win_start / win_end，</text>
-        <text x="764" y="225" class="s-sub">L1 校验用它判断字有没有越界</text>
+        <text x="764" y="190" class="s-title">[语音] 的括号是时间范围</text>
+        <text x="764" y="208" class="s-sub">方括号里的 [start,dur] 是这一行</text>
+        <text x="764" y="225" class="s-sub">允许的范围，字不能超出</text>
       </g>
 
       <g class="fig-callout" data-region="4">
         <circle cx="748" cy="248" r="9" fill="#e24b4a"/>
         <text x="748" y="252" text-anchor="middle" class="s-badge">4</text>
-        <text x="764" y="254" class="s-title">每个 字(start,dur) = 一个字</text>
-        <text x="764" y="272" class="s-sub">时间为毫秒；dur 是时长，</text>
-        <text x="764" y="289" class="s-sub">end = start + dur</text>
+        <text x="764" y="254" class="s-title">每个字后面是一对时间</text>
+        <text x="764" y="272" class="s-sub">字(start,dur)：开始时间和时长，</text>
+        <text x="764" y="289" class="s-sub">单位是毫秒</text>
       </g>
 
       <g class="fig-callout" data-region="5">
@@ -1078,108 +1059,44 @@ footer a{color:var(--muted)}
         <circle cx="748" cy="396" r="9" fill="#d93025"/>
         <text x="748" y="400" text-anchor="middle" class="s-badge">6</text>
         <text x="764" y="402" class="s-title" fill="#d93025">行号旁红点 = 这块有问题</text>
-        <text x="764" y="420" class="s-sub">悬停行号看原因；点右上角摘要可定位</text>
+        <text x="764" y="420" class="s-sub">点右上角的问题摘要可定位</text>
       </g>
     </svg>
-    <figcaption><b>图 7</b>　文本编辑器的结构：行号、[字幕]、[语音]、逐字 token、空行、问题红点。编号可以悬停。</figcaption>
+    <figcaption><b>图 7</b>　文本编辑器的结构：行号、[字幕]、[语音]、逐字时间、空行、问题红点。编号可以悬停。</figcaption>
   </figure>
 
   <h3>两种行分别管什么</h3>
   <div class="two-col">
     <div class="card">
-      <h4><code>[字幕] [start,dur]文本</code></h4>
-      <p>来自 OCR，负责“这句话是什么、大概在哪一段”。它只做参考和展示：改它不会改字的时间，也不参与保存校验和 QRC 导出。</p>
+      <h4><code>[字幕]</code>：参考</h4>
+      <p>字幕识别的结果，帮你判断这句话是什么、大概在哪一段。改它不会改字的时间，也不参与导出。</p>
       <p class="small muted">一个块可以没有 [字幕]；有的话通常放在 [语音] 上一行。</p>
     </div>
     <div class="card">
-      <h4><code>[语音] [start,dur]字(start,dur)…</code></h4>
-      <p>来自 ASR，负责“每个字什么时候唱”。方括号里的 <code>[start,dur]</code> 是这个块的权威窗口，校验字有没有越界时以它为准；真正导出的是每个字自己的起止。</p>
-      <p class="small muted">一条 [语音] 行就是一行歌词；行首和行尾时间由首字/末字自动决定。</p>
+      <h4><code>[语音]</code>：真正要校对的行</h4>
+      <p>每个字后面括号里的两个数，就是这个字的开始时间和时长。方括号里的时间是这一行的允许范围，字不能超出它。</p>
+      <p class="small muted">一条 [语音] 行就是一行歌词。</p>
     </div>
   </div>
 
   <h3>直接改文本</h3>
-  <p>右侧文本框可以直接编辑，像改普通文本一样：改错字、改标点、增删整块。改完点「保存修改」或按 <kbd>Ctrl</kbd> + <kbd>S</kbd>，工具会走一次完整校验，全过才落盘。</p>
-  <div class="callout"><b>保存 = 提交。</b>　不是“先存着以后再说”。每次保存都会：解析文本 → 合并新旧块 → 校验行内/行间时间 → 写 <code>lyrics.json</code> 和 QRC。任何一步不过，都会拦住并保持原样。</div>
+  <p>右侧文本框可以直接编辑：改错字、改标点、增删整块。改完点「保存修改」或按 <kbd>Ctrl</kbd> + <kbd>S</kbd>。保存时会先检查格式和时间，有问题会拦住并指出第几块，不会写坏文件。</p>
 
-  <h3>增删块与拆行</h3>
-  <div class="table-wrap">
-    <table>
-      <thead><tr><th>操作</th><th>支持</th><th>说明</th></tr></thead>
-      <tbody>
-        <tr><td>改字 / 改整行文本</td><td class="s-green">支持</td><td>直接改文本框；保存时按逐字文本签名做 LCS 锚定合并，尽量保留原来的 OCR/ASR 字段。</td></tr>
-        <tr><td>加一块 / 删一块</td><td class="s-green">支持</td><td>加一条 <code>[语音]</code> 行就是加一块；删掉就是删一块。新增行必须把时间写完整，工具不会自动顺延或均分。</td></tr>
-        <tr><td>拆行 / 合并行</td><td class="s-warn">暂不支持</td><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd> / <kbd>Ctrl</kbd> + <kbd>M</kbd> 只会提示。需要改句子结构时，重新生成对比文件再导入。</td></tr>
-        <tr><td>多出的旧行</td><td class="s-green">自动回收</td><td>文本里删掉的块，旧数据进本次会话的回收站；后面再加回来还能恢复字段。</td></tr>
-      </tbody>
-    </table>
-  </div>
+  <h3>增删整块</h3>
+  <p>加一条 <code>[语音]</code> 行就是加一块，删掉就是删一块；新增行的时间要写完整，工具不会自动顺延。拆行/合并行暂不支持，需要改句子结构就重新生成对照文件再导入。</p>
 
-  <div class="callout warn"><b>文本框有未保存修改时，波形区会锁定。</b>　编辑器头部显示「未提交 · 波形区已锁定」，拖边界、添删字、改字、时间微调都无效；播放、切轨、缩放、点行仍然可用。先保存，或点一下波形区触发提交检测，通过后才解锁。</div>
-
-  <h3>保存时到底检查什么</h3>
-  <figure class="fig-scroll">
-    <svg class="fig-svg" viewBox="0 0 960 330" role="img" aria-label="保存时的 L0 到 L2 校验流程">
-      <text x="20" y="20" class="s-title">保存 / 提交的四道关</text>
-
-      <rect x="20" y="42" width="132" height="64" rx="8" fill="#fff" stroke="#d9dce3"/>
-      <text x="86" y="68" text-anchor="middle" class="s-title">文本 / 波形修改</text>
-      <text x="86" y="88" text-anchor="middle" class="s-note">候选新状态</text>
-
-      <rect x="180" y="42" width="132" height="64" rx="8" fill="#e8f1fb" stroke="#b9cfe6"/>
-      <text x="246" y="68" text-anchor="middle" class="s-title">L0 语法</text>
-      <text x="246" y="88" text-anchor="middle" class="s-note">行格式 / 配对 / 标记</text>
-
-      <rect x="340" y="42" width="132" height="64" rx="8" fill="#e8f1fb" stroke="#b9cfe6"/>
-      <text x="406" y="68" text-anchor="middle" class="s-title">结构合并</text>
-      <text x="406" y="88" text-anchor="middle" class="s-note">新旧块 LCS 锚定</text>
-
-      <rect x="500" y="42" width="132" height="64" rx="8" fill="#e8f1fb" stroke="#b9cfe6"/>
-      <text x="566" y="68" text-anchor="middle" class="s-title">L1 行内</text>
-      <text x="566" y="88" text-anchor="middle" class="s-note">窗口 / 零时长 / 字交叉</text>
-
-      <rect x="660" y="42" width="132" height="64" rx="8" fill="#e8f1fb" stroke="#b9cfe6"/>
-      <text x="726" y="68" text-anchor="middle" class="s-title">L2 行间</text>
-      <text x="726" y="88" text-anchor="middle" class="s-note">相邻行不重叠 / 不倒挂</text>
-
-      <rect x="820" y="42" width="120" height="64" rx="8" fill="#eef7e6" stroke="#b7d8a2"/>
-      <text x="880" y="68" text-anchor="middle" class="s-title" fill="#3b6d11">落盘</text>
-      <text x="880" y="88" text-anchor="middle" class="s-note">json + QRC</text>
-
-      <path d="M152 74h22" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
-      <path d="M312 74h22" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
-      <path d="M472 74h22" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
-      <path d="M632 74h22" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
-      <path d="M792 74h22" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
-
-      <rect x="180" y="156" width="600" height="56" rx="8" fill="#fdecea" stroke="#f0b4b1"/>
-      <text x="480" y="180" text-anchor="middle" class="s-title" fill="#d93025">任何一道不过：拦住，不写盘</text>
-      <text x="480" y="199" text-anchor="middle" class="s-note">文本与内存模型保持提交前状态；错误条列出第一条 + 还有 N 条</text>
-
-      <path d="M246 106v50" stroke="#e24b4a" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ar)"/>
-      <path d="M566 106v50" stroke="#e24b4a" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ar)"/>
-      <path d="M726 106v50" stroke="#e24b4a" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ar)"/>
-
-      <text x="20" y="248" class="s-sub">L0 语法：每行必须是可解析的 [字幕] / [语音]；[语音] 行必须配对完整。</text>
-      <text x="20" y="270" class="s-sub">L1 行内：块窗口正时长；首字不早于窗口起点、末字不晚于窗口终点；每字正时长；相邻字不交叉。</text>
-      <text x="20" y="292" class="s-sub">L2 行间：按文本顺序，相邻两行的前一行 end 不能大于后一行 start（首尾相接可以）。</text>
-      <text x="20" y="314" class="s-note">只提示、不阻断的：单行时长 &lt; 500ms；整行时间越出视频总时长。</text>
-    </svg>
-    <figcaption><b>图 8</b>　保存不是“写入磁盘”这么简单，而是一次完整提交：四道关全过才落盘。</figcaption>
-  </figure>
+  <div class="callout warn"><b>文本框有未保存修改时，波形区会锁定。</b>　编辑器头部显示「未提交 · 波形区已锁定」，先保存或点一下波形区，通过检查后就解锁。</div>
 
   <h3>报错怎么看</h3>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>现象</th><th>含义</th><th>怎么处理</th></tr></thead>
+      <thead><tr><th>现象</th><th>怎么处理</th></tr></thead>
       <tbody>
-        <tr><td>编辑器头部「N 个问题」/ 行号旁红点</td><td>切行预检发现问题，只提示不阻断</td><td>点右上角摘要，浮层里逐条点，定位到出问题的块</td></tr>
-        <tr><td>头部下方红色错误条</td><td>提交被拦；第一条问题 + 还有 N 条</td><td>点整条跳到问题块；改完再保存；也可「还原到已保存版本」</td></tr>
-        <tr><td>第 N 块没有任何字</td><td>L1：块里没有 token</td><td>补一个字，或把整块删掉；想留空位写 <code>？(start,dur)</code></td></tr>
-        <tr><td>时长为 0ms</td><td>L1：某个字 start == end</td><td>给它一个正时长，或删掉这个字</td></tr>
-        <tr><td>超出本行窗口</td><td>L1：首字早于窗口起点 / 末字晚于窗口终点</td><td>改字的时间，或改 [语音] 的窗口括号</td></tr>
-        <tr><td>字块交叉 / 行时间重叠、倒挂</td><td>L1 / L2：相邻字或相邻行时间压住了</td><td>拖开边界；相邻行相接（==）是允许的</td></tr>
-        <tr><td>还是插字占位符「※」</td><td>添加了字但没填真字</td><td>双击字块改成真正的字；导出前会再体检一次</td></tr>
+        <tr><td>行号旁红点 / 「N 个问题」</td><td>这块可能有问题。点右上角问题摘要，逐条点过去改。</td></tr>
+        <tr><td>红色错误条</td><td>保存被拦住。按提示改第几块；也可以点「还原到已保存版本」放弃这次修改。</td></tr>
+        <tr><td>块里没有字 / 时长为 0</td><td>补一个字，或把这一块删掉。</td></tr>
+        <tr><td>时间超出范围 / 字或行重叠</td><td>拖开边界，或改 [语音] 的时间。相邻行首尾相接是允许的。</td></tr>
+        <tr><td>还有「※」</td><td>添加的字还没填真字。双击字块改成真正的字。</td></tr>
       </tbody>
     </table>
   </div>
@@ -1198,21 +1115,17 @@ footer a{color:var(--muted)}
       <p class="sub">输入 1 个字 = 替换；输入 N 个字 = 把这个字拆成 N 个字，时间在它原来的区间内均分，后续字不动。</p>
     </div>
     <div class="step">
-      <h4>或者选中字后按 Enter</h4>
-      <p>和双击效果一样，适合键盘操作。输入框里按 <kbd>Esc</kbd> 取消。</p>
-    </div>
-    <div class="step">
       <h4>改整行文本</h4>
-      <p>在右侧文本框里直接改那一行，点「保存修改」。注意：文本框有改动时波形区会锁定，保存通过后才解锁。</p>
+      <p>在右侧文本框里直接改那一行，点「保存修改」。文本框有改动时波形区会锁定，保存通过后才解锁。</p>
     </div>
   </div>
 
   <h3>添字：前添字 / 后添字</h3>
-  <p>当 ASR 漏掉一个字，或一句话里多出一个气口，需要在当前字附近插一个占位字 <code>※</code>，再把 <code>※</code> 改成真字。插入位置和分到的时间按下面的规则走：</p>
+  <p>当语音识别漏掉一个字，或一句话里多出一个气口，需要在当前字附近插一个占位字 <code>※</code>，再把 <code>※</code> 改成真字。插入位置和分到的时间按下面的规则走：</p>
 
   <figure class="fig-scroll">
     <svg class="fig-svg" viewBox="0 0 960 420" role="img" aria-label="前添字与后添字在空隙大小不同时的分配规则">
-      <text x="20" y="20" class="s-title">前添字（Insert / 工具条按钮）</text>
+      <text x="20" y="20" class="s-title">前添字（工具条按钮）</text>
 
       <rect x="20" y="34" width="440" height="150" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
       <text x="38" y="58" class="s-title">情况 A：前面空隙 ≥ 50ms</text>
@@ -1233,7 +1146,7 @@ footer a{color:var(--muted)}
       <text x="748" y="156" text-anchor="end" class="s-note">当前字：后 60%</text>
       <text x="528" y="174" class="s-note">行首时没有空隙，直接从当前字前 40% 开始</text>
 
-      <text x="20" y="228" class="s-title">后添字（完全镜像）</text>
+      <text x="20" y="228" class="s-title">后添字（规则对称）</text>
 
       <rect x="20" y="242" width="440" height="150" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
       <text x="38" y="266" class="s-title">情况 C：后面空隙 ≥ 50ms</text>
@@ -1254,127 +1167,64 @@ footer a{color:var(--muted)}
       <text x="748" y="364" text-anchor="end" class="s-note">新字：后 40% + 空隙</text>
       <text x="528" y="382" class="s-note">行末不占用窗口余量，后面的字不动</text>
     </svg>
-    <figcaption><b>图 9</b>　添字的时间分配：先看空隙。≥50ms 就填满空隙；不足 50ms 或到行首/行末，就分走当前字 40%。</figcaption>
+    <figcaption><b>图 8</b>　添字的时间分配：先看空隙。≥50ms 就填满空隙；不足 50ms 或到行首/行末，就分走当前字 40%。</figcaption>
   </figure>
 
   <div class="two-col">
     <div class="card">
       <h4>前添字</h4>
-      <p>快捷键 <kbd>Insert</kbd>，或工具条「前添字」。在当前字<b>之前</b>插入 <code>※</code>。</p>
-      <p class="small muted">前面空隙 ≥50ms：新字填满空隙；不足 50ms 或行首：空隙连同当前字前 40% 给新字。</p>
+      <p>点工具条「前添字」，在当前字<b>之前</b>插入 <code>※</code>。前面空隙够就填满，不够就分走当前字前 40%。</p>
     </div>
     <div class="card">
       <h4>后添字</h4>
-      <p>工具条「后添字」。在当前字<b>之后</b>插入 <code>※</code>，是前添字的完全镜像。</p>
-      <p class="small muted">后面空隙 ≥50ms：新字填满空隙；不足 50ms 或行末：新字分走当前字后 40%，后面的字不动。</p>
+      <p>点工具条「后添字」，在当前字<b>之后</b>插入 <code>※</code>。规则和前添字对称，后面空隙不够就分走当前字后 40%。</p>
     </div>
   </div>
 
-  <p class="small muted">如果当前字太短、分不出两段，工具会提示“无法插字”；先把字拖长一点再插。</p>
-
   <h3>删字</h3>
-  <p>选中字后按 <kbd>Delete</kbd>，或点工具条「删字」。如果这一行只剩这一个字，整行会一起删掉。删多了用 <kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销。</p>
+  <p>选中字后点工具条「删字」。如果这一行只剩这一个字，整行会一起删掉。改错了按 <kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销。</p>
 
-  <div class="callout danger"><b><code>※</code> 不是真正的歌词字。</b>　它只是插字占位符。导出前工具会做一次无条件体检，只要还有 <code>※</code> 就阻止下载。记得双击它改成真字。</div>
-  <div class="callout"><b>撤销范围：</b>　波形区的修改走工具自己的撤销栈（<kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd>）；文本框里的输入走浏览器原生撤销。保存成功后，波形区的撤销栈会清空，避免和已落盘内容分叉。</div>
+  <div class="callout danger"><b><code>※</code> 不是真正的歌词字。</b>　它只是插字占位符。导出前会检查，只要还有 <code>※</code> 就阻止下载。记得双击它改成真字。</div>
 </section>
 
 <!-- ============================================================ 09 -->
 <section id="save">
   <h2><span class="num">09</span>保存与导出</h2>
-  <p>「保存」和「导出」解决的是一件事的两半：保存把进度写进工程目录；导出再跑一次体检，把 QRC 下载给你。</p>
+  <p>保存把进度写下来；导出把 QRC 下载给你。</p>
 
   <div class="cards">
     <div class="card">
       <h4>保存（Ctrl+S）</h4>
-      <p>写 <code>lyrics.json</code>，并重新生成工程目录里的交付 QRC。中途关掉工具，下次打开还能接着改。</p>
+      <p>保存当前进度。中途关掉工具，下次打开还能接着改。</p>
     </div>
     <div class="card">
       <h4>导出歌词（右上角）</h4>
-      <p>有未保存修改会先保存；然后做一次只读体检（占位符、L1/L2）；通过才下载 QRC 到浏览器默认下载目录。</p>
+      <p>有未保存修改会先保存；检查通过后下载 QRC。文件名形如 <code>ep01_14520_qrc.txt</code>。</p>
     </div>
   </div>
 
-  <figure class="fig-scroll">
-    <svg class="fig-svg" viewBox="0 0 960 230" role="img" aria-label="导出流程与文件名规则">
-      <text x="20" y="20" class="s-title">导出只做三件事</text>
-
-      <rect x="20" y="42" width="200" height="66" rx="8" fill="#fff" stroke="#d9dce3"/>
-      <text x="120" y="68" text-anchor="middle" class="s-title">1　必要时先保存</text>
-      <text x="120" y="88" text-anchor="middle" class="s-note">有脏修改才写盘</text>
-
-      <rect x="260" y="42" width="230" height="66" rx="8" fill="#e8f1fb" stroke="#b9cfe6"/>
-      <text x="375" y="68" text-anchor="middle" class="s-title">2　只读体检</text>
-      <text x="375" y="88" text-anchor="middle" class="s-note">※ 占位 / L1 / L2 / 空模型</text>
-
-      <rect x="530" y="42" width="200" height="66" rx="8" fill="#eef7e6" stroke="#b7d8a2"/>
-      <text x="630" y="68" text-anchor="middle" class="s-title">3　浏览器下载</text>
-      <text x="630" y="88" text-anchor="middle" class="s-note">QRC 文本</text>
-
-      <path d="M220 75h28" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
-      <path d="M490 75h28" stroke="#8fb3d6" stroke-width="1.5" marker-end="url(#ar)"/>
-
-      <rect x="760" y="42" width="180" height="66" rx="8" fill="#fdecea" stroke="#f0b4b1"/>
-      <text x="850" y="68" text-anchor="middle" class="s-title" fill="#d93025">体检不过</text>
-      <text x="850" y="88" text-anchor="middle" class="s-note">阻止下载，先改问题</text>
-      <path d="M490 108v0" stroke="none"/>
-      <path d="M375 108v22h390v-14" fill="none" stroke="#e24b4a" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ar)"/>
-
-      <rect x="20" y="148" width="920" height="58" rx="8" fill="#fbfcfd" stroke="#e5e6eb"/>
-      <text x="38" y="172" class="s-mono" font-size="11">文件名：&lt;输入名去掉 _ocr&gt;_&lt;第一个真实字的 start_ms&gt;_qrc.txt</text>
-      <text x="38" y="192" class="s-mono" font-size="11" fill="#4e5969">例：ep01_ocr.txt 且首字 14520ms　→　ep01_14520_qrc.txt</text>
-    </svg>
-    <figcaption><b>图 10</b>　导出流程与文件名规则。文件名里的毫秒数是“第一个非 ？字”的 start_ms。</figcaption>
-  </figure>
-
-  <h3>QRC 里有什么</h3>
-  <p>导出文件是一个带壳的 QRC 变体：外面是固定模板，里面是逐字时间。壳里只有 <code>SaveTime</code> 和 <code>LyricContent</code> 会随内容变化；标题固定为“未知”，专辑为“未知专辑”，方便下游统一消费。</p>
-<pre><span class="c">&lt;QrcInfos&gt;</span>
-  <span class="c">&lt;QrcHeadInfo</span> <span class="k">SaveTime</span>=<span class="s">"36"</span> <span class="k">Version</span>=<span class="s">"100"</span><span class="c">/&gt;</span>
-  <span class="c">&lt;LyricInfo</span> <span class="k">LyricCount</span>=<span class="s">"1"</span><span class="c">&gt;</span>
-    <span class="c">&lt;Lyric_1</span> <span class="k">LyricType</span>=<span class="s">"1"</span> <span class="k">LyricContent</span>=<span class="s">"[ti:未知]\n[ar:]\n[al:未知专辑]\n[by:]\n[offset:0]\n
-[14520,8780]小(14520,200)姐(14720,440)好(17080,640)…"</span><span class="c">/&gt;</span>
-  <span class="c">&lt;/LyricInfo&gt;</span>
-<span class="c">&lt;/QrcInfos&gt;</span></pre>
-  <p class="small muted">实际文件是单行转义后的 XML 属性；上面为便于阅读做了换行。导出时会自动过滤“没有语音”的 <code>？</code> 占位行。</p>
-
-  <h3>交付什么</h3>
-  <div class="callout ok"><b>交付物只有一个：</b>工程目录里（以及浏览器下载目录里）的 <code>&lt;base&gt;_&lt;首字ms&gt;_qrc.txt</code>。把这份文件交给流水线即可；<code>lyrics.json</code> 是工具自己的进度文件，不用交付。</div>
-  <div class="callout"><b>旧的 QRC 不会被误当成输入。</b>　导入时只认 <code>[字幕]</code> + <code>[语音]</code> 对比文件；旧 QRC 初稿或纯文本会提示格式不支持。这样可以避免拿半成品当原料。</div>
+  <div class="callout ok"><b>交付：</b>把导出的 <code>_qrc.txt</code> 交给流水线即可。工程目录里也会留一份。</div>
 </section>
 
 <!-- ============================================================ 10 -->
 <section id="keys">
   <h2><span class="num">10</span>快捷键速查</h2>
-  <p>不用全记。先记住 <kbd>Space</kbd>、<kbd>Tab</kbd>、<kbd>I</kbd>、<kbd>O</kbd>、<kbd>Ctrl</kbd>+<kbd>S</kbd> 五个，就够开始干活。</p>
+  <p>不用全记。日常最常用的是这几个：</p>
 
   <div class="table-wrap">
     <table>
       <thead><tr><th class="k">按键</th><th>作用</th></tr></thead>
       <tbody>
+        <tr><td class="k"><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>保存</td></tr>
+        <tr><td class="k"><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>撤销</td></tr>
         <tr><td class="k"><kbd>Space</kbd></td><td>播放 / 暂停</td></tr>
-        <tr><td class="k"><kbd>S</kbd></td><td>播放当前行</td></tr>
-        <tr><td class="k"><kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>D</kbd></td><td>当前字前 0.5s / 后 0.5s / 行首 0.5s / 行尾 0.5s（需先选字）</td></tr>
-        <tr><td class="k"><kbd>←</kbd> <kbd>→</kbd></td><td>播放头 −1s / +1s；加 <kbd>Shift</kbd> 为 −5s / +5s</td></tr>
-        <tr><td class="k"><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd></td><td>下一个字 / 上一个字（会跨行）</td></tr>
-        <tr><td class="k"><kbd>↑</kbd> / <kbd>↓</kbd></td><td>上一行 / 下一行</td></tr>
+        <tr><td class="k">鼠标滚轮</td><td>缩放波形</td></tr>
+        <tr><td class="k"><kbd>I</kbd> / <kbd>O</kbd></td><td>当前字起点 / 终点贴到播放头（先选中字）</td></tr>
         <tr><td class="k"><kbd>Esc</kbd></td><td>取消选中当前字</td></tr>
-        <tr><td class="k"><kbd>[</kbd> / <kbd>]</kbd></td><td>当前字起点 −10ms / +10ms；加 <kbd>Shift</kbd> 为 50ms</td></tr>
-        <tr><td class="k"><kbd>;</kbd> / <kbd>'</kbd></td><td>当前字终点 −10ms / +10ms；加 <kbd>Shift</kbd> 为 50ms</td></tr>
-        <tr><td class="k"><kbd>I</kbd> / <kbd>O</kbd></td><td>当前字起点 / 终点 = 播放头</td></tr>
-        <tr><td class="k"><kbd>Z</kbd></td><td>本行波形：放大到当前句 ±0.3s</td></tr>
-        <tr><td class="k"><kbd>F</kbd> / 双击波形</td><td>整曲波形（适配全曲）</td></tr>
-        <tr><td class="k">滚轮 / <kbd>Shift</kbd>+滚轮</td><td>以光标为中心缩放 / 横向平移</td></tr>
-        <tr><td class="k"><kbd>Enter</kbd></td><td>就地编辑当前字（输入多个字 = 拆分）</td></tr>
-        <tr><td class="k"><kbd>Insert</kbd></td><td>前添字（插入 <code>※</code>）</td></tr>
-        <tr><td class="k"><kbd>Delete</kbd></td><td>删除当前字；行里只剩它时整行删除</td></tr>
-        <tr><td class="k"><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>撤销 / 重做（波形区）</td></tr>
-        <tr><td class="k"><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>保存（文本框聚焦时也生效）</td></tr>
-        <tr><td class="k"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> / <kbd>Ctrl</kbd>+<kbd>M</kbd></td><td>拆行 / 合并行：本版不支持，只提示</td></tr>
       </tbody>
     </table>
   </div>
-  <p class="small muted">焦点在输入框（文本框、字块就地输入框、下拉框）时，除了 <kbd>Ctrl</kbd>+<kbd>S</kbd>，其它快捷键都不拦截，避免打字时误触。</p>
+  <p class="small muted">其它快捷键仍然保留，但日常用按钮和文本编辑就够了；鼠标停在按钮上会显示对应快捷键。</p>
 </section>
 
 <!-- ============================================================ 11 -->
@@ -1383,77 +1233,56 @@ footer a{color:var(--muted)}
 
   <details class="faq" open>
     <summary>双击 run.bat，黑窗口一闪就没了</summary>
-    <div class="a"><p>压缩包没解压完整，最常见是缺少 <code>workenv</code> 文件夹。把 zip 完整解压到一个新目录再试，不要在压缩软件预览里直接运行。还不行就看黑窗口里的报错，通常是缺文件或被安全软件拦截。</p></div>
+    <div class="a"><p>压缩包没解压完整，最常见是缺少 <code>workenv</code> 文件夹。完整解压到一个新目录再试，不要在压缩软件预览里直接运行。</p></div>
   </details>
 
   <details class="faq">
     <summary>启动页「已有项目」里没有我的素材</summary>
-    <div class="a"><p>素材必须放在 <code>data\</code> 下的<b>子文件夹</b>里，且文件夹中要有视频和 <code>lyrics_ocr.txt</code>。放好后刷新页面（F5）。只有旧 QRC 初稿、没有 <code>lyrics_ocr.txt</code> 的工程不会显示。</p></div>
+    <div class="a"><p>素材要放在 <code>data\</code> 下的<b>子文件夹</b>里，且文件夹中要有视频和 <code>lyrics_ocr.txt</code>。放好后刷新页面。</p></div>
   </details>
 
   <details class="faq">
-    <summary>导入失败：找不到文件 / 格式不支持 / 不是 UTF-8</summary>
+    <summary>导入失败：找不到文件 / 格式不支持 / 编码不对</summary>
     <div class="a">
-      <p>· “找不到文件”：路径拼错，或文件被移走。重新复制完整路径。</p>
-      <p>· “歌词文件缺少 [字幕]/[语音] 标记”：拿错文件了，需要 OCR+ASR 对比文件，不是旧 QRC 或纯歌词。</p>
-      <p>· “不是 UTF-8 编码”：用记事本另存为 UTF-8，或让上游重新导出。</p>
-      <p>· 视频扩展名只能是 <code>.mp4 .mkv .mov .webm .m4v .ts</code>。</p>
+      <p>· 找不到文件：路径拼错或文件被移走，重新复制完整路径。</p>
+      <p>· 格式不支持：需要带 <code>[字幕]</code> 和 <code>[语音]</code> 的对照文件。</p>
+      <p>· 编码不对：用记事本另存为 UTF-8，或让上游重新导出。</p>
     </div>
   </details>
 
   <details class="faq">
     <summary>波形是空白</summary>
-    <div class="a"><p>该片段可能只有 1 条音轨，而默认选的是“人声”。把波形区左上角的音轨下拉换成“原音”试试。如果换轨后仍然空白，检查视频里是否真的带音轨（可用播放器打开确认）。</p></div>
-  </details>
-
-  <details class="faq">
-    <summary>视频小窗能关掉吗？为什么有黑边？</summary>
-    <div class="a"><p>不能关（12-02 起去掉了折叠按钮）。小窗高度跟着上方舞台区走，宽度按 16:9 自适应。正常 16:9 窗口不会有黑边；把窗口拖成又高又窄（比如竖屏比例）或很大的 4:3 时，为了给右侧编辑器留宽度，视频上下会出现黑边，这是预期行为。</p></div>
-  </details>
-
-  <details class="faq">
-    <summary>编辑器左边的数字是什么？</summary>
-    <div class="a"><p>块号。每个 <code>[字幕]</code> + <code>[语音]</code> 块编一个号（1..N），和左下角歌词行列表的序号、字块条上的“第 N 行”是同一个数。光标落在块内任一行时，这个号会变蓝；块与块之间的浅色横线是分隔线，末块下面不画。</p></div>
-  </details>
-
-  <details class="faq">
-    <summary>左边歌词行只显示了一部分</summary>
-    <div class="a"><p>歌词行区域和右边波形区（波形 + 滚动条 + 字块条 + 播放条）等高，底边与播放条齐平。行多时在列表里上下滚动即可；点行或用 <kbd>↑</kbd> <kbd>↓</kbd> 翻页时，会自动滚到当前行。</p></div>
+    <div class="a"><p>把波形区左上角的音轨换成“原音”试试。如果仍然空白，检查视频里是否真的带音轨。</p></div>
   </details>
 
   <details class="faq">
     <summary>提示「未提交 · 波形区已锁定」</summary>
-    <div class="a"><p>你在右侧文本框里改了内容但还没保存。工具要求“文本先提交，再改波形”，避免两套时间打架。点「保存修改」/ <kbd>Ctrl</kbd>+<kbd>S</kbd> 提交；如果有问题被拦，先按错误条修；也可以点「还原到已保存版本」放弃这次文本修改。</p></div>
+    <div class="a"><p>右侧文本框有改动还没保存。点「保存修改」或按 <kbd>Ctrl</kbd>+<kbd>S</kbd>；如果有问题被拦，先按提示改，也可以点「还原到已保存版本」放弃这次修改。</p></div>
   </details>
 
   <details class="faq">
     <summary>保存 / 导出被拦住，说还有问题</summary>
-    <div class="a"><p>点右上角的问题摘要或红色错误条，会列出「第 N 块 · 问题类型」，点一条就定位过去。常见原因：块里没有字、字时长 0、字超出 <code>[语音]</code> 括号窗口、相邻字/行时间重叠、还有 <code>※</code> 占位符。改完再保存。</p></div>
+    <div class="a"><p>点右上角问题摘要或红色错误条，会指出第几块有问题，点一条就定位过去。常见原因是块里没有字、字时长为 0、时间超出范围、相邻字或行重叠、还有 <code>※</code> 没填。</p></div>
   </details>
 
   <details class="faq">
     <summary>播放没声音 / 提示音频加载失败</summary>
-    <div class="a"><p>先换一条音轨（比如原音）。如果仍然失败，确认视频里是否有对应音轨；也检查系统音量与浏览器标签页是否被静音。切轨不会重置缩放和播放头，放心换。</p></div>
+    <div class="a"><p>先换一条音轨（比如原音）。仍然失败就确认视频里有没有对应音轨，以及系统音量、标签页是否静音。</p></div>
   </details>
 
   <details class="faq">
     <summary>视频很大，导入很久</summary>
-    <div class="a"><p>导入会把视频复制进工程目录，大文件需要时间；这是为了之后按路径稳定读取，不经过浏览器上传。等启动页的“导入中…”结束即可，不要重复点导入。空间不够时先清理 <code>data\</code> 里的旧工程。</p></div>
+    <div class="a"><p>导入会把视频复制进工程目录，大文件需要时间。等“导入中…”结束即可，不要重复点导入。</p></div>
   </details>
 
   <details class="faq">
     <summary>删掉的项目还能恢复吗？</summary>
-    <div class="a"><p>不能。删除会连同视频、歌词、QRC、缓存一起删掉，不进回收站。确认弹窗里看一遍项目名再点。</p></div>
+    <div class="a"><p>不能。删除会连同视频、歌词和导出文件一起删掉。确认弹窗里看一遍项目名再点。</p></div>
   </details>
 
   <details class="faq">
-    <summary>端口 5002 被占用 / 能开多个窗口吗？</summary>
-    <div class="a"><p>启动器会自动尝试 5003–5011，以黑窗口打印的地址为准；如果 5002–5011 都被占用，会提示关闭占用端口的程序。工具默认只服务本机；不建议同时开多个实例改同一个工程。</p></div>
-  </details>
-
-  <details class="faq">
-    <summary>为什么点击波形没有改字的时间？</summary>
-    <div class="a"><p>这是故意的。点击波形（左键或右键）永远只移动播放头，不改任何字；改时间必须拖选中字的边界，或用 <kbd>I</kbd> <kbd>O</kbd> / <kbd>[</kbd> <kbd>]</kbd> <kbd>;</kbd> <kbd>'</kbd>。这样可以避免手滑改坏已经对好的字。</p></div>
+    <summary>端口 5002 被占用</summary>
+    <div class="a"><p>工具会自动尝试 5003–5011，以黑窗口里打印的地址为准。</p></div>
   </details>
 </section>
 
@@ -1463,34 +1292,30 @@ footer a{color:var(--muted)}
   <p>导出前照着过一遍，能挡住绝大多数返工。</p>
 
   <div class="checklist">
-    <label><input type="checkbox"><span>每个块都有真实的字，没有留下 <code>※</code> 占位符</span></label>
+    <label><input type="checkbox"><span>没有留下 <code>※</code> 占位符</span></label>
     <label><input type="checkbox"><span>编辑器头部没有「N 个问题」，行号旁没有红点</span></label>
-    <label><input type="checkbox"><span>随机抽 3 行，按 <kbd>S</kbd> 完整听一遍，字头字尾都对得上</span></label>
-    <label><input type="checkbox"><span>每行首字不早于 <code>[语音]</code> 窗口起点，末字不晚于窗口终点</span></label>
-    <label><input type="checkbox"><span>相邻行不重叠（首尾相接可以），没有倒挂</span></label>
+    <label><input type="checkbox"><span>随机抽 3 行完整听一遍，字头字尾都对得上</span></label>
+    <label><input type="checkbox"><span>没有时间越界、相邻字或行重叠</span></label>
     <label><input type="checkbox"><span>保存后编辑器角标显示「已保存」</span></label>
-    <label><input type="checkbox"><span>导出的文件名符合 <code>&lt;base&gt;_&lt;首字ms&gt;_qrc.txt</code></span></label>
-    <label><input type="checkbox"><span>用文本编辑器打开 QRC，壳完整、<code>LyricContent</code> 里有逐字时间</span></label>
+    <label><input type="checkbox"><span>导出成功，下载目录里有 <code>_qrc.txt</code> 文件</span></label>
   </div>
 
   <h3>10 分钟练习</h3>
   <div class="steps">
-    <div class="step"><h4>导入一个样本</h4><p>视频 + <code>*_ocr.txt</code>，项目名留空，点导入，等预处理完成。</p></div>
+    <div class="step"><h4>导入一个样本</h4><p>视频 + <code>*_ocr.txt</code>，项目名留空，点导入。</p></div>
     <div class="step"><h4>选中第 1 块第 1 个字</h4><p>点字块条最左边的字，看到红框；按 <kbd>Z</kbd> 放大到本行。</p></div>
-    <div class="step"><h4>用 S / I / O 对一遍</h4><p>按 <kbd>S</kbd> 听整行；把播放头放到首字起点按 <kbd>I</kbd>，放到末字终点按 <kbd>O</kbd>。</p></div>
-    <div class="step"><h4>拖一个中间字的边界</h4><p>选中中间字，拖它的左边界和右边界，感受“贴合不重叠”。</p></div>
+    <div class="step"><h4>用 S / I / O 对一遍</h4><p>按 <kbd>S</kbd> 听整行；播放头放到首字起点按 <kbd>I</kbd>，放到末字终点按 <kbd>O</kbd>。</p></div>
+    <div class="step"><h4>拖一个中间字的边界</h4><p>选中中间字，拖左右边界，感受“贴合不重叠”。</p></div>
     <div class="step"><h4>改一个错字</h4><p>双击字块，输入正确的字，回车；或到右侧文本框改整行。</p></div>
-    <div class="step"><h4>插一个字再改成真字</h4><p>按 <kbd>Insert</kbd> 插入 <code>※</code>，双击它改成真字。</p></div>
-    <div class="step"><h4>保存并导出</h4><p><kbd>Ctrl</kbd>+<kbd>S</kbd> 保存；点右上角「导出歌词」，检查下载文件名。</p></div>
-    <div class="step"><h4>关掉再打开</h4><p>关浏览器和黑窗口，重新双击 <code>run.bat</code>，从「已有项目」进入，确认进度还在。</p></div>
+    <div class="step"><h4>保存并导出</h4><p><kbd>Ctrl</kbd>+<kbd>S</kbd> 保存；点右上角「导出歌词」，检查下载文件。</p></div>
   </div>
 
-  <div class="callout ok"><b>做到这里，你已经能独立对轴了。</b>　剩下的就是熟练度：多用 <kbd>Tab</kbd> 走字、用 <kbd>Q</kbd>/<kbd>W</kbd> 反复听一个字、用循环选区抠难句。速度会越打越快。</div>
+  <div class="callout ok"><b>做到这里，你已经能独立对轴了。</b>　剩下的就是熟练度；难句可以用循环选区反复听。</div>
 </section>
 
 <footer>
   <span>LyricsAlignTool · 歌词校对台 · 图文使用说明 v1 · 2026-12-04</span>
-  <span>所有插图由内联 SVG / CSS 绘制，无外部图片与依赖。交互细节以 <code>docs/DESIGN.md</code> 为准。</span>
+  <span>所有插图由内联 SVG / CSS 绘制，无外部图片与依赖。</span>
 </footer>
 
 </main>
