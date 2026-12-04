@@ -6,6 +6,7 @@ import { S, el, rt } from './state.js';
 import { curLine } from './model.js';
 import { preTextDirty } from './status.js';
 import { commitText, editorValue, resetToSaved, runPrecheck, syncDraftGutter, syncDraftHl } from './editor.js';
+import { ocrCopyPlan } from './pre_text.js';
 import { followPlayhead } from './lines.js';
 import { saveAll } from './playback.js';
 import { barHost } from './hosts.js';
@@ -150,6 +151,30 @@ window.__gutterState = function () {
   };
 };
 window.__saveAll = function () { return saveAll(); };
+/* 「字幕→语音」胶囊状态（只读调试钩子）：显隐、文案、位置与当前块的替换计划，供手工/自动化断言 */
+window.__ocrCopyState = function () {
+  var b = el.ocrCopy;
+  if (!b) return null;
+  var r = b.getBoundingClientRect();
+  var wrap = el.draftWrap ? el.draftWrap.getBoundingClientRect() : null;
+  var blockNo = S.lastPreBlock;
+  var plan = null;
+  try { plan = ocrCopyPlan(editorValue(), blockNo); } catch (e) { plan = { ok: false, reason: 'error' }; }
+  return {
+    hidden: !!b.hidden,
+    text: b.textContent || '',
+    title: b.title || '',
+    top: parseFloat(b.style.top) || 0,
+    height: r.height,
+    width: r.width,
+    left: r.left,
+    right: r.right,
+    wrapLeft: wrap ? wrap.left : null,
+    wrapRight: wrap ? wrap.right : null,
+    block: blockNo,
+    plan: plan
+  };
+};
 /* 三方导航调试钩子：手动跑一帧编辑器同步 / 模拟波形时间与字块点击 */
 window.__syncPreNav = function () {
   syncDraftHl();

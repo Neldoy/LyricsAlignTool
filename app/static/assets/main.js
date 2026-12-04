@@ -46,7 +46,7 @@ function cacheEls() {
     'waveScroll', 'waveScrollThumb',
     'btnSync', 'btnAddWordPrev', 'btnAddWordNext', 'btnDelWord',
     'editorPanel', 'editorState', 'btnEditorSync', 'lintSummary', 'lintPop', 'lintPopList',
-    'draftEditor', 'draftLint',
+    'draftEditor', 'draftLint', 'ocrCopy',
     'draftWrap', 'draftHl', 'draftMirror', 'draftCaret',
     'draftGutter', 'draftGutterInner', 'draftGrid', 'draftGridInner',
     'wordEdit', 'btnZoomLine',

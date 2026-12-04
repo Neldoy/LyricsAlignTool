@@ -10,9 +10,9 @@
 
 import { S, el } from './state.js';
 import { pausePlayback } from './util.js';
-import { updateDirtyUI, clearStatus, preTextDirty, hideLint, syncEditorBadge, resetBlockHint } from './status.js';
+import { updateDirtyUI, clearStatus, preTextDirty, hideLint, syncEditorBadge, resetBlockHint, toast } from './status.js';
 import { adoptCaretLine, selectLine, focusLineSoft, linkageMismatch, syncLineCount } from './lines.js';
-import { buildPreText, parsePreText, preBlockMeta, preBlockAtCaret } from './pre_text.js';
+import { buildPreText, parsePreText, preBlockMeta, preBlockAtCaret, ocrCopyPlan } from './pre_text.js';
 import { mergeLines } from './text_sync.js';
 import { checkLines, blocksToLines } from './checks.js';
 import { loadDraft, saveDraft, clearDraft } from './draft.js';
@@ -255,7 +255,11 @@ function buildPreGutterRows(val) {
     } else if (/^\[语音\]/.test(s)) {
       no++;
       var at = subLine >= 0 ? subLine : i;
-      blocks.push({ startLine: at, voiceLine: i, no: no });
+      /* 块上方空行：胶囊定位用它（方案 §7.3）。块 1 由 buildPreText 前置 '\n' 提供槽位；
+       * 用户删掉分隔空行时为 null，胶囊暂时消失，保存后自动恢复。 */
+      var prev = at - 1;
+      var blankTop = (prev >= 0 && parts[prev].trim() === '') ? tops[prev] : null;
+      blocks.push({ startLine: at, voiceLine: i, no: no, blankTop: blankTop });
       rows.push({ line: at, no: no, top: tops[at] });
       subLine = -1;
     } else if (s) {
@@ -290,7 +294,7 @@ export function syncDraftGutter() {
   if (!ta || !g || !gi || !gr || !gri || !wrap) return;
   /* 窄模式只藏号列（.no-gutter），分隔线保留——它不占宽度 */
   wrap.classList.toggle('no-gutter', wrap.clientWidth > 0 && wrap.clientWidth < GUTTER_MIN_W);
-  if (ta.readOnly || !ta.value) { g.hidden = true; gr.hidden = true; return; }
+  if (ta.readOnly || !ta.value) { g.hidden = true; gr.hidden = true; hideOcrCopy(); return; }
   g.hidden = false;
   gr.hidden = false;
 
@@ -337,7 +341,7 @@ export function syncDraftGutter() {
     }
     gri.replaceChildren(grid);
 
-    gutterCache = { val: ta.value, cw: cw, spanByLine: spanByLine };
+    gutterCache = { val: ta.value, cw: cw, spanByLine: spanByLine, blocks: built.blocks };
     gutterActive = null;
   }
 
@@ -355,6 +359,85 @@ export function syncDraftGutter() {
   var ty = 'translateY(' + Math.round(-(ta.scrollTop || 0)) + 'px)';
   gi.style.transform = ty;
   gri.style.transform = ty;
+  syncOcrCopy(ta, lh);
+}
+
+/* ---------------------- 「字幕→语音」胶囊（方案 §3/§4/§5） ----------------------
+ * 位置：当前块上方空行的右端，随 textarea 滚动平移（与行号槽共用一次测量）。
+ * 只改文本框文本：不自动保存、不落盘、不提交；写入走 execCommand 以保住原生 Ctrl+Z。 */
+var ocrCopyCache = { val: null, block: -1, plan: null };
+
+function ocrCopyPlanFor(val, blockNo) {
+  if (ocrCopyCache.val === val && ocrCopyCache.block === blockNo) return ocrCopyCache.plan;
+  var plan = ocrCopyPlan(val, blockNo);
+  ocrCopyCache = { val: val, block: blockNo, plan: plan };
+  return plan;
+}
+
+function hideOcrCopy() {
+  if (el.ocrCopy && !el.ocrCopy.hidden) el.ocrCopy.hidden = true;
+}
+
+function syncOcrCopy(ta, lh) {
+  var b = el.ocrCopy;
+  if (!b) return;
+  var blockNo = S.lastPreBlock; /* syncDraftHl 已在本函数之前更新块号 */
+  var blk = (blockNo > 0 && gutterCache.blocks) ? gutterCache.blocks[blockNo - 1] : null;
+  if (ta.readOnly || !ta.value || !blk || blk.blankTop == null) { hideOcrCopy(); return; }
+  var plan = ocrCopyPlanFor(ta.value, blockNo);
+  if (!plan.ok) { hideOcrCopy(); return; }
+  b.hidden = false;
+  var pillH = b.offsetHeight || 22;
+  var top = blk.blankTop + (lh - pillH) / 2 - (ta.scrollTop || 0);
+  b.style.top = Math.round(top) + 'px';
+  var deltaText = plan.delta == null ? '' : '，起点差 ' + (plan.delta >= 0 ? '+' : '') + plan.delta + 'ms';
+  b.title = '第 ' + blockNo + ' 块：OCR ' + plan.count + ' 字 / 语音 ' + plan.count + ' 字' +
+    deltaText + '；按顺序写入，时间不变';
+}
+
+/* 写入：保存/恢复光标与 scrollTop；execCommand 触发原生 input 与撤销栈，失败降级 setRangeText。
+ * 返回是否真的改到了文本（两条路径都失败时不弹"已替换"）。 */
+function applyOcrCopy(ta, plan) {
+  var selS = ta.selectionStart == null ? 0 : ta.selectionStart;
+  var selE = ta.selectionEnd == null ? selS : ta.selectionEnd;
+  var scroll = ta.scrollTop || 0;
+  var before = ta.value;
+  ta.focus();
+  try { ta.setSelectionRange(plan.bodyStart, plan.lineEnd); } catch (e) { /* ignore */ }
+  try {
+    if (document.execCommand) document.execCommand('insertText', false, plan.body);
+  } catch (err) { /* ignore */ }
+  /* 以"文本是否真的变了"为准：有的环境 execCommand 返回 false 但其实已插入，避免重复写一次 */
+  if (ta.value === before) {
+    try {
+      ta.setRangeText(plan.body, plan.bodyStart, plan.lineEnd, 'preserve');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    } catch (e2) { /* ignore */ }
+  }
+  var changed = ta.value !== before;
+  var len = ta.value.length;
+  try {
+    ta.setSelectionRange(Math.min(selS, len), Math.min(selE, len));
+  } catch (e3) { /* ignore */ }
+  ta.scrollTop = scroll;
+  return changed;
+}
+
+/* 胶囊事件：mousedown 阻止默认，保持 textarea 焦点与光标；click 重新判定后写入。 */
+export function bindOcrCopy() {
+  var b = el.ocrCopy;
+  if (!b) return;
+  b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  b.addEventListener('click', function () {
+    var ta = el.draftEditor;
+    if (!ta || ta.readOnly || !S.project) return;
+    var blockNo = S.lastPreBlock;
+    var plan = ocrCopyPlan(ta.value, blockNo);
+    if (!plan.ok) { hideOcrCopy(); return; }
+    if (!applyOcrCopy(ta, plan)) { toast('替换失败，请手动改这一行'); return; }
+    toast('第 ' + blockNo + ' 块：已用字幕替换 ' + plan.count + ' 个字');
+    scheduleDraftHl();
+  });
 }
 
 /* 把光标放到某块（1 起）的 [语音] 行首并滚入可视；定位提示 / #draftLint 点击用 */
@@ -548,4 +631,5 @@ export function bindEditor() {
   if (typeof ResizeObserver !== 'undefined' && el.draftWrap) {
     new ResizeObserver(function () { scheduleDraftHl(); }).observe(el.draftWrap);
   }
+  bindOcrCopy();
 }

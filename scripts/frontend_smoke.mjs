@@ -7,7 +7,8 @@
 //   用 ffmpeg 生成 20s / 640x360 / 4 条音轨的测试视频（缓存在系统临时目录），
 //   起一个空数据目录的临时后端和无头 Chrome，通过 CDP 走完整流程：
 //   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 复制块被拦/修对/重载
-//   -> 快捷键 -> 切轨 -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 96 项断言。
+//   -> 「字幕→语音」胶囊（显示/写入/Ctrl+Z/窄屏/空行自愈） -> 快捷键 -> 切轨
+//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 122 项断言。
 //
 // 选项:
 //   --repo <path>   仓库根目录（默认：本脚本所在目录的上一级）
@@ -548,6 +549,13 @@ async function main() {
     const blockCount = (st.value.match(/^\[语音\]/gm) || []).length;
     check('工程行数 > 0', st.lines > 0, String(st.lines));
     check('文本框语音行数 = 模型行数', blockCount === st.lines, `${blockCount} vs ${st.lines}`);
+    check('文本以空行开头（块 1 也获得上方空行槽位）', st.value.startsWith('\n'),
+      JSON.stringify(st.value.slice(0, 12)));
+    check('每块上方恰好一个空行（无三连换行）', st.value.includes('\n\n\n') === false,
+      JSON.stringify(st.value.slice(0, 40)));
+    check('\\n\\n 分段数 = 语音行数（前置空行 + 块间空行）',
+      st.value.split('\n\n').length === blockCount,
+      `${st.value.split('\n\n').length} vs ${blockCount}`);
     check('行号槽号数 = 模型行数', st.gutter.numbers.length === st.lines, `${st.gutter.numbers.length} vs ${st.lines}`);
     check('块间分隔线数 = 行数-1', st.gutter.separators.length === Math.max(0, st.lines - 1),
       `${st.gutter.separators.length} vs ${st.lines - 1}`);
@@ -697,10 +705,10 @@ async function main() {
       const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
       set.call(ta, blocks.join('\\n\\n'));
       ta.dispatchEvent(new Event('input', { bubbles: true }));
-      return { blocks: blocks.length };
+      return { blocks: blocks.length, voices: (ta.value.match(/^\\[语音\\]/gm) || []).length };
     })()`);
-    check('复制块后文本语音行 = 模型行 + 1', copied.blocks === beforeCopy.lines + 1,
-      `${copied.blocks} vs ${beforeCopy.lines + 1}`);
+    check('复制块后文本语音行 = 模型行 + 1', copied.voices === beforeCopy.lines + 1,
+      `${copied.voices} vs ${beforeCopy.lines + 1}`);
 
     const preSummary = await evaluate(`(() => { __runPrecheck(); return __lintSummary(); })()`);
     check('预检右上角写出位置和类型',
@@ -769,10 +777,10 @@ async function main() {
       const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
       set.call(ta, blocks.join('\\n\\n'));
       ta.dispatchEvent(new Event('input', { bubbles: true }));
-      return { t, blocks: blocks.length };
+      return { t, blocks: blocks.length, voices: (ta.value.match(/^\\[语音\\]/gm) || []).length };
     })()`);
-    check('修对后文本语音行 = 模型行 + 1', fixedText.blocks === beforeCopy.lines + 1,
-      `${fixedText.blocks} vs ${beforeCopy.lines + 1}`);
+    check('修对后文本语音行 = 模型行 + 1', fixedText.voices === beforeCopy.lines + 1,
+      `${fixedText.voices} vs ${beforeCopy.lines + 1}`);
 
     const fixedSave = await evaluate(`window.__saveAll().then(ok => ({
       ok, s: __preEditorState(), lint: __draftLint(), edit: __editState()
@@ -1000,6 +1008,260 @@ async function main() {
     await waitFor(`typeof window.__preEditorState === 'function' && __editState().lines > 0`, 30000, '刷新后恢复工程');
     check('刷新 #/p/<id> 恢复工程', await evaluate(`decodeURIComponent(location.hash) === '#/p/${PROJECT_NAME}' && __editState().lines > 0`));
     await checkAudioAligned('刷新 #/p/<id> 后音频对齐第一句');
+
+    // ---------- 「字幕→语音」胶囊（方案 §8.2） ----------
+    /* 光标放到第 n 块（1 起）：直接设 selectionStart，再跑一帧编辑器同步，
+     * 让 S.lastPreBlock / 行号槽 / 胶囊一起更新（不依赖点击与焦点）。 */
+    const gotoBlock = (n) => evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const v = ta.value;
+      const re = /^\\[语音\\]/gm;
+      let m, pos = -1, k = 0;
+      while ((m = re.exec(v))) { k++; if (k === ${n}) { pos = m.index; break; } }
+      if (pos < 0) return -1;
+      ta.selectionStart = pos;
+      ta.selectionEnd = pos;
+      __syncPreNav();
+      return __preEditorState().lastPreBlock;
+    })()`);
+
+    /* fixture 预处理后没有天然满足条件的行（字数相等的都被自动替换成一致文本），
+     * 先在第 2 块把 token 文本改成一个同字数的错字（在山东 -> 在山洞）并保存，
+     * 造出「OCR 3 字 == 语音 3 字、内容不同、时间不动」的样本。 */
+    const PILL_BLOCK = 2;
+    check('内容已一致的块不显示胶囊（第 4 块）', (await gotoBlock(4)) === 4 &&
+      (await evaluate(`__ocrCopyState().hidden`)) === true, await evaluate(`__ocrCopyState().title`));
+
+    /* 块 1 的正向用例：fixture 第 1 块是 OCR 6 字 / 语音 5 字，把字幕改成 5 字造出同字数，
+     * 验证 buildPreText 前置的空行确实给块 1 提供了槽位；测完恢复字幕原文。 */
+    const b1seed = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const m = ta.value.match(/^\\[字幕\\] \\[\\d+,\\d+\\]穆桂英我家住$/m);
+      if (!m) return { error: '找不到第 1 块字幕行' };
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, ta.value.replace(m[0], m[0].replace('穆桂英我家住', '穆桂英家住')));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true };
+    })()`);
+    if (b1seed.error) fail(b1seed.error);
+    check('定位到第 1 块', (await gotoBlock(1)) === 1);
+    await waitFor(`__ocrCopyState().hidden === false`, 5000, '块 1 胶囊出现（前置空行槽位）');
+    const b1 = await evaluate(`(() => {
+      const o = __ocrCopyState();
+      const parts = document.getElementById('draftEditor').value.split('\\n');
+      return { o, firstBlank: parts[0] === '', subIdx: parts.findIndex((x) => x.startsWith('[字幕]')) };
+    })()`);
+    check('块 1 胶囊出现在文本首行空行（前置 \\n 槽位）',
+      b1.o.block === 1 && b1.o.hidden === false && b1.firstBlank === true && b1.subIdx === 1,
+      JSON.stringify(b1).slice(0, 300));
+    await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, ta.value.replace('穆桂英家住', '穆桂英我家住'));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await sleep(200);
+    const seed = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const parts = ta.value.split('\\n');
+      const vi = parts.findIndex((l) => l.startsWith('[语音]') && l.includes('东('));
+      if (vi < 0) return { error: '找不到第 2 块语音行（东）' };
+      parts[vi] = parts[vi].replace('东(', '洞(');
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, parts.join('\\n'));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true, voice: parts[vi] };
+    })()`);
+    if (seed.error) fail(seed.error);
+    check('造样本：第 2 块改成同字数错字并保存',
+      (await evaluate(`window.__saveAll().then(ok => ok)`)) === true);
+    check('定位到第 2 块', await gotoBlock(PILL_BLOCK) === PILL_BLOCK);
+    await waitFor(`__ocrCopyState().hidden === false`, 5000, '字幕→语音胶囊出现');
+    const pillPos = await evaluate(`(() => {
+      const o = __ocrCopyState();
+      const g = __gutterState();
+      const ta = document.getElementById('draftEditor');
+      const parts = ta.value.split('\\n');
+      const sub = parts.findIndex((x) => x.startsWith('[字幕]') && x.includes('在山东'));
+      /* 行号槽里第 2 块的号画在它 [字幕] 行顶；markTops 会被光标高亮层重写清掉，
+       * 这里用号 span 的 top 反推上方空行顶（号顶 - 一行）。 */
+      const numTops = Array.from(document.querySelectorAll('#draftGutterInner .draft-gutter-no'))
+        .map((n) => parseFloat(n.style.top));
+      return {
+        o, noGutter: g.noGutter, blank: sub > 0 && parts[sub - 1] === '',
+        subTop: numTops[${PILL_BLOCK - 1}], lh: parseFloat(getComputedStyle(ta).lineHeight),
+        scroll: ta.scrollTop
+      };
+    })()`);
+    check('胶囊只出现在当前块上方空行（块 2）', pillPos.blank === true && pillPos.o.block === PILL_BLOCK,
+      JSON.stringify(pillPos).slice(0, 400));
+    const expectTop = (pillPos.subTop - pillPos.lh) + (pillPos.lh - pillPos.o.height) / 2 - pillPos.scroll;
+    check('胶囊位置 = 上方空行行内垂直居中 - scrollTop',
+      Number.isFinite(pillPos.subTop) && Math.abs(pillPos.o.top - expectTop) <= 1,
+      JSON.stringify({ top: pillPos.o.top, expectTop, subTop: pillPos.subTop, lh: pillPos.lh,
+        h: pillPos.o.height, scroll: pillPos.scroll }));
+    check('胶囊在编辑器右端（右对齐 8px，约 70x22）',
+      Math.abs((pillPos.o.wrapRight - pillPos.o.right) - 8) <= 2 &&
+      pillPos.o.width >= 60 && pillPos.o.width <= 90 &&
+      pillPos.o.height >= 20 && pillPos.o.height <= 24,
+      JSON.stringify({ right: pillPos.o.right, wrapRight: pillPos.o.wrapRight, w: pillPos.o.width, h: pillPos.o.height }));
+    check('胶囊文案 = 字幕→语音', pillPos.o.text === '字幕→语音', pillPos.o.text);
+    check('胶囊 tooltip 含块号 / 字数 / 起点差',
+      /^第 2 块：OCR 3 字 \/ 语音 3 字，起点差 \+440ms；按顺序写入，时间不变$/.test(pillPos.o.title),
+      pillPos.o.title);
+
+    /* 字数不等 -> 消失；改回 -> 出现（只改装饰用的 [字幕] 文本，不动 token） */
+    const ocrBump = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const before = ta.value;
+      const m = before.match(/^\\[字幕\\] \\[\\d+,\\d+\\]在山东$/m);
+      if (!m) return { error: '找不到第 2 块字幕行' };
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, before.replace(m[0], m[0] + '啊'));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { before };
+    })()`);
+    if (ocrBump.error) fail(ocrBump.error);
+    await sleep(200);
+    check('改字使 OCR 字数不等：胶囊消失', (await evaluate(`__ocrCopyState().hidden`)) === true);
+    await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, ${JSON.stringify(ocrBump.before)});
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await gotoBlock(PILL_BLOCK);
+    await waitFor(`__ocrCopyState().hidden === false`, 5000, '改回字数相等后胶囊恢复');
+
+    /* 点胶囊：只改当前 [语音] 行文本，时间与 [字幕] 行、其他行都不动 */
+    const beforeClick = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      return { value: ta.value, sel: [ta.selectionStart, ta.selectionEnd] };
+    })()`);
+    /* 真实鼠标点击：走 mousedown preventDefault 链路，顺带验证光标/选区不被抢走 */
+    const pillPoint = await evaluate(`(() => {
+      const r = document.getElementById('ocrCopy').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pillPoint.x, y: pillPoint.y });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mousePressed', x: pillPoint.x, y: pillPoint.y, button: 'left', buttons: 1, clickCount: 1
+    });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased', x: pillPoint.x, y: pillPoint.y, button: 'left', buttons: 0, clickCount: 1
+    });
+    await waitFor(`__preEditorState().textDirty === true`, 5000, '点击胶囊后文本变脏');
+    await sleep(200);
+    const afterClick = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const s = __preEditorState();
+      return {
+        value: ta.value, sel: [ta.selectionStart, ta.selectionEnd],
+        textDirty: s.textDirty, locked: s.locked,
+        btnSync: s.btnSyncDisabled, btnEditorSync: s.btnEditorSyncDisabled,
+        pillHidden: __ocrCopyState().hidden
+      };
+    })()`);
+    const bLines = beforeClick.value.split('\n');
+    const aLines = afterClick.value.split('\n');
+    const changed = [];
+    for (let i = 0; i < Math.max(bLines.length, aLines.length); i++) {
+      if (bLines[i] !== aLines[i]) changed.push(i);
+    }
+    const tokensOf = (line) => {
+      const out = [];
+      /* 去掉 [语音] [start,dur] 前缀：否则第一个 token 的字符会连前缀一起吞进来 */
+      const body = line.replace(/^[ \t]*\[语音\][ \t]*\[\d+,\d+\]/, '');
+      const re = /([^()]*)\((\d+),(\d+)\)/g;
+      let m;
+      while ((m = re.exec(body))) out.push({ ch: m[1].trim(), s: Number(m[2]), d: Number(m[3]) });
+      return out;
+    };
+    const bt = changed.length === 1 ? tokensOf(bLines[changed[0]]) : [];
+    const at = changed.length === 1 ? tokensOf(aLines[changed[0]]) : [];
+    check('真实鼠标点击胶囊：光标/选区不被抢走',
+      afterClick.sel[0] === beforeClick.sel[0] && afterClick.sel[1] === beforeClick.sel[1],
+      JSON.stringify({ before: beforeClick.sel, after: afterClick.sel }));
+    check('点胶囊只改当前 [语音] 行，其他行字节不变',
+      changed.length === 1 && bLines.length === aLines.length && aLines[changed[0]].startsWith('[语音]'),
+      JSON.stringify({ changed, b: bLines.length, a: aLines.length }));
+    check('点胶囊后 token 数 / start / dur 与 [字幕] 行都不变',
+      changed.length === 1 && bt.length === at.length && bt.length === 3 &&
+      bt.every((t, i) => t.s === at[i].s && t.d === at[i].d) &&
+      bLines[changed[0] - 1] === aLines[changed[0] - 1],
+      JSON.stringify({ bt, at }));
+    check('点胶囊后逐字文本 = OCR 汉字序列', changed.length === 1 &&
+      at.map((t) => t.ch).join('') === '在山东',
+      changed.length === 1 ? at.map((t) => t.ch).join('') : '');
+    check('点胶囊后文本变脏 / 波形锁定 / 保存按钮可用',
+      afterClick.textDirty === true && afterClick.locked === true &&
+      afterClick.btnSync === false && afterClick.btnEditorSync === false,
+      JSON.stringify(afterClick).slice(0, 300));
+    check('点完后内容已一致：胶囊自动隐藏', afterClick.pillHidden === true);
+
+    /* Ctrl+Z 必须能撤销这次替换（execCommand 路径）。合成 KeyboardEvent 不触发原生撤销，
+     * 这里用 CDP 真实按键（Ctrl+Z）走浏览器编辑命令。 */
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, nativeVirtualKeyCode: 90, modifiers: 2
+    });
+    await send('Input.dispatchKeyEvent', {
+      type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, nativeVirtualKeyCode: 90, modifiers: 2
+    });
+    await waitFor(`document.getElementById('draftEditor').value === ${JSON.stringify(beforeClick.value)}`,
+      5000, 'Ctrl+Z 恢复替换前文本');
+    const undone = await evaluate(`(() => ({ s: __preEditorState(), pill: __ocrCopyState() }))()`);
+    check('Ctrl+Z 撤销这次替换（execCommand 路径）',
+      undone.s.textDirty === false && undone.s.locked === false, JSON.stringify(undone.s));
+    await waitFor(`__ocrCopyState().hidden === false`, 5000, '撤销后胶囊恢复');
+    check('撤销后内容已不同：胶囊重新出现', (await evaluate(`__ocrCopyState().hidden`)) === false);
+
+    /* 窄编辑器（<380px，行号槽隐藏）：胶囊仍显示且仍右对齐 */
+    await evaluate(`document.getElementById('draftWrap').style.maxWidth = '300px'`);
+    await waitFor(`__gutterState().noGutter === true`, 5000, '编辑器窄于 380px（行号槽隐藏）');
+    await waitFor(`__ocrCopyState().hidden === false`, 5000, '窄编辑器胶囊仍显示');
+    const narrow = await evaluate(`(() => {
+      const o = __ocrCopyState();
+      return { o, noGutter: __gutterState().noGutter };
+    })()`);
+    check('窄窗口（编辑器 <380px，行号槽隐藏）胶囊仍可用',
+      narrow.noGutter === true && narrow.o.hidden === false &&
+      Math.abs((narrow.o.wrapRight - narrow.o.right) - 8) <= 2,
+      JSON.stringify(narrow).slice(0, 400));
+    await evaluate(`document.getElementById('draftWrap').style.maxWidth = ''`);
+    await sleep(200);
+
+    /* 删掉第 2 块上方的分隔空行：胶囊消失；保存后文本重排，空行与胶囊一起恢复 */
+    const delBlank = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const before = ta.value;
+      const m = before.match(/\\n\\n(\\[字幕\\] \\[\\d+,\\d+\\]在山东)/);
+      if (!m) return { error: '找不到第 2 块上方空行' };
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, before.replace(m[0], '\\n' + m[1]));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { ok: true };
+    })()`);
+    if (delBlank.error) fail(delBlank.error);
+    await gotoBlock(PILL_BLOCK);
+    await sleep(200);
+    check('删除分隔空行后胶囊消失', (await evaluate(`__ocrCopyState().hidden`)) === true);
+    const healSave = await evaluate(`window.__saveAll().then(ok => ({ ok, s: __preEditorState() }))`);
+    check('删空行后保存成功', healSave.ok === true, JSON.stringify(healSave).slice(0, 400));
+    await sleep(300);
+    const healed = await evaluate(`(() => ({
+      s: __preEditorState(),
+      v: document.getElementById('draftEditor').value,
+      pill: __ocrCopyState()
+    }))()`);
+    check('保存后空行与胶囊恢复',
+      healed.v.startsWith('\n') && healed.v.includes('\n\n[字幕]') &&
+      healed.s.textDirty === false && healed.pill.hidden === false,
+      JSON.stringify(healed).slice(0, 400));
+
+    /* 胶囊用例把播放头带到了第 2 块（21.96s，已超出 20s 测试音频）：回到第 1 行，
+     * 下面的播放用例仍从第一句继续。 */
+    await evaluate(`document.querySelector('#lineList .line-item[data-i="0"]').click()`);
+    await sleep(400);
 
     // ---------- 播放 ----------
     /* 不重置 currentTime：载入后应从第一句继续，不能被首帧 timeupdate 拉回 0 */

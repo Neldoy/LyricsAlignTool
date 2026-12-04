@@ -13,7 +13,9 @@ import assert from 'node:assert/strict';
 
 import {
   buildPreText,
+  cjkChars,
   lineWindow,
+  ocrCopyPlan,
   parsePreWords,
   parsePreText,
   preBlockAtCaret,
@@ -237,8 +239,9 @@ describe('preBlockText', () => {
 // ---------------------------------------------------------------- buildPreText
 
 describe('buildPreText', () => {
-  test('块之间恰好一个空行', () => {
-    assert.equal(TWO_BLOCK_TEXT, preBlockText(LINE_A) + '\n\n' + preBlockText(LINE_B));
+  test('非空时前置一个空行；块之间恰好一个空行', () => {
+    assert.equal(TWO_BLOCK_TEXT, '\n' + preBlockText(LINE_A) + '\n\n' + preBlockText(LINE_B));
+    assert.equal(TWO_BLOCK_TEXT.startsWith('\n'), true);
     assert.equal(TWO_BLOCK_TEXT.split('\n\n').length, 2);
     assert.equal(TWO_BLOCK_TEXT.includes('\n\n\n'), false);
   });
@@ -300,6 +303,7 @@ describe('parsePreText', () => {
     assert.equal(parsed.errorTotal, 0);
     assert.deepEqual(parsed.blocks, [
       {
+        block: 1,
         ocrStart: 1000,
         ocrDur: 1500,
         ocrText: '甲乙',
@@ -312,9 +316,10 @@ describe('parsePreText', () => {
           { char: '乙', start_ms: 1500, end_ms: 2000 }
         ],
         text: '甲乙',
-        lineNo: 2
+        lineNo: 3
       },
       {
+        block: 2,
         ocrStart: 1000,
         ocrDur: 1000,
         ocrText: '丙丁',
@@ -327,7 +332,7 @@ describe('parsePreText', () => {
           { char: '丁', start_ms: 1500, end_ms: 2000 }
         ],
         text: '丙丁',
-        lineNo: 5
+        lineNo: 6
       }
     ]);
   });
@@ -496,6 +501,7 @@ describe('parsePreText', () => {
   test('CRLF 容错：解析字段完整', () => {
     const parsed = parsePreText('[字幕] [100,250]甲乙\r\n[语音] [120,80]甲(120,30)乙(150,50)\r\n\r\n');
     assert.deepEqual(parsed.blocks, [{
+      block: 1,
       ocrStart: 100,
       ocrDur: 250,
       ocrText: '甲乙',
@@ -523,13 +529,14 @@ describe('preBlockMeta / preBlockAtCaret', () => {
 
   test('块 = [语音] 行；charStart 含上方的 [字幕] 行，voiceStart 指 [语音] 行首', () => {
     assert.deepEqual(meta, [
-      { block: 1, charStart: 0, charEnd: TWO_BLOCK_GAP, voiceStart: voice1 },
+      { block: 1, charStart: 1, charEnd: TWO_BLOCK_GAP, voiceStart: voice1 },
       { block: 2, charStart: TWO_BLOCK_GAP + 2, charEnd: text.length, voiceStart: voice2 }
     ]);
   });
 
-  test('块首 / 块尾命中，块间空行与块外返回 -1', () => {
-    assert.equal(preBlockAtCaret(0, meta), 1);
+  test('块首 / 块尾命中，首行空行、块间空行与块外返回 -1', () => {
+    assert.equal(preBlockAtCaret(0, meta), -1);
+    assert.equal(preBlockAtCaret(meta[0].charStart, meta), 1);
     assert.equal(preBlockAtCaret(meta[0].charEnd, meta), 1);
     assert.equal(preBlockAtCaret(TWO_BLOCK_GAP + 1, meta), -1);
     assert.equal(preBlockAtCaret(meta[1].charStart, meta), 2);
@@ -538,9 +545,9 @@ describe('preBlockMeta / preBlockAtCaret', () => {
     assert.equal(preBlockAtCaret(0, undefined), -1);
   });
 
-  test('负坐标钳制为 0 后按第 1 块处理，超大坐标返回 -1', () => {
-    assert.equal(preBlockAtCaret(-10, meta), 1);
-    assert.equal(preBlockAtCaret(-1e9, meta), 1);
+  test('负坐标钳制为 0（首行空行）后不属于任何块，超大坐标返回 -1', () => {
+    assert.equal(preBlockAtCaret(-10, meta), -1);
+    assert.equal(preBlockAtCaret(-1e9, meta), -1);
     assert.equal(preBlockAtCaret(1e9, meta), -1);
   });
 
@@ -580,6 +587,137 @@ describe('preBlockMeta / preBlockAtCaret', () => {
     const lf = '[字幕] [0,10]甲\n[语音] [0,10]甲(0,10)\n\n[语音] [20,10]乙(20,10)\n';
     const crlf = lf.replace(/\n/g, '\r\n');
     assert.deepEqual(preBlockMeta(crlf), preBlockMeta(lf));
+  });
+});
+
+// ---------------------------------------------------------------- ocrCopyPlan（字幕→语音）
+
+describe('cjkChars', () => {
+  test('只取 CJK（含扩展 A / 兼容区），忽略标点、英文、空格、数字', () => {
+    assert.deepEqual(cjkChars('A甲,乙！ 2 㐀豈'), ['甲', '乙', '㐀', '豈']);
+    assert.deepEqual(cjkChars(''), []);
+    assert.deepEqual(cjkChars(null), []);
+  });
+});
+
+describe('ocrCopyPlan（字幕→语音逐行替换）', () => {
+  const EQUAL = '[字幕] [1000,900]甲乙\n[语音] [1100,900]丙(1100,300)丁(1400,500)';
+
+  test('字数相等、全单字：ok，按位替换，时间不变', () => {
+    const plan = ocrCopyPlan(EQUAL, 1);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.count, 2);
+    assert.equal(plan.body, '甲(1100,300)乙(1400,500)');
+    assert.equal(plan.delta, -100);
+    assert.equal(plan.bodyStart, EQUAL.indexOf('丙'));
+    assert.equal(plan.lineEnd, EQUAL.length);
+    /* 替换范围只覆盖 [语音] 括号之后的 body，前缀原样保留 */
+    const replaced = EQUAL.slice(0, plan.bodyStart) + plan.body + EQUAL.slice(plan.lineEnd);
+    assert.equal(replaced.split('\n')[1], '[语音] [1100,900]甲(1100,300)乙(1400,500)');
+    assert.equal(replaced.split('\n')[0], '[字幕] [1000,900]甲乙');
+  });
+
+  test('字数不等：不 ok（reason=count）', () => {
+    const plan = ocrCopyPlan('[字幕] [0,100]甲乙丙\n[语音] [0,100]甲(0,50)乙(50,50)', 1);
+    assert.equal(plan.ok, false);
+    assert.equal(plan.reason, 'count');
+    assert.equal(plan.count, 3);
+    assert.equal(plan.wordCount, 2);
+  });
+
+  test('内容已一致：不 ok（reason=same）', () => {
+    const plan = ocrCopyPlan('[字幕] [0,100]甲乙\n[语音] [0,100]甲(0,50)乙(50,50)', 1);
+    assert.equal(plan.ok, false);
+    assert.equal(plan.reason, 'same');
+  });
+
+  test('多字 token：不 ok（reason=multi）', () => {
+    const plan = ocrCopyPlan('[字幕] [0,1000]甲乙\n[语音] [0,1000]你好(0,500)丙(500,500)', 1);
+    assert.equal(plan.ok, false);
+    assert.equal(plan.reason, 'multi');
+  });
+
+  test('OCR 含标点/英文：只数、只复制汉字', () => {
+    const plan = ocrCopyPlan('[字幕] [0,1000]A甲,乙！\n[语音] [0,1000]丙(0,500)丁(500,500)', 1);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.count, 2);
+    assert.equal(plan.body, '甲(0,500)乙(500,500)');
+  });
+
+  test('？占位 token + OCR 1 字：ok（？是单码点，参与替换）', () => {
+    const plan = ocrCopyPlan('[字幕] [0,100]甲\n[语音] [0,100]？(0,100)', 1);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.body, '甲(0,100)');
+  });
+
+  test('没有 [字幕] 行（manual 块）：不 ok（reason=no-ocr）', () => {
+    const plan = ocrCopyPlan('[语音] [0,100]甲(0,100)', 1);
+    assert.equal(plan.ok, false);
+    assert.equal(plan.reason, 'no-ocr');
+  });
+
+  test('[字幕] 无括号（hasOcr=false）：ok，delta=null（tooltip 省略起点差）', () => {
+    const plan = ocrCopyPlan('[字幕] 甲乙\n[语音] [0,1000]丙(0,500)丁(500,500)', 1);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.delta, null);
+    assert.equal(plan.body, '甲(0,500)乙(500,500)');
+  });
+
+  test('当前块 [语音] 行语法破损：不 ok（reason=parse）', () => {
+    const plan = ocrCopyPlan('[字幕] [0,100]甲乙\n[语音] 丙(0,500)丁(500,500)', 1);
+    assert.equal(plan.ok, false);
+    assert.equal(plan.reason, 'parse');
+  });
+
+  test('前面有破损 [语音] 行时块号仍能对上（block:no）', () => {
+    const text = '[语音] 破损\n[字幕] [0,1000]甲乙\n[语音] [0,1000]丙(0,500)丁(500,500)';
+    assert.equal(ocrCopyPlan(text, 1).ok, false);
+    const plan = ocrCopyPlan(text, 2);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.bodyStart, text.indexOf('丙'));
+    assert.equal(plan.count, 2);
+  });
+
+  test('块号越界 / 非法：不 ok（reason=no-block）', () => {
+    assert.equal(ocrCopyPlan(EQUAL, 0).reason, 'no-block');
+    assert.equal(ocrCopyPlan(EQUAL, 9).reason, 'no-block');
+    assert.equal(ocrCopyPlan('', 1).reason, 'no-block');
+  });
+
+  test('CRLF：偏移基于原始入参，切片不会错位', () => {
+    const lf = '[字幕] [0,1000]甲乙\n[语音] [0,1000]丙(0,500)丁(500,500)';
+    const crlf = lf.replace(/\n/g, '\r\n');
+    const plan = ocrCopyPlan(crlf, 1);
+    assert.equal(plan.ok, true);
+    assert.equal(crlf.slice(plan.bodyStart, plan.lineEnd), '丙(0,500)丁(500,500)');
+  });
+
+  test('行尾空白留在替换区间外', () => {
+    const text = '[字幕] [0,1000]甲乙\n[语音] [0,1000]丙(0,500)丁(500,500)   ';
+    const plan = ocrCopyPlan(text, 1);
+    assert.equal(plan.ok, true);
+    const replaced = text.slice(0, plan.bodyStart) + plan.body + text.slice(plan.lineEnd);
+    assert.equal(replaced.endsWith('   '), true);
+    assert.equal(replaced.includes('甲(0,500)乙(500,500)   '), true);
+  });
+
+  test('全角空格：窗口前缀仍能认出', () => {
+    const text = '[字幕] [0,1000]甲乙\n[语音]\u3000[0,1000]丙(0,500)丁(500,500)';
+    const plan = ocrCopyPlan(text, 1);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.body, '甲(0,500)乙(500,500)');
+  });
+
+  test('替换 body 重新解析后每个 token 的 start/end 与替换前一致', () => {
+    const before = parsePreText(EQUAL).blocks[0].words;
+    const plan = ocrCopyPlan(EQUAL, 1);
+    const replaced = EQUAL.slice(0, plan.bodyStart) + plan.body + EQUAL.slice(plan.lineEnd);
+    const after = parsePreText(replaced).blocks[0].words;
+    assert.deepEqual(
+      after.map((w) => [w.start_ms, w.end_ms]),
+      before.map((w) => [w.start_ms, w.end_ms])
+    );
+    assert.equal(after.map((w) => w.char).join(''), '甲乙');
   });
 });
 

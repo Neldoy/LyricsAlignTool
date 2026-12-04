@@ -70,6 +70,8 @@
         <!-- 度量层：与 textarea 同字同宽，用来量光标所在"视觉行"的 y（软折行会把 1 个逻辑行拆成多行） -->
         <div class="draft-mirror" id="draftMirror" aria-hidden="true"><span id="draftCaret"></span></div>
         <textarea class="draft-editor" id="draftEditor" spellcheck="false">载入工程后显示 [字幕]/[语音] 对比文档，可直接编辑；点「保存修改」写回模型与交付 QRC。</textarea>
+        <!-- 「字幕→语音」逐行替换胶囊（改版方案 §3.4）：浮在当前块上方空行右端，mousedown 不抢焦点 -->
+        <button class="ocr-copy" id="ocrCopy" type="button" hidden>字幕→语音</button>
       </div>
     </div>
   </div>

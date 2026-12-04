@@ -13,9 +13,21 @@ var PRE_WORD_RE = /([^()]*)\((\d+),(\d+)\)/g;
 var TAG_RE = /^\[(字幕|语音)\]\s*(.*)$/;
 var BRACKET_RE = /^\[(\d+),(\d+)\](.*)$/;
 var PLACEHOLDER_MARK = '※';          /* 插字占位符（任何位置都拦；「？」是无语音占位行/普通字） */
+/* CJK 口径与 Python `lyrics_preprocess._CJK_RE` 一致（含扩展 A 与兼容区，不含标点/英文/空格）。 */
+var CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
 export var L0_MAX_ERRORS = 5;
 
 function r0(v) { return Math.round(Number(v) || 0); }
+
+/* 只取 CJK 字符，顺序保留。「字幕→语音」判定与替换共用这一口径（方案 §4.1）。 */
+export function cjkChars(text) {
+  var src = String(text == null ? '' : text);
+  var out = [];
+  var m;
+  CJK_RE.lastIndex = 0;
+  while ((m = CJK_RE.exec(src))) out.push(m[0]);
+  return out;
+}
 
 /* 窗口：优先 win_*（D14），旧数据缺字段时用首末字兜底（视为已自愈）。 */
 export function lineWindow(l) {
@@ -58,7 +70,9 @@ export function preBlockText(l) {
 export function buildPreText(lines) {
   var blocks = [];
   for (var i = 0; i < lines.length; i++) blocks.push(preBlockText(lines[i]));
-  return blocks.join('\n\n');
+  /* 非空时前置一个换行：给第 1 块也造出统一的「上方空行」槽位（胶囊定位用，方案 §7.2）。
+   * 空行只是排版，不进模型、不进 lyrics.json、不进 QRC。 */
+  return blocks.length ? '\n' + blocks.join('\n\n') : '';
 }
 
 /* 解析 [语音] 行尾的逐字标注：char(start,dur)，文本=字拼接。
@@ -171,6 +185,7 @@ export function parsePreText(text) {
       continue;
     }
     blocks.push({
+      block: no,
       ocrStart: pending ? pending.ocrStart : 0,
       ocrDur: pending ? pending.ocrDur : 0,
       ocrText: pending ? pending.ocrText : '',
@@ -226,4 +241,88 @@ export function preBlockAtCaret(pos, meta) {
     if (pos >= list[i].charStart && pos <= list[i].charEnd) return list[i].block;
   }
   return -1;
+}
+
+/* 「字幕→语音」逐行替换计划（方案 §4，无 DOM / 无全局状态）。
+ * 返回 { ok:false, reason } 或 { ok:true, body, count, delta, bodyStart, lineEnd }：
+ *   body      替换后 [语音] 行括号之后的整段 token 文本（OCR 汉字按位替换，时间不变）
+ *   count     参与的汉字数（= token 数）
+ *   delta     OCR 起点 - [语音] 起点（ms）；[字幕] 行没有括号（hasOcr=false）时为 null
+ *   bodyStart / lineEnd  替换区间；偏移基于**入参 text 的原始坐标**（CRLF 也能安全切），
+ *                        lineEnd 不含行尾空白与换行
+ * 判定口径见方案 §4.1：OCR 汉字数 == token 数，每个 token 单码点，内容已一致则不 ok。
+ * 不加时间门：起点差只进 tooltip，由用户逐行判断。 */
+
+/* 归一化文本下标 -> 原文本下标：\r\n / \r 归一成 \n 后偏移会变短。 */
+function origOffset(orig, normOffset) {
+  if (orig.indexOf('\r') < 0) return normOffset;
+  var n = 0;
+  var i = 0;
+  while (i < orig.length && n < normOffset) {
+    if (orig[i] === '\r') {
+      i += orig[i + 1] === '\n' ? 2 : 1;
+      n += 1;
+    } else {
+      i += 1;
+      n += 1;
+    }
+  }
+  return i;
+}
+
+export function ocrCopyPlan(text, blockNo) {
+  blockNo = Math.round(Number(blockNo) || 0);
+  if (blockNo < 1) return { ok: false, reason: 'no-block' };
+  var raw = String(text == null ? '' : text);
+  var src = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  var meta = preBlockMeta(src);
+  var mb = meta[blockNo - 1];
+  if (!mb) return { ok: false, reason: 'no-block' };
+  /* 窗口前缀必须完整；块内 [语音] 行语法破损（正在输入 `富(15160,` 之类）时没有 token 可用。
+   * 空白口径与 TAG_RE 一致（\s），全角空格/NBSP 也能认出。 */
+  var line = src.slice(mb.voiceStart, mb.charEnd);
+  var prefix = line.match(/^\s*\[语音\]\s*\[\d+,\d+\]/);
+  if (!prefix) return { ok: false, reason: 'parse' };
+  var parsed = parsePreText(src);
+  var block = null;
+  for (var bi = 0; bi < parsed.blocks.length; bi++) {
+    if (parsed.blocks[bi].block === blockNo) { block = parsed.blocks[bi]; break; }
+  }
+  if (!block) return { ok: false, reason: 'parse' };
+  var ocrChars = cjkChars(block.ocrText);
+  var words = block.words || [];
+  var delta = block.hasOcr ? Math.round(block.ocrStart - block.winStart) : null;
+  if (!ocrChars.length) return { ok: false, reason: 'no-ocr', count: 0, delta: delta };
+  if (words.length !== ocrChars.length) {
+    return { ok: false, reason: 'count', count: ocrChars.length, wordCount: words.length, delta: delta };
+  }
+  var i;
+  for (i = 0; i < words.length; i++) {
+    /* 多字 / 英文 token 无法按位替换（预处理同样跳过这类行），先在波形里拆成单字 */
+    if (Array.from(String(words[i].char == null ? '' : words[i].char)).length !== 1) {
+      return { ok: false, reason: 'multi', count: ocrChars.length, delta: delta };
+    }
+  }
+  var voiceChars = '';
+  for (i = 0; i < words.length; i++) voiceChars += words[i].char;
+  if (voiceChars === ocrChars.join('')) {
+    /* 内容已一致：点了也是空操作，不显示胶囊 */
+    return { ok: false, reason: 'same', count: ocrChars.length, delta: delta };
+  }
+  var body = '';
+  for (i = 0; i < words.length; i++) {
+    var w = words[i];
+    body += ocrChars[i] + '(' + w.start_ms + ',' + Math.max(0, w.end_ms - w.start_ms) + ')';
+  }
+  /* 行尾空白留在替换区间外：只换 token body，不动用户写的缩进/尾随空格 */
+  var lineEndNorm = mb.charEnd;
+  while (lineEndNorm > mb.voiceStart && /[ \t]/.test(src.charAt(lineEndNorm - 1))) lineEndNorm--;
+  return {
+    ok: true,
+    body: body,
+    count: ocrChars.length,
+    delta: delta,
+    bodyStart: origOffset(raw, mb.voiceStart + prefix[0].length),
+    lineEnd: origOffset(raw, lineEndNorm)
+  };
 }

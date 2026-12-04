@@ -580,6 +580,31 @@ button, input, select, textarea {
 /* 载入中：只读态灰显（底色走容器 .disabled） */
 .draft-editor.disabled { color: var(--muted); cursor: default; }
 
+/* 「字幕→语音」胶囊（改版方案 §3）：浮在当前块上方空行右端，top 由 editor.js 按测量结果写。
+ * mousedown preventDefault（保持 textarea 焦点/光标），z-index 必须高于 textarea。 */
+.ocr-copy {
+  position: absolute;
+  right: 8px;
+  top: 0;
+  z-index: 5;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--primary);
+  border-radius: 11px;
+  background: #eef5fc;
+  color: var(--primary);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  box-shadow: 0 1px 3px rgba(24, 95, 165, .15);
+}
+.ocr-copy:hover { background: #e2eefa; }
+.ocr-copy:active { background: #d6e6f8; }
+.ocr-copy[hidden] { display: none; }
+
 /* 复用 #draftWrap/#draftEditor 的编辑器视觉，包括行号槽与分隔线；
  * 左内边距沿用 .draft-editor/.draft-mirror 的 calc(10px + var(--gutter-w))，
  * 窄模式（.no-gutter）由既有规则还原成 10px，两处必须同步。 */

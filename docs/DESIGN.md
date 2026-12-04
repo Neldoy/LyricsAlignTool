@@ -135,6 +135,7 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
 #editorPanel #editorState #btnEditorSync #lintSummary #lintPop #lintPopList
 #draftLint #draftWrap #draftHl
 #draftMirror #draftCaret #draftEditor #draftGutter #draftGutterInner #draftGrid #draftGridInner
+#ocrCopy
 #btnPlay #player #timeCur #timeTotal #speedSel #loopChip #btnLoopClear #toast(动态创建)
 #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
 
@@ -297,6 +298,18 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
   就把号标在字幕行（光标落在语音行也高亮同一个号）。`#draftGrid` 每块后一条分隔线。
   位置用 `#draftMirror` 逐逻辑行量 `offsetTop`（软折行不错位）；编辑器窄于 380px 时隐藏
   号列并还原内边距。切行预检有问题的块，号后面画红点（`.draft-gutter-no.bad`）。
+  `buildPreText` 非空时在文本前**前置一个空行**，让块 1 也有统一的「上方空行」槽位；
+  空行只是排版，不进模型、不进 `lyrics.json`、不进 QRC。
+- **字幕→语音胶囊**（`#ocrCopy`，2026-12-04 新增）：光标所在块的 OCR 汉字数 == `[语音]`
+  单字 token 数、且内容尚未一致时，该块上方空行右端浮出「字幕→语音」胶囊。点一下把 OCR
+  汉字按顺序写进本行 token 文本，**时间一律不动**、只作用当前块；只改文本框文本，不自动
+  保存/落盘/提交（仍由「保存修改」走提交管线）。判定与替换计划是纯函数
+  `pre_text.ocrCopyPlan`：不加时间门（起点差只进 tooltip），内容已一致 / 字数不等 /
+  多字 token / 语法破损 / 无 `[字幕]` 时都不显示。写入优先
+  `document.execCommand('insertText')`（保住原生 `Ctrl+Z`），不可用时降级
+  `setRangeText` + 派发 `input`；写入前后保存并恢复光标与 `scrollTop`。胶囊是
+  `#draftWrap` 的独立绝对定位子元素（`mousedown` 阻止默认，保持 textarea 焦点），
+  随文本滚动平移；删掉分隔空行时暂时消失，保存后随 `renderPreText` 重排自愈。
 - **保存 = 提交**（2026-12-03）：`#btnSync` / `#btnEditorSync` / `Ctrl+S` / 切区 / 切工程 /
   导出前都走 `saveAll()`，四步串联：
   1. **L0 语法**：按 `[语音]` 行配对解析，一次收集全部错误（最多显示 5 条 + 还有 N 条）；
