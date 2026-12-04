@@ -8,7 +8,7 @@
 //   起一个空数据目录的临时后端和无头 Chrome，通过 CDP 走完整流程：
 //   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 复制块被拦/修对/重载
 //   -> 「字幕→语音」胶囊（显示/写入/Ctrl+Z/窄屏/空行自愈） -> 快捷键 -> 切轨
-//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 141 项断言。
+//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 146 项断言。
 //
 // 选项:
 //   --repo <path>   仓库根目录（默认：本脚本所在目录的上一级）
@@ -772,9 +772,30 @@ async function main() {
     check('点摘要展开问题浮层', popOpen === false);
     const popLocated = await evaluate(`(() => {
       document.querySelector('#lintPopList .lint-item').click();
-      return { block: __preEditorState().lastPreBlock, pop: __lintSummary().popHidden };
+      return { block: __preEditorState().lastPreBlock, pop: __lintSummary().popHidden, view: __waveState() };
     })()`);
     check('点问题条目定位到块并收起浮层', popLocated.block === 4 && popLocated.pop === true, JSON.stringify(popLocated));
+
+    /* 问题定位 = 显式跳转：同一行也要强制缩放（1.0.2）。
+     * 该问题所在行已超出 20s 素材，定位落的是尾部夹取窗口；先滚轮缩小再点同一条，
+     * 视口必须被拉回该窗口（若 zoomAll 丢失，同一行不会缩放，这条会失败）。 */
+    const popSameLine = await evaluate(`(() => {
+      const cv = document.getElementById('waveCanvas');
+      const r = cv.getBoundingClientRect();
+      cv.dispatchEvent(new WheelEvent('wheel', {
+        deltaY: 600, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+        bubbles: true, cancelable: true
+      }));
+      const zoomedOut = __waveState();
+      document.getElementById('lintSummary').click();            /* 重新展开浮层 */
+      document.querySelector('#lintPopList .lint-item').click();  /* 再点同一条（同一块） */
+      return { zoomedOut, st: __waveState() };
+    })()`);
+    check('问题定位同行也强制缩放',
+      popSameLine.zoomedOut.spanMs > popLocated.view.spanMs &&
+      popSameLine.st.pxPerMs === popLocated.view.pxPerMs &&
+      Math.abs(popSameLine.st.viewStartMs - popLocated.view.viewStartMs) < 0.001,
+      JSON.stringify([popLocated.view, popSameLine]));
 
     const blocked = await evaluate(`window.__saveAll().then(ok => ({
       ok, s: __preEditorState(), lint: __draftLint(), edit: __editState(),
@@ -1144,6 +1165,73 @@ async function main() {
     await sleep(200);
     const zoomed = await evaluate(`__waveState()`);
     check('Z 本行缩放', zoomed.spanMs <= fit2.spanMs + 1, JSON.stringify([fit2, zoomed]));
+
+    /* ---------- 同一行内选字不重置视口（1.0.2） ---------- */
+    /* 放大看细节时点同行的字，视口必须原样；只有换行（或显式跳转）才缩放 */
+    await evaluate(`document.querySelector('#lineList .line-item[data-i="0"]').click()`);
+    const wheelZoom = await evaluate(`(() => {
+      const cv = document.getElementById('waveCanvas');
+      const r = cv.getBoundingClientRect();
+      const before = __waveState();
+      cv.dispatchEvent(new WheelEvent('wheel', {
+        deltaY: -900, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+        bubbles: true, cancelable: true
+      }));
+      return { before, after: __waveState() };
+    })()`);
+    check('滚轮放大视口', wheelZoom.after.spanMs < wheelZoom.before.spanMs, JSON.stringify([wheelZoom.before, wheelZoom.after]));
+
+    const sameLineClick = await evaluate(`(() => {
+      const st = __editState();
+      __barClickWord(0, st.word === 0 ? 1 : 0);
+      return __waveState();
+    })()`);
+    check('同一行内点字不重置视口',
+      sameLineClick.pxPerMs === wheelZoom.after.pxPerMs &&
+      Math.abs(sameLineClick.viewStartMs - wheelZoom.after.viewStartMs) < 0.001,
+      JSON.stringify([wheelZoom.after, sameLineClick]));
+
+    /* 跨行点击 = 缩放到目标行。测试素材只有 20s，第 2 行（start≈21.96s）已越界，
+     * 所以这里验证的是 zoomToRange 的夹取 + 200ms 撑开分支；常规窗口分支由上面的
+     * 滚轮/左列表用例覆盖。 */
+    const crossLineClick = await evaluate(`(() => {
+      const l = __lyricsState()[1];
+      __barClickWord(1, 0);
+      return { st: __waveState(), start: l.start_ms, end: l.end_ms };
+    })()`);
+    const dur = fit2.spanMs;
+    let expLo = Math.max(0, Math.min(crossLineClick.start - 300, dur));
+    let expHi = Math.max(0, Math.min(crossLineClick.end + 300, dur));
+    if (expHi - expLo < 200) {
+      const mid = (expLo + expHi) / 2;
+      expLo = Math.max(0, Math.min(mid - 100, Math.max(0, dur - 200)));
+      expHi = Math.min(dur, expLo + 200);
+    }
+    check('跨行点字缩放到新行',
+      Math.abs(crossLineClick.st.viewStartMs - expLo) < 1 &&
+      Math.abs(crossLineClick.st.spanMs - (expHi - expLo)) < 1 &&
+      Math.abs(crossLineClick.st.viewStartMs - sameLineClick.viewStartMs) > 1,
+      JSON.stringify([crossLineClick.st, { viewStartMs: expLo, spanMs: expHi - expLo }]));
+
+    /* 左列表点当前行 = 显式跳转：同一行也要把视口拉回整行 */
+    const listSameLine = await evaluate(`(() => {
+      document.querySelector('#lineList .line-item[data-i="0"]').click(); /* 先回到第 1 行（跨行，强制缩放） */
+      const full = __waveState();
+      const cv = document.getElementById('waveCanvas');
+      const r = cv.getBoundingClientRect();
+      cv.dispatchEvent(new WheelEvent('wheel', {
+        deltaY: -900, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+        bubbles: true, cancelable: true
+      }));
+      const zoomedIn = __waveState();
+      document.querySelector('#lineList .line-item[data-i="0"]').click(); /* 同一行再点 */
+      return { full, zoomedIn, after: __waveState() };
+    })()`);
+    check('左列表点当前行仍缩放到整行',
+      listSameLine.zoomedIn.spanMs < listSameLine.full.spanMs &&
+      listSameLine.after.pxPerMs === listSameLine.full.pxPerMs &&
+      Math.abs(listSameLine.after.viewStartMs - listSameLine.full.viewStartMs) < 0.001,
+      JSON.stringify([listSameLine.full, listSameLine.zoomedIn, listSameLine.after]));
 
     // ---------- 切轨 ----------
     await evaluate(`(() => { const s = document.getElementById('trackSel'); s.value = '0'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);

@@ -125,7 +125,7 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 
 结果：前端 **19 个 ES 模块**（入口 `main.js`，模块地图见 §3；这是**当时的快照**，当前为 22 个）；
 后端收敛为 `common` / `storage` / `lyrics_doc`（`server.py` 只留路由与导入编排）；测试统一入口
-`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 190/11/18/141/171）。
+`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 190/11/18/146/171）。
 更早的 `8c3ea1b` 已先把 `main.js` 拆成 14 个职责单一脚本，本节 9 个提交从 ESM 化起算。
 
 ### 2026-12-02 晚：OCR/ASR 预处理 + 单文本框编辑器（历史）
@@ -286,9 +286,9 @@ run.bat                                                          # 浏览器自�
 |---|---|---|
 | `app/static/index.html` | 单页结构，只加载一个模块入口 | 136 行 |
 | `app/static/assets/app.css` | 浅色主题与布局（含 `#draftLint`、行号槽红点、右上角问题摘要/浮层、字幕→语音胶囊） | 902 行 |
-| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，141 项；需要 Node 22+/Chrome/ffmpeg） | 1500 行 |
+| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，146 项；需要 Node 22+/Chrome/ffmpeg） | 1588 行 |
 | `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（171 项，无需浏览器） | 2104 行 |
-| `scripts/run_tests.py` | 统一测试入口（5 步：190/11/18/141/171；`--backend-only` 只跑 Python） | 158 行 |
+| `scripts/run_tests.py` | 统一测试入口（5 步：190/11/18/146/171；`--backend-only` 只跑 Python） | 158 行 |
 | `scripts/setup_env.ps1` | 一条命令还原运行时 | 98 行 |
 | `package.json` | `{"private":true,"type":"module"}`，让 `.js` 按 ESM 解析 | — |
 | `docs/DESIGN.md` | **接口契约 + 交互规格**。改功能前先读，改完同步更新 | — |
@@ -372,7 +372,7 @@ POST /api/projects/import
 
 ## 5. 已完成功能
 
-**视图**：只有波形（频谱 12-02 下线）；滚轮锚点缩放（唯一缩放入口）；「整曲波形」按钮 / 双击 / `F` = 适配全曲；「本行波形」/`Z` = 缩放到当前句（按当前句工作，不要求选中字；当前句变化时自动展开）；底部横向滚动条（拖/点/滚轮）；视频小窗按舞台高度撑满、宽 16:9（12-02 三改，不再折叠；撞宽度上限的窗口会补黑边，实测口径见 DESIGN §5）；左歌词行收在波形行里、与波形区等高（超出自身滚动）；底部播放条与波形区同宽同边界；音轨下拉已移到**波形工具条**，默认人声（人声轨 peaks 拉不出来会自动退回原音，原因写在 `#trackSel.title` 上），
+**视图**：只有波形（频谱 12-02 下线）；滚轮锚点缩放（唯一缩放入口）；「整曲波形」按钮 / 双击 / `F` = 适配全曲；「本行波形」/`Z` = 缩放到当前句（按当前句工作，不要求选中字；当前句变化时才自动展开，同一句内选字不重置视口，显式定位/按钮/Z 仍强制缩放）；底部横向滚动条（拖/点/滚轮）；视频小窗按舞台高度撑满、宽 16:9（12-02 三改，不再折叠；撞宽度上限的窗口会补黑边，实测口径见 DESIGN §5）；左歌词行收在波形行里、与波形区等高（超出自身滚动）；底部播放条与波形区同宽同边界；音轨下拉已移到**波形工具条**，默认人声（人声轨 peaks 拉不出来会自动退回原音，原因写在 `#trackSel.title` 上），
 切轨不重置视图/选区/播放头；音频加载失败会在状态条报"音频加载失败（音轨 N）"，不再静默。波形区定高 280px（12-01 曾是 340），右侧整列为字幕/语音文本框（15px 等宽 Consolas / 行距 1.9 + 光标行高亮；字体在 `.draft-editor, .draft-mirror` 同一条规则里声明，改字号别只改一处）。
 
 **启动导入**：启动页粘贴视频路径 + 歌词路径（自动带出，可命名项目）→ 本地复制 → 进入校对；已有项目在启动页列表直接进入，每行右侧「删除」弹窗确认后删掉整个项目目录（`DELETE /api/projects/<id>`）。进入工程后地址栏为 `#/p/<id>`，刷新 / 前进后退 / 粘贴链接都能回到同一工程；工程不存在时清 hash 回启动页并提示。
@@ -501,13 +501,13 @@ L2 行间全过才落盘；文本语音行数**可与模型行数不等**（一�
 **统一入口（优先用这个）**：
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 5 步：190/11/18/141/171
+workenv\python.exe scripts\run_tests.py        # 5 步：190/11/18/146/171
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
 ```
 
-- 5 步依次是：后端 190、预处理 11、音频 18、前端冒烟 141、Node 单测 171；任一步失败整体退出码为 1。
+- 5 步依次是：后端 190、预处理 11、音频 18、前端冒烟 146、Node 单测 171；任一步失败整体退出码为 1。
 - `--backend-only` 只跑前 3 步 Python 测试（跳过前端，不需要 Node/Chrome/ffmpeg）。
 - 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本用 ffmpeg 现造 20s 测试视频（复用缓存前
   校验 1 视频 + 4 音轨 / 20±1s，不合规自动重建），临时 data / Chrome profile **只写 `%TEMP%`，不碰真实 `data/`**；

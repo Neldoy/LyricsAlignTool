@@ -33,8 +33,8 @@ app\tests_preprocess.py  预处理单测（11 项）
 app\tests_backend.py     后端自测（190 项）
 app\tests_audio.py       音频纯函数单测（18 项，不调 ffmpeg）
 app\static\            前端（22 个 ES 模块，入口 assets\main.js，模块地图见 HANDOVER §3）
-scripts\run_tests.py   统一测试入口（5 步：190/11/18/141/171）
-scripts\frontend_smoke.mjs       前端无头冒烟（141 项）
+scripts\run_tests.py   统一测试入口（5 步：190/11/18/146/171）
+scripts\frontend_smoke.mjs       前端无头冒烟（146 项）
 scripts\frontend_unit_tests.mjs  前端纯函数单测（171 项）
 scripts\setup_env.ps1  环境还原脚本
 scripts\package.py     打包脚本（生成 LyricsAlignTool_<版本>.zip）
@@ -68,9 +68,9 @@ data\                  素材（不进 git）
 ## 自检
 
 ```powershell
-workenv\python.exe scripts\run_tests.py               # 5 步：190/11/18/141/171
+workenv\python.exe scripts\run_tests.py               # 5 步：190/11/18/146/171
 workenv\python.exe scripts\run_tests.py --backend-only  # 只跑 Python：190/11/18
-node scripts\frontend_smoke.mjs [--keep] [--verbose]    # 前端冒烟（141 项）
+node scripts\frontend_smoke.mjs [--keep] [--verbose]    # 前端冒烟（146 项）
 node --test scripts\frontend_unit_tests.mjs             # 前端纯函数单测（171 项）
 ```
 

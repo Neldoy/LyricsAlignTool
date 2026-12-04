@@ -111,15 +111,18 @@ export function linkageMismatch() {
   return preBlockMeta(editorValue()).length !== S.lines.length;
 }
 
-/* 只把"当前行"挪到 idx 给波形展开 / 列表高亮用：不 seek、不动文本光标（§6.5 脏期） */
+/* 只把"当前行"挪到 idx 给波形展开 / 列表高亮用：不 seek、不动文本光标（§6.5 脏期）。
+ * 行没变就不动视口：脏期光标在同一块内移动时，别把放大看细节的视口弹回整行。 */
 export function focusLineSoft(idx) {
   if (!S.lines.length) return;
-  S.curLine = clamp(idx, 0, S.lines.length - 1);
+  var next = clamp(idx, 0, S.lines.length - 1);
+  var sameLine = next === S.curLine;
+  S.curLine = next;
   S.curWord = -1;
   renderList();
   renderPanel();
   if (rt.bar) rt.bar.draw();
-  zoomToLineIndex(S.curLine);
+  if (!sameLine) zoomToLineIndex(S.curLine);
   scrollListToLine(S.curLine);
 }
 
@@ -216,12 +219,15 @@ export function renderPanel() {
 
 /* 显式选择某行：合并后“当前行”同时是编辑对象和播放位置，
  * 选择即把播放头带到该行，让左列表/本行波形/波形展开/文本框高亮一致。
- * opts.word：要选中的字（缺省不选字）；opts.seek=false 只用于同一行内选字。 */
+ * opts.word：要选中的字（缺省不选字）；opts.seek=false 只用于同一行内选字；
+ * opts.zoomAll：显式跳转（左列表 / 问题定位），同一行也强制缩放到整行。
+ * 默认只在“行变了”时缩放，同一行内选字不动视口（放大看细节时不被弹回整行）。 */
 export function selectLine(idx, opts) {
   opts = opts || {};
   if (!S.lines.length) return;
   idx = clamp(idx, 0, S.lines.length - 1);
   var l = S.lines[idx];
+  var sameLine = idx === S.curLine;
   S.curLine = idx;
   if (opts.word != null) {
     var maxW = l.words && l.words.length ? l.words.length - 1 : 0;
@@ -236,12 +242,16 @@ export function selectLine(idx, opts) {
   renderList();
   renderPanel();
   if (rt.bar) rt.bar.draw();
-  zoomToLineIndex(idx);
+  if (!sameLine || opts.zoomAll) zoomToLineIndex(idx);
   scrollListToLine(idx);
 }
 
 export function setCurrent(line, word, opts) {
-  selectLine(line, { word: word == null ? 0 : word, seek: !!(opts && opts.seek) });
+  selectLine(line, {
+    word: word == null ? 0 : word,
+    seek: !!(opts && opts.seek),
+    zoomAll: !!(opts && opts.zoomAll)
+  });
 }
 
 export function stepWord(dir) {
@@ -283,7 +293,7 @@ export function bindLineList() {
     if (!row) return;
     var idx = parseInt(row.getAttribute('data-i'), 10);
     if (!isFinite(idx)) return;
-    setCurrent(idx, 0, { seek: true });
+    setCurrent(idx, 0, { seek: true, zoomAll: true });
     highlightPreBlock(idx);   /* 光标落到该块 [字幕] 行首（不 focus）；波形由 selectLine 展开 */
   });
 }

@@ -464,8 +464,9 @@ export function locateBlock(blockNo) {
       ta.scrollTop = Math.max(0, top + lh - ta.clientHeight + 4);
     }
     ta.focus();
-    /* 定位不只挪文本光标：当前行/播放头/波形展开也要跟到出问题的块（方案 §4.1） */
-    selectLine(b.block - 1, { seek: true });
+    /* 定位不只挪文本光标：当前行/播放头/波形展开也要跟到出问题的块（方案 §4.1）。
+     * 显式定位与左列表同口径：同一行也强制缩放，否则视口被拖走后点了没反应。 */
+    selectLine(b.block - 1, { seek: true, zoomAll: true });
     S.navGuard++;
     try {
       ta.selectionStart = pos;
