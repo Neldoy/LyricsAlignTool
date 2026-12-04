@@ -606,9 +606,9 @@ footer a{color:var(--muted)}
         </div>
         <div class="mock-editor" data-region="3">
           <div class="mock-editor-head">
-            <span class="mock-pill warn">有修改</span>
+            <span class="mock-pill warn">未提交 · 波形区已锁定</span>
             <span class="mock-pill bad">第 3 块 · 字块重叠</span>
-            <span class="mock-save-btn">保存修改</span>
+            <span class="mock-save-btn" style="background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600;box-shadow:0 0 0 2px rgba(240,160,32,.35)">保存修改</span>
           </div>
           <div class="mock-text">
             <div class="mock-line hl"><span class="g">1</span><span class="c">[字幕] [13800,10200]家住后山十里村</span></div>
@@ -1080,12 +1080,109 @@ footer a{color:var(--muted)}
   </div>
 
   <h3>直接改文本</h3>
-  <p>右侧文本框可以直接编辑：改错字、改标点、增删整块。改完点「保存修改」或按 <kbd>Ctrl</kbd> + <kbd>S</kbd>。保存时会先检查格式和时间，有问题会拦住并指出第几块，不会写坏文件。</p>
+  <p>右侧文本框显示的是预处理后的 <code>[字幕]</code> + <code>[语音]</code> 对照文档，<b>不是只读预览，可以直接改</b>：改错字、改括号里的逐字时间、增删行都行。空行只负责排版，不产生歌词行。</p>
+
+  <div class="two-col">
+    <div class="card">
+      <h4>能改什么</h4>
+      <p>字幕行的文字、语音行的字、每个字后面括号里的 <code>(开始,时长)</code>，以及整行的增删。改后的时间仍要落在这行方括号的范围内，前后字别重叠。</p>
+    </div>
+    <div class="card">
+      <h4>怎么提交</h4>
+      <p>点文本框右上角的「保存修改」，或按 <kbd>Ctrl</kbd> + <kbd>S</kbd>。按钮是<b>主色蓝底白字</b>；文本框一有改动就描一圈橙，和波形区「保存」同款。保存 = 提交：先校验，全部通过才写回并解锁。</p>
+    </div>
+  </div>
+
+  <p>文本框有改动还没保存时，编辑器头部会显示「未提交 · 波形区已锁定」：波形还能播放、点选，但拖边界、添删字这些改动会被挡住。校验没过时，已保存的内容不会变，错误条会指出第几块。</p>
+
+  <h3>一键「字幕→语音」</h3>
+  <p>把光标点进某一块（落在这一块的文字里，停在上方空行不算）。如果这块 <code>[字幕]</code> 里的汉字数正好等于 <code>[语音]</code> 里的单字数量，但字还没完全对上，这块<b>上方空行的左端</b>（贴着歌词文本列起点，不是右侧）会出现蓝色胶囊「字幕→语音」。</p>
+  <p>点一下，工具会按顺序把字幕里的汉字写进这一行的语音字：<b>每个字的时间不变</b>，而且<b>只作用当前这一块</b>。点完文本变成「未提交」，再点一次文本框右上角的「保存修改」提交。</p>
+
+  <div class="callout warn"><b>胶囊不出现是正常的。</b>　字数不相等、语音里有多字或英文挤在一个字块、没有 <code>[字幕]</code> 行（或字幕里没有汉字）、两边已经完全一致，都不会出现。<b>字幕 OCR 本身也可能有错字</b>，所以请一块一块确认后再点；点错了按 <kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销。</div>
+
+  <figure class="fig-scroll">
+    <svg class="fig-svg" viewBox="0 0 960 372" role="img" aria-label="文本框直接编辑与字幕到语音胶囊的示意">
+      <text x="20" y="20" class="s-title">文本框可以直接改；字数相等时出现「字幕→语音」</text>
+
+      <!-- 左：可直接编辑的文本框 -->
+      <rect x="20" y="34" width="420" height="242" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="38" y="58" class="s-title">① 右侧文本框 = 可直接改的文档</text>
+      <text x="38" y="76" class="s-note">预处理后的 [字幕] + [语音] 对照文档，不是只读预览</text>
+
+      <rect x="36" y="88" width="388" height="34" rx="6" fill="#fff" stroke="#d9dce3"/>
+      <rect x="44" y="97" width="142" height="17" rx="8.5" fill="#fff4e5"/>
+      <text x="115" y="110" text-anchor="middle" font-size="9.5" fill="#c76a00">未提交 · 波形区已锁定</text>
+      <rect x="326" y="94" width="92" height="26" rx="6" fill="none" stroke="#f0a020" stroke-opacity=".38" stroke-width="2"/>
+      <rect class="fig-target" data-region="1" x="328" y="96" width="88" height="23" rx="4" fill="#185fa5" stroke="#f0a020" stroke-width="1.4"/>
+      <text x="372" y="112" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff">保存修改</text>
+
+      <text x="42" y="146" text-anchor="end" font-size="9.5" fill="#86909c">2</text>
+      <text x="52" y="146" class="s-mono">[字幕] [25800,4200]穆柯寨</text>
+      <text x="52" y="164" class="s-mono">[语音] [25920,3420]穆(25920,39)柯(25960,1079)寨(27480,599)</text>
+
+      <text x="38" y="206" class="s-note">改字：字幕行、语音行的字都能直接删改</text>
+      <text x="38" y="228" class="s-note">改时间：改每个字后面括号里的 (开始,时长)</text>
+      <text x="38" y="250" class="s-note">增删：整行删掉或照格式补行；空行只是排版</text>
+
+      <!-- 右：字幕→语音胶囊 -->
+      <rect x="460" y="34" width="480" height="242" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
+      <text x="478" y="58" class="s-title">② 字数相等、字还没对上：块上方出现胶囊</text>
+      <text x="478" y="76" class="s-note">胶囊贴着歌词文本列左端，不是右上角</text>
+
+      <rect class="fig-target" data-region="2" x="500" y="86" width="78" height="22" rx="11" fill="#eef5fc" stroke="#185fa5"/>
+      <text x="539" y="101" text-anchor="middle" font-size="10.5" fill="#185fa5">字幕→语音</text>
+
+      <text x="494" y="132" text-anchor="end" font-size="9.5" fill="#86909c">3</text>
+      <text x="500" y="132" class="s-mono">[字幕] [30100,2600]<tspan fill="#185fa5">辕</tspan>门外</text>
+      <text x="500" y="150" class="s-mono fig-target" data-region="3">[语音] [30220,2400]<tspan fill="#e24b4a">袁</tspan>(30220,300)门(30520,400)外(30920,300)</text>
+
+      <line x1="512" y1="160" x2="512" y2="180" stroke="#8fb3d6" stroke-width="1.4"/>
+      <path d="M508 178h8l-4 6z" fill="#8fb3d6"/>
+      <text x="524" y="176" class="s-note" fill="#185fa5">点一下</text>
+
+      <text x="500" y="200" class="s-mono">[语音] [30220,2400]<tspan fill="#3b6d11">辕</tspan>(30220,300)门(30520,400)外(30920,300)</text>
+
+      <text x="478" y="228" class="s-note">不出现：字数不等、多字/英文挤在一个字块、没有 [字幕]、已一致</text>
+      <text x="478" y="250" class="s-note">字幕也可能有错字：一块一块确认；点完记得再保存</text>
+
+      <!-- 编号标签：贴在目标旁，悬停高亮 -->
+      <g class="fig-pin" data-region="1" tabindex="0" role="button" aria-label="保存修改">
+        <circle class="pin-core" cx="316" cy="107" r="8.5" fill="#185fa5" stroke="#fff" stroke-width="1.5"/>
+        <text x="316" y="111" text-anchor="middle" class="s-badge">1</text>
+        <circle class="pin-hit" cx="316" cy="107" r="12.5"/>
+      </g>
+      <g class="fig-pin" data-region="2" tabindex="0" role="button" aria-label="字幕到语音胶囊">
+        <circle class="pin-core" cx="590" cy="97" r="8.5" fill="#185fa5" stroke="#fff" stroke-width="1.5"/>
+        <text x="590" y="101" text-anchor="middle" class="s-badge">2</text>
+        <circle class="pin-hit" cx="590" cy="97" r="12.5"/>
+      </g>
+      <g class="fig-pin" data-region="3" tabindex="0" role="button" aria-label="逐字时间">
+        <circle class="pin-core" cx="875" cy="146" r="8.5" fill="#185fa5" stroke="#fff" stroke-width="1.5"/>
+        <text x="875" y="150" text-anchor="middle" class="s-badge">3</text>
+        <circle class="pin-hit" cx="875" cy="146" r="12.5"/>
+      </g>
+
+      <!-- 编号说明 -->
+      <circle cx="30" cy="302" r="8.5" fill="#185fa5"/>
+      <text x="30" y="306" text-anchor="middle" class="s-badge">1</text>
+      <text x="48" y="306" class="s-sub">「保存修改」主色蓝底白字；文本一改就描橙圈，保存 = 提交，先校验再写回。</text>
+
+      <circle cx="30" cy="324" r="8.5" fill="#185fa5"/>
+      <text x="30" y="328" text-anchor="middle" class="s-badge">2</text>
+      <text x="48" y="328" class="s-sub">「字幕→语音」只在当前块字数相等、字还没完全一致时出现，贴着歌词文本左端。</text>
+
+      <circle cx="30" cy="346" r="8.5" fill="#185fa5"/>
+      <text x="30" y="350" text-anchor="middle" class="s-badge">3</text>
+      <text x="48" y="350" class="s-sub">点一下只把字按顺序换掉：每个字的时间不变，且只作用当前块。</text>
+    </svg>
+    <figcaption><b>图 8</b>　左：文本框可以直接改，右上「保存修改」有改动时描橙圈；右：字数相等时，块上方空行左端出现<span style="white-space:nowrap">「字幕→语音」</span>。编号可以悬停。</figcaption>
+  </figure>
 
   <h3>增删整块</h3>
   <p>加一条 <code>[语音]</code> 行就是加一块，删掉就是删一块；新增行的时间要写完整，工具不会自动顺延。拆行/合并行暂不支持，需要改句子结构就重新生成对照文件再导入。</p>
 
-  <div class="callout warn"><b>文本框有未保存修改时，波形区会锁定。</b>　编辑器头部显示「未提交 · 波形区已锁定」，先保存或点一下波形区，通过检查后就解锁。</div>
+  <div class="callout warn"><b>保存被拦住？</b>　不会写坏文件：已保存的内容和模型都不动，错误条会指出第几块。按提示改完再保存，或点「还原到已保存版本」放弃这次修改。</div>
 
   <h3>报错怎么看</h3>
   <div class="table-wrap">
@@ -1167,7 +1264,7 @@ footer a{color:var(--muted)}
       <text x="748" y="364" text-anchor="end" class="s-note">新字：后 40% + 空隙</text>
       <text x="528" y="382" class="s-note">行末不占用窗口余量，后面的字不动</text>
     </svg>
-    <figcaption><b>图 8</b>　添字的时间分配：先看空隙。≥50ms 就填满空隙；不足 50ms 或到行首/行末，就分走当前字 40%。</figcaption>
+    <figcaption><b>图 9</b>　添字的时间分配：先看空隙。≥50ms 就填满空隙；不足 50ms 或到行首/行末，就分走当前字 40%。</figcaption>
   </figure>
 
   <div class="two-col">
