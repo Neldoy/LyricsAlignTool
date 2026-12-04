@@ -18,6 +18,7 @@ import common
 import lyrics_doc as lyrics
 import lyrics_preprocess
 import storage as store
+from version import read_version
 
 MAX_UPLOAD = 4 * 1024 ** 3  # 4GB，单段视频足够
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -211,6 +212,11 @@ def create_app(data_dir: str) -> Flask:
     @app.get("/api/ping")
     def ping():
         return jsonify({"ok": True})
+
+    @app.get("/api/version")
+    def version():
+        """启动页显示的版本号；唯一来源是仓库根目录的 VERSION 文件。"""
+        return jsonify({"name": "LyricsAlignTool", "version": read_version() or "unknown"})
 
     @app.get("/api/projects")
     @_api

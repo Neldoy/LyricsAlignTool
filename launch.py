@@ -43,6 +43,8 @@ def main() -> int:
     os.makedirs(DATA, exist_ok=True)
     sys.path.insert(0, os.path.join(BASE, "app"))
 
+    from version import read_version  # noqa: E402
+
     start_port = int(os.environ.get("PORT", "5002"))
 
     for port in range(start_port, start_port + 10):
@@ -67,7 +69,7 @@ def main() -> int:
     threading.Thread(target=open_later, daemon=True).start()
 
     print("=" * 58)
-    print("  歌词校对台 正在启动")
+    print(f"  歌词校对台 v{read_version()} 正在启动")
     print(f"  浏览器会自动打开：{url}")
     print("  素材放在 data\\ 下（一个子文件夹一个片段）")
     print("  这个黑窗口不能关，关了服务就停了。用完再关。")

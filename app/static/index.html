@@ -33,6 +33,7 @@
       <div class="start-existing-head">已有项目（放在工具的 data 目录下）</div>
       <div class="start-list" id="startList"></div>
     </div>
+    <div class="start-version" id="startVersion">版本 —</div>
   </div>
 </div>
 
@@ -132,6 +133,16 @@
 
 <audio id="player" preload="metadata"></audio>
 
+<!-- 版本号来自后端 /api/version（唯一来源是仓库根目录的 VERSION 文件），只用于启动页展示 -->
+<script>
+fetch("/api/version")
+  .then(function (resp) { return resp.json(); })
+  .then(function (data) {
+    var el = document.getElementById("startVersion");
+    if (el && data && data.version) el.textContent = "版本 " + data.version;
+  })
+  .catch(function () {});
+</script>
 <script type="module" src="/static/assets/main.js"></script>
 </body>
 </html>

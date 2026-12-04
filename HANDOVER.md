@@ -536,13 +536,14 @@ chrome --headless=new --remote-debugging-port=9222 --user-data-dir=<temp> http:/
 
 ## 11. 发布流程
 
-```powershell
-rm data\示例\.cache, data\示例\lyrics.json, data\示例\lyrics.txt*   # 还原样例
-find . -name __pycache__ -exec rm -rf {} +
-git add -A && git commit
-# 打 zip（必须排除 .git，shutil.make_archive 会把整个仓库历史打进去）
-workenv\python.exe -c "import os,zipfile;SKIP={'.git','__pycache__','.cache'};f={'lyrics.json','lyrics.txt','lyrics.txt.bak'};z=zipfile.ZipFile('..\LyricsAlignTool.zip','w',zipfile.ZIP_DEFLATED);[z.write(os.path.join(dp,fn),os.path.join(dp,fn)) for dp,dns,fns in os.walk('LyricsAlignTool') for fn in fns if not (set(dp.split(os.sep))&SKIP or fn in f)]"
-```
+1. 改 `VERSION`（唯一来源，形如 `0.9.1`）：启动页底部、启动日志、`/api/version` 都读它。
+2. 想还原样例数据就先清 `data\示例\.cache`、`lyrics.json`、`lyrics.txt*`（打包本来就会剔除整个 `data\` 下的历史项目）。
+3. 双击 `package.bat`（或 `workenv\python.exe scripts\package.py [--out 目录]`），在仓库根目录生成
+   `LyricsAlignTool_<VERSION>.zip`（如 `LyricsAlignTool_0.9.1.zip`）。
+   脚本基于当前工作树（未提交的改动也会打进去），自动排除 `.git\`、`data\` 历史项目（只留空目录）、
+   `__pycache__`/`*.pyc`、`package.bat`/`scripts\package.py`、根目录旧 zip；
+   写完自检 workenv/python.exe、ffmpeg/ffmpeg.exe、VERSION、说明文档，以及有没有混进上面这些东西，失败即退出码 1。
+4. zip 根目录是 `LyricsAlignTool\`，解压即用；`*.zip` 已在 `.gitignore` 里，不提交。
 
 ## 12. 环境真相（为什么仓库里没有 workenv）
 

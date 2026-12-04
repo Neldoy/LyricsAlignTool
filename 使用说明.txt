@@ -125,10 +125,13 @@ A: 歌词行的高度和右边波形区（波形 + 滚动条 + 字块条 + 播�
   app\static\             前端（22 个 ES 模块，入口 assets\main.js）
   scripts\run_tests.py    统一测试入口（5 步：190/11/18/131/171）
   scripts\frontend_smoke.mjs / frontend_unit_tests.mjs  前端冒烟 131 项 / 单测 171 项
+  VERSION                 版本号（唯一来源，启动页底部显示）
   data\                   素材（一个子文件夹一个项目）
 自检
   workenv\python.exe scripts\run_tests.py   # 5 步全过；--backend-only 只跑 Python
 配套文档
   docs\DESIGN.md          接口契约与交互规格（改功能前先读它）
 重新打包
-  PowerShell: Compress-Archive -Path LyricsAlignTool -DestinationPath LyricsAlignTool.zip -Force
+  双击 package.bat（或 workenv\python.exe scripts\package.py）
+  生成 LyricsAlignTool_<VERSION>.zip，自动去掉 .git、data\ 里的历史项目、
+  __pycache__ 和打包脚本自身；升版本只改 VERSION 文件。
