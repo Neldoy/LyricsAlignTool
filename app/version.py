@@ -14,7 +14,7 @@ VERSION_FILE = os.path.join(REPO_ROOT, "VERSION")
 
 
 def read_version() -> str:
-    """返回 VERSION 里的原文（如 "0.9.1"）；文件缺失或为空时返回空字符串。
+    """返回 VERSION 里的原文（如 "1.0.0"）；文件缺失或为空时返回空字符串。
 
     合法性由调用方决定：打包脚本要求 `主.次.修` 三段数字，页面只展示。
     """

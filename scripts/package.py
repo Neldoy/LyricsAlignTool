@@ -63,7 +63,7 @@ def read_version() -> str:
     except OSError:
         sys.exit(f"[错误] 读不到版本文件：{path}")
     if not VERSION_RE.match(value):
-        sys.exit(f"[错误] VERSION 内容不合法：{value!r}，要求形如 0.9.1")
+        sys.exit(f"[错误] VERSION 内容不合法：{value!r}，要求形如 1.0.0")
     return value
 
 

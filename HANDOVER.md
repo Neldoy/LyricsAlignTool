@@ -536,10 +536,10 @@ chrome --headless=new --remote-debugging-port=9222 --user-data-dir=<temp> http:/
 
 ## 11. 发布流程
 
-1. 改 `VERSION`（唯一来源，形如 `0.9.1`）：启动页底部、启动日志、`/api/version` 都读它。
+1. 改 `VERSION`（唯一来源，形如 `1.0.0`）：启动页底部、启动日志、`/api/version` 都读它。
 2. 想还原样例数据就先清 `data\示例\.cache`、`lyrics.json`、`lyrics.txt*`（打包本来就会剔除整个 `data\` 下的历史项目）。
 3. 双击 `package.bat`（或 `workenv\python.exe scripts\package.py [--out 目录]`），在仓库根目录生成
-   `LyricsAlignTool_<VERSION>.zip`（如 `LyricsAlignTool_0.9.1.zip`）。
+   `LyricsAlignTool_<VERSION>.zip`（如 `LyricsAlignTool_1.0.0.zip`）。
    脚本基于当前工作树（未提交的改动也会打进去），自动排除 `.git\`、`data\` 历史项目（只留空目录）、
    `__pycache__`/`*.pyc`、`package.bat`/`scripts\package.py`、根目录旧 zip；
    写完自检 workenv/python.exe、ffmpeg/ffmpeg.exe、VERSION、说明文档，以及有没有混进上面这些东西，失败即退出码 1。
