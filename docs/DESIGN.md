@@ -113,7 +113,7 @@ main    .app-main  纵向两段（12-02 批 7 按需求方参考图定稿）
         上段 .stage  flex:1 1 auto，**通栏**；视频小窗（左）与编辑器（右）stretch 等高
           .video-box  高度撑满舞台行，宽按 16:9 自适应（宽度上限 = 舞台宽 − 280px；原固定 360×203）
           .editor-panel 吃掉剩余宽度 = 编辑器面板 #editorPanel（批 2 可编辑）
-                        头部：#editorState 角标（持久脏状态 + 临时状态消息合并） | #btnEditorSync(保存修改)
+                        头部：#editor-title(文本编辑区) | #editorState 角标（持久脏状态 + 临时状态消息合并） | #btnEditorSync(保存)
                               （#editorFileName 已删：项目名只在顶栏居中显示）
                         主体：#draftWrap > #draftGrid(块分隔线) + #draftHl(光标行高亮层)
                               + #draftGutter(块行号槽) + #draftMirror(度量层) + #draftEditor（textarea，等宽可编辑）
@@ -310,7 +310,7 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
 - **字幕→语音胶囊**（`#ocrCopy`，2026-12-04 新增）：光标所在块的 OCR 汉字数 == `[语音]`
   单字 token 数、且内容尚未一致时，该块上方空行左端浮出「字幕→语音」胶囊。点一下把 OCR
   汉字按顺序写进本行 token 文本，**时间一律不动**、只作用当前块；只改文本框文本，不自动
-  保存/落盘/提交（仍由「保存修改」走提交管线）。判定与替换计划是纯函数
+  保存/落盘/提交（仍由「保存」走提交管线）。判定与替换计划是纯函数
   `pre_text.ocrCopyPlan`：不加时间门（起点差只进 tooltip），内容已一致 / 字数不等 /
   多字 token / 语法破损 / 无 `[字幕]` 时都不显示。写入优先
   `document.execCommand('insertText')`（保住原生 `Ctrl+Z`），不可用时降级

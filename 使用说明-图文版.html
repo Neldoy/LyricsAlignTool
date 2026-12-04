@@ -608,7 +608,7 @@ footer a{color:var(--muted)}
           <div class="mock-editor-head">
             <span class="mock-pill warn">未提交 · 波形区已锁定</span>
             <span class="mock-pill bad">第 3 块 · 字块重叠</span>
-            <span class="mock-save-btn" style="background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600;box-shadow:0 0 0 2px rgba(240,160,32,.35)">保存修改</span>
+            <span class="mock-save-btn" style="background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600;box-shadow:0 0 0 2px rgba(240,160,32,.35)">保存</span>
           </div>
           <div class="mock-text">
             <div class="mock-line hl"><span class="g">1</span><span class="c">[字幕] [13800,10200]家住后山十里村</span></div>
@@ -1089,7 +1089,7 @@ footer a{color:var(--muted)}
     </div>
     <div class="card">
       <h4>怎么提交</h4>
-      <p>点文本框右上角的「保存修改」，或按 <kbd>Ctrl</kbd> + <kbd>S</kbd>。按钮是<b>主色蓝底白字</b>；文本框一有改动就描一圈橙，和波形区「保存」同款。保存 = 提交：先校验，全部通过才写回并解锁。</p>
+      <p>点文本框右上角的「保存」，或按 <kbd>Ctrl</kbd> + <kbd>S</kbd>。按钮是<b>主色蓝底白字</b>；文本框一有改动就描一圈橙，和波形区「保存」同款。保存 = 提交：先校验，全部通过才写回并解锁。</p>
     </div>
   </div>
 
@@ -1097,7 +1097,7 @@ footer a{color:var(--muted)}
 
   <h3>一键「字幕→语音」</h3>
   <p>把光标点进某一块（落在这一块的文字里，停在上方空行不算）。如果这块 <code>[字幕]</code> 里的汉字数正好等于 <code>[语音]</code> 里的单字数量，但字还没完全对上，这块<b>上方空行的左端</b>（贴着歌词文本列起点，不是右侧）会出现蓝色胶囊「字幕→语音」。</p>
-  <p>点一下，工具会按顺序把字幕里的汉字写进这一行的语音字：<b>每个字的时间不变</b>，而且<b>只作用当前这一块</b>。点完文本变成「未提交」，再点一次文本框右上角的「保存修改」提交。</p>
+  <p>点一下，工具会按顺序把字幕里的汉字写进这一行的语音字：<b>每个字的时间不变</b>，而且<b>只作用当前这一块</b>。点完文本变成「未提交」，再点一次文本框右上角的「保存」提交。</p>
 
   <div class="callout warn"><b>胶囊不出现是正常的。</b>　字数不相等、语音里有多字或英文挤在一个字块、没有 <code>[字幕]</code> 行（或字幕里没有汉字）、两边已经完全一致，都不会出现。<b>字幕 OCR 本身也可能有错字</b>，所以请一块一块确认后再点；点错了按 <kbd>Ctrl</kbd> + <kbd>Z</kbd> 撤销。</div>
 
@@ -1115,7 +1115,7 @@ footer a{color:var(--muted)}
       <text x="115" y="110" text-anchor="middle" font-size="9.5" fill="#c76a00">未提交 · 波形区已锁定</text>
       <rect x="326" y="94" width="92" height="26" rx="6" fill="none" stroke="#f0a020" stroke-opacity=".38" stroke-width="2"/>
       <rect class="fig-target" data-region="1" x="328" y="96" width="88" height="23" rx="4" fill="#185fa5" stroke="#f0a020" stroke-width="1.4"/>
-      <text x="372" y="112" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff">保存修改</text>
+      <text x="372" y="112" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff">保存</text>
 
       <text x="42" y="146" text-anchor="end" font-size="9.5" fill="#86909c">2</text>
       <text x="52" y="146" class="s-mono">[字幕] [25800,4200]穆柯寨</text>
@@ -1147,7 +1147,7 @@ footer a{color:var(--muted)}
       <text x="478" y="250" class="s-note">字幕也可能有错字：一块一块确认；点完记得再保存</text>
 
       <!-- 编号标签：贴在目标旁，悬停高亮 -->
-      <g class="fig-pin" data-region="1" tabindex="0" role="button" aria-label="保存修改">
+      <g class="fig-pin" data-region="1" tabindex="0" role="button" aria-label="保存">
         <circle class="pin-core" cx="316" cy="107" r="8.5" fill="#185fa5" stroke="#fff" stroke-width="1.5"/>
         <text x="316" y="111" text-anchor="middle" class="s-badge">1</text>
         <circle class="pin-hit" cx="316" cy="107" r="12.5"/>
@@ -1166,7 +1166,7 @@ footer a{color:var(--muted)}
       <!-- 编号说明 -->
       <circle cx="30" cy="302" r="8.5" fill="#185fa5"/>
       <text x="30" y="306" text-anchor="middle" class="s-badge">1</text>
-      <text x="48" y="306" class="s-sub">「保存修改」主色蓝底白字；文本一改就描橙圈，保存 = 提交，先校验再写回。</text>
+      <text x="48" y="306" class="s-sub">「保存」主色蓝底白字；文本一改就描橙圈，保存 = 提交，先校验再写回。</text>
 
       <circle cx="30" cy="324" r="8.5" fill="#185fa5"/>
       <text x="30" y="328" text-anchor="middle" class="s-badge">2</text>
@@ -1176,7 +1176,7 @@ footer a{color:var(--muted)}
       <text x="30" y="350" text-anchor="middle" class="s-badge">3</text>
       <text x="48" y="350" class="s-sub">点一下只把字按顺序换掉：每个字的时间不变，且只作用当前块。</text>
     </svg>
-    <figcaption><b>图 8</b>　左：文本框可以直接改，右上「保存修改」有改动时描橙圈；右：字数相等时，块上方空行左端出现<span style="white-space:nowrap">「字幕→语音」</span>。编号可以悬停。</figcaption>
+    <figcaption><b>图 8</b>　左：文本框可以直接改，右上「保存」有改动时描橙圈；右：字数相等时，块上方空行左端出现<span style="white-space:nowrap">「字幕→语音」</span>。编号可以悬停。</figcaption>
   </figure>
 
   <h3>增删整块</h3>
@@ -1213,7 +1213,7 @@ footer a{color:var(--muted)}
     </div>
     <div class="step">
       <h4>改整行文本</h4>
-      <p>在右侧文本框里直接改那一行，点「保存修改」。文本框有改动时波形区会锁定，保存通过后才解锁。</p>
+      <p>在右侧文本框里直接改那一行，点「保存」。文本框有改动时波形区会锁定，保存通过后才解锁。</p>
     </div>
   </div>
 
@@ -1354,7 +1354,7 @@ footer a{color:var(--muted)}
 
   <details class="faq">
     <summary>提示「未提交 · 波形区已锁定」</summary>
-    <div class="a"><p>右侧文本框有改动还没保存。点「保存修改」或按 <kbd>Ctrl</kbd>+<kbd>S</kbd>；如果有问题被拦，先按提示改，也可以点「还原到已保存版本」放弃这次修改。</p></div>
+    <div class="a"><p>右侧文本框有改动还没保存。点「保存」或按 <kbd>Ctrl</kbd>+<kbd>S</kbd>；如果有问题被拦，先按提示改，也可以点「还原到已保存版本」放弃这次修改。</p></div>
   </details>
 
   <details class="faq">

@@ -48,7 +48,7 @@ export function updateDirtyUI() {
   if (el.btnEditorSync) {
     el.btnEditorSync.disabled = !pd || !S.project;
     el.btnEditorSync.classList.toggle('dirty', pd);
-    el.btnEditorSync.title = pd ? '保存修改 · 有未保存的修改' : '保存修改';
+    el.btnEditorSync.title = pd ? '保存 · 有未保存的修改' : '保存';
   }
   syncEditorBadge();
 }

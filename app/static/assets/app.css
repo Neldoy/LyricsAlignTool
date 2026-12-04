@@ -303,6 +303,16 @@ button, input, select, textarea {
   border-bottom: 1px solid var(--border);
 }
 
+/* 左侧标题：把右侧的状态角标/问题摘要/保存按钮都推到右边 */
+.editor-title {
+  flex: 0 0 auto;
+  margin-right: auto;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
 .editor-state {
   flex: 0 0 auto;
   height: 20px;
