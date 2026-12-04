@@ -426,6 +426,10 @@ export function saveAll() {
     refresh(true);
     syncLineCount();
   }
+  /* 纯波形路径：文本框是模型的派生视图，可能还没跟上（模型刚改完，rAF 重生成还没跑）。
+   * 先同步再记 submitted，否则响应回来时会把这次重生成误判成"保存期间有新修改"、
+   * 让已经落盘的保存停在脏状态（切区自动保存紧跟一次波形微调时必现）。 */
+  if (!r.textDirty) renderPreText(false);
   var rev = S.rev;               /* 本次请求对应的模型版本 */
   var submitted = editorValue(); /* 本次请求对应的文本框内容（防在途输入被覆盖） */
   var hadWin = S.lines.some(function (l) { return l.win_start_ms != null; });

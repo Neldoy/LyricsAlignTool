@@ -9,7 +9,7 @@
     1. app/tests_backend.py       后端自测（190 项）
     2. app/tests_preprocess.py    预处理单测（11 项）
     3. app/tests_audio.py         音频纯函数单测（18 项，不调 ffmpeg）
-    4. node scripts/frontend_smoke.mjs  前端无头冒烟（131 项，需要 Node 22+ / Chrome / ffmpeg）
+    4. node scripts/frontend_smoke.mjs  前端无头冒烟（141 项，需要 Node 22+ / Chrome / ffmpeg）
     5. node --test scripts/frontend_unit_tests.mjs  前端纯函数单测（171 项，无需浏览器）
 
 Python 解释器优先使用仓库内 workenv，缺失时回退到当前解释器。

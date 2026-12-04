@@ -99,22 +99,24 @@ function bindWaveTools() {
   el.btnDelWord.addEventListener('click', deleteWord);
 }
 
-/* 切换编辑区（文本区 ↔ 波形区）：切区 = 提交（改版方案 D16）。
+/* 切换编辑区（文本区 ↔ 波形区）：双向自动保存（改版方案 D6/D16）。
  * 进入波形区前同步跑提交检测：不过则这次点击整条作废（连移播放头/跳行都不做）并定位报错；
  * 过了再走 saveAll 落盘（失败由 saveAll 报错，点击照常生效）。
- * 进入文本区只是把焦点挪过去，不触发保存。 */
+ * 进入文本区同样把离开区（波形区）的修改落盘：波形改字/拖边界只改内存，不落盘会随刷新丢失；
+ * 文本校验不通过时只报错、不阻塞进入——编辑器正是改错的地方。
+ * activeZone 在闸门通过后才更新：检测失败时用户仍停在文本区，不能留下“已在波形区”的假状态
+ * （否则下次点波形会因 activeZone 相同而跳过闸门）。 */
 var swallowClick = false;
 function activateZone(zone, ev) {
   if (zone !== 'wave' && zone !== 'editor') return;
   if (S.activeZone === zone) return;
-  S.activeZone = zone;
-  if (!S.project) return;
-  if (zone !== 'wave') return;
-  if (!tryCommitForZone()) {
+  if (!S.project) { S.activeZone = zone; return; }
+  if (zone === 'wave' && !tryCommitForZone()) {
     swallowClick = true;
     if (ev) { ev.preventDefault(); ev.stopImmediatePropagation(); }
     return;
   }
+  S.activeZone = zone;
   flushZones();
 }
 
@@ -126,9 +128,10 @@ function bindZoneSwitch() {
   var toEditor = function () { activateZone('editor'); };
   var toWave = function (e) {
     /* 波形工具条（音轨/缩放/添删字/保存）不是"切区"：文本脏时也不能被闸门吞掉。
-     * 改模型的按钮自己已有 waveLocked 守卫；切轨/缩放/播放应始终可用。 */
+     * 改模型的按钮自己已有 waveLocked 守卫；切轨/缩放/播放应始终可用。
+     * 不在这里改 activeZone：它要等真正的切区闸门跑过才更新，否则脏文本下一次点波形
+     * 会因 activeZone 已是 'wave' 而跳过闸门（也不会自动保存）。 */
     if (e && e.target && e.target.closest && e.target.closest('.wave-tools')) {
-      S.activeZone = 'wave';
       return;
     }
     activateZone('wave', e);

@@ -8,7 +8,7 @@
 //   起一个空数据目录的临时后端和无头 Chrome，通过 CDP 走完整流程：
 //   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 复制块被拦/修对/重载
 //   -> 「字幕→语音」胶囊（显示/写入/Ctrl+Z/窄屏/空行自愈） -> 快捷键 -> 切轨
-//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 131 项断言。
+//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 141 项断言。
 //
 // 选项:
 //   --repo <path>   仓库根目录（默认：本脚本所在目录的上一级）
@@ -696,6 +696,59 @@ async function main() {
       diskWave.lines[0].words[0].char === waveTextEdit.newCh,
       JSON.stringify([diskWave.lines[0].win_start_ms, diskWave.lines[0].words[0].char]));
 
+    // ---------- 切区双向自动保存（D6）：离开区不按保存也落盘 ----------
+    /*  waveform -> editor：波形区微调后点文本区，模型必须自动落盘 */
+    await evaluate(`document.getElementById('lineList').dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    check('切区用例起点：当前在波形区', (await evaluate(`__preEditorState().activeZone`)) === 'wave',
+      await evaluate(`__preEditorState().activeZone`));
+    await evaluate(`(() => {
+      const st = __editState();
+      if (st.line !== 0 || st.word !== 0) __barClickWord(0, 0);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', bubbles: true, cancelable: true }));
+    })()`);
+    const leaveWave = await evaluate(`({ dirty: __preEditorState().dirty, start: __lyricsState()[0].words[0].start_ms })`);
+    check('波形区微调后模型变脏（未保存）', leaveWave.dirty === true, JSON.stringify(leaveWave));
+    await evaluate(`document.getElementById('editorPanel').dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    await waitFor(`__preEditorState().activeZone === 'editor' && !__preEditorState().dirty`, 8000,
+      '波形区 -> 文本区自动保存');
+    check('切到文本区后角标 = 已保存', (await evaluate(`__preEditorState().editorState`)) === '已保存',
+      await evaluate(`__preEditorState().editorState`));
+    const diskLeaveWave = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
+    check('波形区 -> 文本区：磁盘已含微调后的时间',
+      diskLeaveWave.lines[0].words[0].start_ms === leaveWave.start,
+      JSON.stringify([diskLeaveWave.lines[0].words[0].start_ms, leaveWave.start]));
+
+    /*  editor -> waveform：文本框改字后点波形区，同样自动提交落盘 */
+    const leaveEditor = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const blocks = ta.value.split('\\n\\n');
+      const m = blocks[0].match(/^(\\[语音\\] \\[\\d+,\\d+\\])(.)/m);
+      if (!m) return { error: '找不到可改字' };
+      const oldCh = m[2];
+      const newCh = oldCh === '返' ? '回' : '返';
+      blocks[0] = blocks[0].replace(m[0], m[1] + newCh);
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, blocks.join('\\n\\n'));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { oldCh, newCh };
+    })()`);
+    if (leaveEditor.error) fail(leaveEditor.error);
+    await waitFor(`__preEditorState().textDirty === true`, 5000, '文本框变脏');
+    check('切区用例起点：当前在文本区', (await evaluate(`__preEditorState().activeZone`)) === 'editor',
+      await evaluate(`__preEditorState().activeZone`));
+    await evaluate(`document.getElementById('lineList').dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    await waitFor(`__preEditorState().activeZone === 'wave' && !__preEditorState().dirty && !__preEditorState().textDirty`,
+      8000, '文本区 -> 波形区自动保存');
+    check('切到波形区后角标 = 已保存', (await evaluate(`__preEditorState().editorState`)) === '已保存',
+      await evaluate(`__preEditorState().editorState`));
+    const diskLeaveEditor = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
+    check('文本区 -> 波形区：磁盘已含改后的字',
+      diskLeaveEditor.lines[0].words[0].char === leaveEditor.newCh,
+      JSON.stringify([diskLeaveEditor.lines[0].words[0].char, leaveEditor.newCh]));
+
     // ---------- 提交语义：复制块 -> 保存被拦 -> 修对 -> 保存 -> 重载 ----------
     const beforeCopy = await evaluate(`__editState()`);
     const copied = await evaluate(`(() => {
@@ -742,6 +795,28 @@ async function main() {
     const diskAfterBlock = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
     check('被拦后磁盘 lyrics.json 未变', (diskAfterBlock.lines || []).length === beforeCopy.lines,
       `${(diskAfterBlock.lines || []).length} vs ${beforeCopy.lines}`);
+
+    /* 切区闸门：文本校验不过时，从文本区点波形区不能切过去（自动保存不能绕过校验） */
+    const gateBefore = await evaluate(`({ model: JSON.stringify(__lyricsState()), playhead: __preEditorState().playhead })`);
+    await evaluate(`document.getElementById('editorPanel').dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    check('校验不过时仍可进入文本区改错', (await evaluate(`__preEditorState().activeZone`)) === 'editor',
+      await evaluate(`__preEditorState().activeZone`));
+    await evaluate(`document.getElementById('waveCanvas').dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    const gateAfter = await evaluate(`({ zone: __preEditorState().activeZone,
+      textDirty: __preEditorState().textDirty, model: JSON.stringify(__lyricsState()),
+      playhead: __preEditorState().playhead })`);
+    check('文本校验不过：点波形区不切区、不 seek、模型不变',
+      gateAfter.zone === 'editor' && gateAfter.textDirty === true &&
+      gateAfter.model === gateBefore.model && gateAfter.playhead === gateBefore.playhead,
+      JSON.stringify({ zone: gateAfter.zone, textDirty: gateAfter.textDirty,
+        modelSame: gateAfter.model === gateBefore.model,
+        playhead: [gateBefore.playhead, gateAfter.playhead] }));
+    await evaluate(`document.getElementById('lineList').dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    check('修正前重复点波形区仍被闸门挡住', (await evaluate(`__preEditorState().activeZone`)) === 'editor',
+      await evaluate(`__preEditorState().activeZone`));
 
     /* 锁定期：键盘改字 / 波形边界拖拽都必须无效（真实鼠标事件，走 zone 拦截） */
     const lockProbe = await evaluate(`(() => {
