@@ -23,6 +23,7 @@ import {
   preBlockText
 } from '../app/static/assets/pre_text.js';
 import {
+  boundaryWindow,
   isPlaceholderText,
   lcsPairs,
   lineSig,
@@ -49,7 +50,7 @@ import {
   syncLineWindow
 } from '../app/static/assets/model.js';
 import { editWordAt } from '../app/static/assets/editing.js';
-import { commitText } from '../app/static/assets/editor.js';
+import { commitText, runPrecheck } from '../app/static/assets/editor.js';
 import { S, el } from '../app/static/assets/state.js';
 
 // ---------------------------------------------------------------- 固定构造
@@ -1198,6 +1199,220 @@ describe('text_sync：mergeLines', () => {
     const r = mergeLines([A, B, C], blocksFrom([C, A, B]), {});
     assert.deepEqual(r.lines.map((l) => l.text), ['戊己', '甲乙', '丙丁']);
     assert.deepEqual(r.map, [1, 2, -1]);
+  });
+});
+
+// ---------------------------------------------------------------- 边界字增删 → 窗口跟随
+
+/* 逐字构造旧模型行：pairs = [[字, start, end], ...]，win = [start, end] */
+function lineOf(pairs, win, extra) {
+  const words = pairs.map(([char, s, e]) => ({ char, start_ms: s, end_ms: e }));
+  return Object.assign({
+    start_ms: words[0].start_ms,
+    end_ms: words[words.length - 1].end_ms,
+    text: pairs.map((p) => p[0]).join(''),
+    words,
+    win_start_ms: win[0],
+    win_end_ms: win[1]
+  }, extra || {});
+}
+
+/* 文本 + 旧行 → 合并后的候选行（解析必须无 L0） */
+function mergeWin(oldLines, text) {
+  const parsed = parsePreText(text);
+  assert.equal(parsed.errors.length, 0, parsed.errors.map((e) => e.message).join(' | '));
+  return mergeLines(oldLines, parsed.blocks, {}).lines;
+}
+
+describe('text_sync：边界字增删 → 窗口跟随', () => {
+  test('行首添 1 字、起点早于旧窗口：win_start 扩到新首字', () => {
+    const old = mkModel('甲乙', 1000, 2000);
+    const lines = mergeWin([old], '[语音] [1000,1000]丙(500,500)甲(1000,500)乙(1500,500)');
+    assert.equal(lines[0].win_start_ms, 500);
+    assert.equal(lines[0].win_end_ms, 2000);
+  });
+
+  test('行首一次添 3 字：扩到最早首字（min 分支）', () => {
+    const old = mkModel('甲乙', 1000, 2000);
+    const lines = mergeWin([old],
+      '[语音] [1000,1000]丙(200,200)丁(400,200)戊(600,400)甲(1000,500)乙(1500,500)');
+    assert.equal(lines[0].win_start_ms, 200);
+    assert.equal(lines[0].win_end_ms, 2000);
+  });
+
+  test('行首删 1 字 / 删 3 字：win_start 收紧到新首字', () => {
+    const one = lineOf(
+      [['甲', 1000, 1500], ['乙', 1500, 2000], ['丙', 2000, 2500]], [1000, 2500]);
+    const r1 = mergeWin([one], '[语音] [1000,1500]乙(1500,500)丙(2000,500)');
+    assert.equal(r1[0].win_start_ms, 1500);
+    assert.equal(r1[0].win_end_ms, 2500);
+    assert.equal(r1[0].win_end_ms - r1[0].win_start_ms, 1000);
+
+    const three = lineOf(
+      [['甲', 1000, 1300], ['乙', 1300, 1600], ['丙', 1600, 1900], ['丁', 1900, 2200], ['戊', 2200, 2500]],
+      [1000, 2500]);
+    const r3 = mergeWin([three], '[语音] [1000,1500]丁(1900,300)戊(2200,300)');
+    assert.equal(r3[0].win_start_ms, 1900);
+    assert.equal(r3[0].win_end_ms, 2500);
+  });
+
+  test('行尾添 1 字 / 删 2 字：win_end 镜像（越界扩、回缩收紧）', () => {
+    const base = mkModel('甲乙', 1000, 2000);
+    const add = mergeWin([base], '[语音] [1000,1000]甲(1000,500)乙(1500,500)丙(2000,500)');
+    assert.equal(add[0].win_start_ms, 1000);
+    assert.equal(add[0].win_end_ms, 2500);
+
+    const four = lineOf(
+      [['甲', 1000, 1500], ['乙', 1500, 2000], ['丙', 2000, 2300], ['丁', 2300, 2600]],
+      [1000, 2600]);
+    const del = mergeWin([four], '[语音] [1000,1600]甲(1000,500)乙(1500,500)');
+    assert.equal(del[0].win_start_ms, 1000);
+    assert.equal(del[0].win_end_ms, 2000);
+  });
+
+  test('行首添字但落在窗口内：窗口不变（min 分支）', () => {
+    const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 800, win_end_ms: 2500 });
+    const lines = mergeWin([wide], '[语音] [800,1700]丙(900,100)甲(1000,500)乙(1500,500)');
+    assert.equal(lines[0].win_start_ms, 800);
+    assert.equal(lines[0].win_end_ms, 2500);
+  });
+
+  test('只改中间字：窗口不变', () => {
+    const old = lineOf([['甲', 1000, 1500], ['乙', 1500, 2000], ['丙', 2000, 2500]], [1000, 2500]);
+    const lines = mergeWin([old], '[语音] [1000,1500]甲(1000,500)子(1500,500)丙(2000,500)');
+    assert.equal(lines[0].win_start_ms, 1000);
+    assert.equal(lines[0].win_end_ms, 2500);
+  });
+
+  test('首字改错字、时间不变：窗口不动（采信文本框括号）', () => {
+    const old = mkModel('甲乙', 1000, 2000);
+    const lines = mergeWin([old], '[语音] [1000,1000]子(1000,500)乙(1500,500)');
+    assert.equal(lines[0].win_start_ms, 1000);
+    assert.equal(lines[0].win_end_ms, 2000);
+  });
+
+  test('首字时间挪早：仍在窗口内不变，挪出窗口才扩', () => {
+    const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 800, win_end_ms: 2500 });
+    const inside = mergeWin([wide], '[语音] [800,1700]甲(900,600)乙(1500,500)');
+    assert.equal(inside[0].win_start_ms, 800);
+    assert.equal(inside[0].win_end_ms, 2500);
+
+    const outside = mergeWin([wide], '[语音] [800,1700]甲(700,800)乙(1500,500)');
+    assert.equal(outside[0].win_start_ms, 700);
+    assert.equal(outside[0].win_end_ms, 2500);
+  });
+
+  test('宽窗口的行没动边界字：只改别的行后提交，该行 win_* 不变', () => {
+    const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 800, win_end_ms: 2500 });
+    const other = mkModel('丙丁', 3000, 4000);
+    const text = buildPreText([wide, other]).replace('丙(3000', '戊(3000');
+    const r = commitWith(text, [wide, other]);
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.lines[0].text, '甲乙');
+    assert.equal(r.lines[0].win_start_ms, 800);
+    assert.equal(r.lines[0].win_end_ms, 2500);
+    assert.equal(r.lines[1].text, '戊丁');
+  });
+
+  test('粘贴新块（无配对旧行）括号与字不符：L1 仍拦', () => {
+    const r = commitWith('[语音] [5000,1000]甲(100,500)乙(600,400)', []);
+    assert.equal(r.ok, false);
+    assert.ok(r.issues.some((i) => i.code === 'L1' && /早于本行窗口起点/.test(i.message)),
+      JSON.stringify(r.issues));
+  });
+
+  test('连续同字：前面添一个同字扩、删掉最早的同字收', () => {
+    const old = lineOf([['啊', 1000, 1300], ['啊', 1300, 1600], ['啊', 1600, 1900]], [1000, 1900]);
+    const add = mergeWin([old], '[语音] [700,1200]啊(700,300)啊(1000,300)啊(1300,300)啊(1600,300)');
+    assert.equal(add[0].win_start_ms, 700);
+    assert.equal(add[0].win_end_ms, 1900);
+
+    const del = mergeWin([old], '[语音] [1000,900]啊(1300,300)啊(1600,300)');
+    assert.equal(del[0].win_start_ms, 1300);
+    assert.equal(del[0].win_end_ms, 1900);
+  });
+
+  test('首尾同一次提交一起增删：两端各算各的', () => {
+    const old = lineOf([['甲', 1000, 1500], ['乙', 1500, 2000], ['丙', 2000, 2500]], [1000, 2500]);
+    const lines = mergeWin([old], '[语音] [1000,1500]子(500,500)甲(1000,500)乙(1500,500)');
+    assert.equal(lines[0].win_start_ms, 500);
+    assert.equal(lines[0].win_end_ms, 2000);
+  });
+
+  test('预检与提交同源：行首添字预检无 L1、提交通过', () => {
+    const old = [mkModel('甲乙', 1000, 2000)];
+    const text = '[语音] [1000,1000]丙(500,500)甲(1000,500)乙(1500,500)';
+    const saved = {
+      lines: S.lines, baseline: S.preBaseline, ed: el.draftEditor,
+      bin: S.lineBin, cur: S.curLine, precheck: S.precheck, commitIssues: S.commitIssues
+    };
+    try {
+      S.lines = old;
+      S.lineBin = {};
+      S.curLine = 0;
+      S.commitIssues = null;
+      el.draftEditor = { value: text };
+      S.preBaseline = '__saved_baseline__';
+      const pre = runPrecheck();
+      assert.equal(pre.filter((i) => i.code === 'L1').length, 0, JSON.stringify(pre));
+      const r = commitText();
+      assert.equal(r.ok, true, JSON.stringify(r.issues));
+      assert.equal(r.lines[0].win_start_ms, 500);
+    } finally {
+      S.lines = saved.lines;
+      S.preBaseline = saved.baseline;
+      S.lineBin = saved.bin;
+      S.curLine = saved.cur;
+      S.precheck = saved.precheck;
+      S.commitIssues = saved.commitIssues;
+      if (saved.ed === undefined) delete el.draftEditor;
+      else el.draftEditor = saved.ed;
+    }
+  });
+
+  test('只改括号、不动字：手改值原样保留', () => {
+    const old = mkModel('甲乙', 1000, 2000);
+    const lines = mergeWin([old], '[语音] [600,2000]甲(1000,500)乙(1500,500)');
+    assert.equal(lines[0].win_start_ms, 600);
+    assert.equal(lines[0].win_end_ms, 2600);
+  });
+
+  test('行尾字变晚但仍在 typed 窗口内：max 分支不扩', () => {
+    const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 1000, win_end_ms: 3000 });
+    const lines = mergeWin([wide], '[语音] [1000,2000]甲(1000,500)丙(1500,1000)');
+    assert.equal(lines[0].win_start_ms, 1000);
+    assert.equal(lines[0].win_end_ms, 3000);
+  });
+
+  test('行尾字变、时间相同：保留 typedE（不缩也不扩）', () => {
+    const old = mkModel('甲乙', 1000, 2000, { win_start_ms: 1000, win_end_ms: 2600 });
+    const lines = mergeWin([old], '[语音] [1000,1600]甲(1000,500)丙(1500,500)');
+    assert.equal(lines[0].win_start_ms, 1000);
+    assert.equal(lines[0].win_end_ms, 2600);
+  });
+
+  test('回收站恢复的扩展字段没有 words：窗口仍按文本框括号，L1 照拦', () => {
+    const old = mkModel('甲乙', 1000, 2000);
+    const bin = {};
+    mergeLines([old], [], bin); /* old -> 回收站（只存扩展字段，无 words / 时间） */
+    const parsed = parsePreText('[语音] [5000,1000]甲(100,500)乙(600,400)');
+    assert.equal(parsed.errors.length, 0);
+    const r = mergeLines([], parsed.blocks, bin);
+    assert.equal(r.added, 1);
+    assert.equal(r.lines[0].kind, 'ocr'); /* 扩展字段确实从回收站恢复 */
+    assert.equal(r.lines[0].win_start_ms, 5000);
+    assert.equal(r.lines[0].win_end_ms, 6000);
+    assert.ok(checkLines(r.lines).some((i) => i.code === 'L1' && /早于本行窗口起点/.test(i.message)),
+      JSON.stringify(checkLines(r.lines)));
+  });
+
+  test('boundaryWindow：旧行 words 为空数组时原样返回 typed', () => {
+    assert.deepEqual(boundaryWindow([], [{ char: '甲', start_ms: 0, end_ms: 10 }], 10, 20), { s: 10, e: 20 });
+  });
+
+  test('boundaryWindow：无配对旧行 / 无字时原样采信 typed', () => {
+    assert.deepEqual(boundaryWindow(null, [{ char: '甲', start_ms: 0, end_ms: 1 }], 10, 20), { s: 10, e: 20 });
+    assert.deepEqual(boundaryWindow([{ char: '甲', start_ms: 0, end_ms: 1 }], [], 10, 20), { s: 10, e: 20 });
   });
 });
 

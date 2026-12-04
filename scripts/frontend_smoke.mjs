@@ -8,7 +8,7 @@
 //   起一个空数据目录的临时后端和无头 Chrome，通过 CDP 走完整流程：
 //   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 复制块被拦/修对/重载
 //   -> 「字幕→语音」胶囊（显示/写入/Ctrl+Z/窄屏/空行自愈） -> 快捷键 -> 切轨
-//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 122 项断言。
+//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 131 项断言。
 //
 // 选项:
 //   --repo <path>   仓库根目录（默认：本脚本所在目录的上一级）
@@ -804,6 +804,96 @@ async function main() {
     check('重载后仍是 N+1 行', reloaded.n === beforeCopy.lines + 1, `${reloaded.n} vs ${beforeCopy.lines + 1}`);
     check('重载后行序时间单调', reloaded.mono === true);
     check('重载后新增行内容保留', reloaded.last === '测试', reloaded.last);
+
+    // ---------- 文本框行首增删字 -> [语音] 窗口自动跟随（方案 §6.2） ----------
+    const headAdd = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const blocks = ta.value.split('\\n\\n');
+      const line = __lyricsState()[0];
+      const bm = blocks[0].match(/^(\\[语音\\] \\[)(\\d+),(\\d+)(\\].*)$/m);
+      if (!bm) return { error: '找不到块 0 的 [语音] 括号' };
+      const typedS = Number(bm[2]);
+      const typedD = Number(bm[3]);
+      const end = typedS + typedD;
+      const ws = line.words[0].start_ms;
+      const ns = Math.max(0, Math.min(typedS, ws) - 400);
+      const nd = Math.max(1, ws - ns);
+      blocks[0] = blocks[0].replace(bm[0],
+        bm[1] + typedS + ',' + typedD + ']' + '新(' + ns + ',' + nd + ')' + bm[4].slice(1));
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, blocks.join('\\n\\n'));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { typedS, typedD, end, ws, ns, nd };
+    })()`);
+    if (headAdd.error) fail(headAdd.error);
+    const headPre = await evaluate(`__runPrecheck()`);
+    check('行首添字预检无 L1', !headPre.some((i) => i.code === 'L1'), JSON.stringify(headPre).slice(0, 400));
+    const headSave = await evaluate(`window.__saveAll().then(ok => ({ ok }))`);
+    check('行首添字保存成功', headSave.ok === true, JSON.stringify(headSave).slice(0, 300));
+    const headText = await evaluate(`(() => {
+      const blocks = document.getElementById('draftEditor').value.split('\\n\\n');
+      const m = blocks[0].match(/^\\[语音\\] \\[(\\d+),(\\d+)\\]/m);
+      return { s: Number(m[1]), e: Number(m[1]) + Number(m[2]) };
+    })()`);
+    check('行首添字后文本框括号自动扩展',
+      headText.s === headAdd.ns && headText.e === headAdd.end, JSON.stringify([headText, headAdd]));
+    const diskHead = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
+    check('行首添字后的窗口已落盘',
+      diskHead.lines[0].win_start_ms === headAdd.ns && diskHead.lines[0].win_end_ms === headAdd.end,
+      JSON.stringify([diskHead.lines[0].win_start_ms, diskHead.lines[0].win_end_ms]));
+
+    const headLines = await evaluate(`__editState().lines`);
+    await send('Page.navigate', { url: base + '/#/p/' + encodeURIComponent(PROJECT_NAME) });
+    await waitFor(`document.readyState === 'complete'`, 20000, '行首添字后重载');
+    await waitFor(`typeof window.__preEditorState === 'function' && __editState().lines === ${headLines}`,
+      30000, '行首添字重载后行数');
+    const headReloaded = await evaluate(`(() => {
+      const l = __lyricsState()[0];
+      const blocks = document.getElementById('draftEditor').value.split('\\n\\n');
+      const m = blocks[0].match(/^\\[语音\\] \\[(\\d+),(\\d+)\\]/m);
+      return { winStart: l.win_start_ms, winEnd: l.win_end_ms,
+        textS: Number(m[1]), textE: Number(m[1]) + Number(m[2]) };
+    })()`);
+    check('行首添字重载后窗口与文本一致',
+      headReloaded.winStart === headAdd.ns && headReloaded.winEnd === headAdd.end &&
+      headReloaded.textS === headAdd.ns && headReloaded.textE === headAdd.end,
+      JSON.stringify(headReloaded));
+
+    const headDel = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const blocks = ta.value.split('\\n\\n');
+      const bm = blocks[0].match(/^(\\[语音\\] \\[)(\\d+),(\\d+)\\](.*)$/m);
+      if (!bm) return { error: '找不到块 0 的 [语音] 括号' };
+      const beforeS = Number(bm[2]);
+      const beforeD = Number(bm[3]);
+      const tm = bm[4].match(/^([^()]*)\\((\\d+),(\\d+)\\)([\\s\\S]*)$/);
+      if (!tm) return { error: '找不到块 0 的首个 token' };
+      const next = tm[4].match(/^[^()]*\\((\\d+),(\\d+)\\)/);
+      if (!next) return { error: '块 0 只有一个 token' };
+      blocks[0] = blocks[0].replace(bm[0], bm[1] + beforeS + ',' + beforeD + ']' + tm[4]);
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, blocks.join('\\n\\n'));
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { beforeS, beforeD, beforeE: beforeS + beforeD, newStart: Number(next[1]) };
+    })()`);
+    if (headDel.error) fail(headDel.error);
+    const delPre = await evaluate(`__runPrecheck()`);
+    check('删行首 token 预检无 L1', !delPre.some((i) => i.code === 'L1'), JSON.stringify(delPre).slice(0, 400));
+    const delSave = await evaluate(`window.__saveAll().then(ok => ({ ok }))`);
+    check('删除行首 token 保存成功', delSave.ok === true, JSON.stringify(delSave).slice(0, 300));
+    const delText = await evaluate(`(() => {
+      const blocks = document.getElementById('draftEditor').value.split('\\n\\n');
+      const m = blocks[0].match(/^\\[语音\\] \\[(\\d+),(\\d+)\\]/m);
+      return { s: Number(m[1]), e: Number(m[1]) + Number(m[2]) };
+    })()`);
+    check('删除行首 token 后括号收紧、持续时间变短',
+      delText.s === headDel.newStart && delText.e === headDel.beforeE &&
+      delText.e - delText.s < headDel.beforeE - headDel.beforeS,
+      JSON.stringify([delText, headDel]));
+    const diskDel = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
+    check('删除行首 token 后的窗口已落盘',
+      diskDel.lines[0].win_start_ms === headDel.newStart && diskDel.lines[0].win_end_ms === headDel.beforeE,
+      JSON.stringify([diskDel.lines[0].win_start_ms, diskDel.lines[0].win_end_ms]));
 
     // ---------- 键盘编辑 / 撤销 ----------
     const press = (key, code, mods = {}) => evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ key, code, bubbles: true, cancelable: true, ...mods })}))`);

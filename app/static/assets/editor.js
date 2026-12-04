@@ -14,7 +14,7 @@ import { updateDirtyUI, clearStatus, preTextDirty, hideLint, syncEditorBadge, re
 import { adoptCaretLine, selectLine, focusLineSoft, linkageMismatch, syncLineCount } from './lines.js';
 import { buildPreText, parsePreText, preBlockMeta, preBlockAtCaret, ocrCopyPlan } from './pre_text.js';
 import { mergeLines } from './text_sync.js';
-import { checkLines, blocksToLines } from './checks.js';
+import { checkLines } from './checks.js';
 import { loadDraft, saveDraft, clearDraft } from './draft.js';
 
 /* ==================== 预处理 v2：单文本框 raw 编辑器 ====================
@@ -89,13 +89,16 @@ export function commitText() {
   return { ok: !issues.length, issues: issues, total: issues.length, lines: lines, textDirty: dirty, added: added, removed: removed, map: map, bin: bin };
 }
 
-/* 切行预检（§4.6）：对整篇文本跑 L0 + L1 + L2，只显示不阻断、不落盘。 */
+/* 切行预检（§4.6）：对整篇文本跑 L0 + L1 + L2，只显示不阻断、不落盘。
+ * 与 commitText 同源：先合并结构得到候选行（含窗口跟随），再跑校验。 */
 export function runPrecheck() {
   if (!preTextDirty()) { setPrecheck(null); return null; }
   var parsed = parsePreText(editorValue());
   var issues = parsed.errors.slice();
   if (!parsed.errors.length && parsed.blocks.length) {
-    issues = issues.concat(checkLines(blocksToLines(parsed.blocks)));
+    /* 预检用独立回收站副本：不读也不改会话 lineBin */
+    var merged = mergeLines(S.lines, parsed.blocks, {});
+    issues = issues.concat(checkLines(merged.lines));
   }
   setPrecheck(issues);
   return issues;

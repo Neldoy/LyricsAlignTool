@@ -1,6 +1,6 @@
 # 交接文档（HANDOVER）
 
-> 最后更新：2026-12-03 · 状态：**改版完成（提交语义 + 行时间校验已合入 master）**
+> 最后更新：2026-12-04 · 状态：**改版完成（提交语义 + 行时间校验 + 边界字窗口跟随已合入 master）**
 > 12-01 三批改版 + 12-02 波形区重构/编辑器可读性/独立审查修复/布局三改/歌词行号槽/底部布局微调，
 > 12-02 晚的 OCR/ASR 预处理 + 两行结构化编辑器，12-03 的前端 ES Modules / 后端
 > common/storage/lyrics_doc 拆分与统一测试入口，以及 12-03 下午的「编辑区提交与行时间校验」改版
@@ -74,6 +74,23 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 独立只读复核：无 P0；已修 CRLF 偏移、全角空格前缀、行尾空格、死状态 `gutterCache.tops`、
 双失败 toast，并补块 1 与真实 mousedown 用例。
 
+### 2026-12-04：行首/行尾增删字 → 窗口自动跟随（2026-12-04 提交）
+
+需求：文本框在行首补字时新首字早于原 `[语音]` 窗口起点，保存被 L1 拦，用户必须手算括号。
+方案 = `docs/改版方案-行首行尾增删字窗口跟随.md`（实施契约）。
+
+| 项 | 结果 |
+|---|---|
+| 纯函数 `text_sync.boundaryWindow(oldWords, newWords, typedS, typedE)` | ✅ 只比首/末字的「字 + 时间」；越界才扩、回缩收紧；边界字没动时采信文本框括号 |
+| `mergeLines` 接入 | ✅ `buildLine` 的 `src` 改为配对旧行本身（新增/回收站恢复仍传扩展字段或 null），窗口由 `boundaryWindow` 计算；`pickExtras` 仅用于回收站 |
+| 切行预检同源 | ✅ `editor.runPrecheck` 改为 `mergeLines(S.lines, parsed.blocks, {})` 后用 `checkLines`，不再用 `blocksToLines`（后者保留给既有单测） |
+| 测试 | ✅ 单测 164（新增 19 项：方案 §6.1 的 14 条 + 无配对/空旧字/回收站恢复/行尾 max 等边界）、冒烟 131（新增行首添字扩展/重载一致、删行首收紧 9 项断言）；全量 190/11/18/131/164 |
+| 文档 | ✅ DESIGN §1.2/§4.5/§4.9、HANDOVER 本轮 |
+
+取舍（方案 §5，实施后确认）：删边界字**会收紧**到新边界，不保留旧窗口余量；首字时间挪早
+也会跟窗（越界才扩）；粘贴/新增块（无配对旧行）**仍严格**按文本框括号走 L1，不放宽。
+不改 `checks.js` 判据、`model.syncLineWindow`、`editing.js` 与后端。
+
 ### 2026-12-03：重构完成（10 个提交，含前置 8c3ea1b）
 
 | Commit | 内容 |
@@ -90,7 +107,7 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 
 结果：前端 **19 个 ES 模块**（入口 `main.js`，模块地图见 §3；这是**当时的快照**，当前为 22 个）；
 后端收敛为 `common` / `storage` / `lyrics_doc`（`server.py` 只留路由与导入编排）；测试统一入口
-`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 190/11/18/122/145）。
+`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 190/11/18/131/164）。
 更早的 `8c3ea1b` 已先把 `main.js` 拆成 14 个职责单一脚本，本节 9 个提交从 ESM 化起算。
 
 ### 2026-12-02 晚：OCR/ASR 预处理 + 单文本框编辑器（历史）
@@ -228,9 +245,9 @@ run.bat                                                          # 浏览器自�
 | `app/static/assets/status.js` | toast、状态角标、脏位 UI、波形区锁定（`waveLocked`）、`#draftLint` 文案、右上角问题摘要/浮层 | 186 行 |
 | `app/static/assets/model.js` | 歌词模型工具：行规范化/重拼、质量检查、快照、文档构造 | 199 行 |
 | `app/static/assets/viewport.js` | 横向滚动条：滑块几何、拖动与滚轮交互 | 80 行 |
-| `app/static/assets/editor.js` | 单文本框编辑器：raw 文本生成、`commitText`（L0→合并→L1/L2）、切行预检、行号槽、草稿暂存、问题浮层交互、绑定 | 551 行 |
+| `app/static/assets/editor.js` | 单文本框编辑器：raw 文本生成、`commitText`（L0→合并→L1/L2）、切行预检、行号槽、草稿暂存、问题浮层交互、绑定 | 638 行 |
 | `app/static/assets/pre_text.js` | 预处理文本纯 codec：`buildPreText` / `parsePreText`（按 `[语音]` 行配对、L0 收集式、多字 token）/ `preBlockMeta`（无 DOM） | 229 行 |
-| `app/static/assets/text_sync.js` | 结构合并：逐字签名 LCS 锚定 + 段内配对 + 回收站（无 DOM） | 152 行 |
+| `app/static/assets/text_sync.js` | 结构合并：逐字签名 LCS 锚定 + 段内配对 + 回收站 + `boundaryWindow` 窗口跟随（无 DOM） | 179 行 |
 | `app/static/assets/checks.js` | L1 行内 / L2 行间校验、导出体检（`※` 占位）、问题分类/位置文案（无 DOM） | 146 行 |
 | `app/static/assets/draft.js` | 编辑器草稿暂存（localStorage，按工程 id） | 29 行 |
 | `app/static/assets/lines.js` | 行列表渲染、当前行/选字状态、三向联动、脏期联动门 | 289 行 |
@@ -251,9 +268,9 @@ run.bat                                                          # 浏览器自�
 |---|---|---|
 | `app/static/index.html` | 单页结构，只加载一个模块入口 | 136 行 |
 | `app/static/assets/app.css` | 浅色主题与布局（含 `#draftLint`、行号槽红点、右上角问题摘要/浮层、字幕→语音胶囊） | 902 行 |
-| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，122 项；需要 Node 22+/Chrome/ffmpeg） | 1333 行 |
-| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（145 项，无需浏览器） | 1709 行 |
-| `scripts/run_tests.py` | 统一测试入口（5 步：190/11/18/122/145；`--backend-only` 只跑 Python） | 158 行 |
+| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，131 项；需要 Node 22+/Chrome/ffmpeg） | 1423 行 |
+| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（164 项，无需浏览器） | 1924 行 |
+| `scripts/run_tests.py` | 统一测试入口（5 步：190/11/18/131/164；`--backend-only` 只跑 Python） | 158 行 |
 | `scripts/setup_env.ps1` | 一条命令还原运行时 | 98 行 |
 | `package.json` | `{"private":true,"type":"module"}`，让 `.js` 按 ESM 解析 | — |
 | `docs/DESIGN.md` | **接口契约 + 交互规格**。改功能前先读，改完同步更新 | — |
@@ -409,6 +426,9 @@ L2 行间全过才落盘；文本语音行数**可与模型行数不等**（一�
 - 撤销不含 meta（`snapshot()` 不含 `[ti:]/[ar:]/[offset:]`，撤销后再保存会用新 meta 落盘）。
 - 文本框**支持增删块**（D6/D11，2026-12-03）；但新增行必须手写完整时间，不做顺延/均分辅助（D15）。
   块内同时改字又删了前一行时，扩展字段可能配到相邻行——不影响导出字节，只影响对照信息。
+- **删行首/行尾字会收紧窗口余量**（2026-12-04，方案 §5.2）：文本框删边界字后窗口跟到新首/末字，
+  旧窗口比字宽出的余量不保留；想保留宽窗口要先改字保存、再单独改括号保存。粘贴/新增块（无配对
+  旧行）不跟随，仍严格按文本框括号走 L1。
 - **合法重叠（对唱/合唱、两条人声线交叠）会被 L2 判成错误**：现有数据 0 重叠，真遇到时按
   `kind/flags` 开豁免（文档先记下，未预先实现）。
 - **历史数据本身带重叠/越界**时，改任何一行都会被那两行挡住，必须先修数据（设计取舍：
@@ -463,19 +483,19 @@ L2 行间全过才落盘；文本语音行数**可与模型行数不等**（一�
 **统一入口（优先用这个）**：
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 5 步：190/11/18/122/145
+workenv\python.exe scripts\run_tests.py        # 5 步：190/11/18/131/164
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
 ```
 
-- 5 步依次是：后端 190、预处理 11、音频 18、前端冒烟 122、Node 单测 145；任一步失败整体退出码为 1。
+- 5 步依次是：后端 190、预处理 11、音频 18、前端冒烟 131、Node 单测 164；任一步失败整体退出码为 1。
 - `--backend-only` 只跑前 3 步 Python 测试（跳过前端，不需要 Node/Chrome/ffmpeg）。
 - 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本用 ffmpeg 现造 20s 测试视频（复用缓存前
   校验 1 视频 + 4 音轨 / 20±1s，不合规自动重建），临时 data / Chrome profile **只写 `%TEMP%`，不碰真实 `data/`**；
   `--keep` 保留临时目录便于排查。
 - Node 单测只覆盖无 DOM 的纯函数模块（`pre_text.js` / `text_sync.js` / `checks.js` / `model.js` /
-  `state.js`）与 `editor.js` 的 `commitText`（用 `el.draftEditor` 桩），不需要浏览器。
+  `state.js`）与 `editor.js` 的 `commitText` / `runPrecheck`（用 `el.draftEditor` 桩），不需要浏览器。
 
 **后端（单独跑）**：`workenv\python.exe app\tests_preprocess.py` → 期望 `11 tests OK`；
 `workenv\python.exe app\tests_backend.py` → 期望 `190 项通过，0 项失败`（个别用例需 `data/e2e` 素材，缺失时 SKIP）；
