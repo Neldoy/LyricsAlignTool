@@ -39,7 +39,7 @@ scripts\frontend_unit_tests.mjs  前端纯函数单测（171 项）
 scripts\setup_env.ps1  环境还原脚本
 scripts\package.py     打包脚本（生成 LyricsAlignTool_<版本>.zip）
 package.bat            一键打包入口（双击即可）
-VERSION                版本号唯一来源（当前 1.0.0）
+VERSION                版本号唯一来源
 package.json           {"type":"module"}（让前端 .js 按 ESM 解析）
 docs\DESIGN.md         接口契约与交互规格 —— 改功能前先读
 docs\预处理-OCR分句与ASR落位.md  歌词预处理算法（OCR 分句锚点 + ASR token 落位 + 一键匹配口径）
@@ -60,8 +60,8 @@ data\                  素材（不进 git）
 
 ## 版本与打包
 
-- 版本号的**唯一来源**是仓库根目录的 `VERSION`（当前 `1.0.0`）。启动页底部、启动日志和 `/api/version` 都显示它；升版本只改这一行。
-- 分发包：双击 `package.bat`（或 `workenv\python.exe scripts\package.py`），在仓库根目录生成 `LyricsAlignTool_<版本>.zip`，例如 `LyricsAlignTool_1.0.0.zip`。
+- 版本号的**唯一来源**是仓库根目录的 `VERSION`。启动页底部、启动日志和 `/api/version` 都显示它；升版本只改这一行。
+- 分发包：双击 `package.bat`（或 `workenv\python.exe scripts\package.py`），在仓库根目录生成 `LyricsAlignTool_<版本>.zip`。
 - 包内是当前工作树，自动剔除：`.git\`、`data\` 下的历史项目（只留空 `data\` 目录）、`__pycache__`/`*.pyc`、打包脚本自身、根目录旧 zip。写完自检 workenv/ffmpeg/文档是否齐全，任何一项不合格退出码非 0。
 - 换输出目录：`workenv\python.exe scripts\package.py --out D:\分发`。
 
