@@ -932,7 +932,7 @@ async function main() {
     await sleep(250);
 
     /* 后添字·有空隙（gap≥50）：新字填满空隙，当前字与后字时间都不动。
-     * 导入预处理会把句内空隙压到 1ms，先用 Shift+; 把首字尾巴提前 3×50ms 造出空隙。 */
+     * 导入预处理会把相邻字压成首尾相接（空隙 0），先用 Shift+; 把首字尾巴提前 3×50ms 造出空隙。 */
     const gapSetup = await evaluate(`(() => {
       const lines = __lyricsState();
       const li = lines.findIndex(l => l.words && l.words.length >= 2);
@@ -994,7 +994,7 @@ async function main() {
       addTight.after[addTight.wi + 1].char === '※' &&
       addTight.after[addTight.wi].start_ms === addTight.before[addTight.wi].start_ms &&
       addTight.after[addTight.wi].end_ms < addTight.before[addTight.wi].end_ms &&
-      addTight.after[addTight.wi].end_ms + 1 === addTight.after[addTight.wi + 1].start_ms &&
+      addTight.after[addTight.wi].end_ms === addTight.after[addTight.wi + 1].start_ms &&
       addTight.after[addTight.wi + 1].end_ms === addTight.before[addTight.wi + 1].start_ms &&
       addTight.after[addTight.wi + 2].start_ms === addTight.before[addTight.wi + 1].start_ms &&
       addTight.after[addTight.wi + 2].end_ms === addTight.before[addTight.wi + 1].end_ms,
@@ -1026,7 +1026,7 @@ async function main() {
       addTail.after.length === addTail.before.length + 1 &&
       addTail.after[addTail.last + 1].char === '※' &&
       addTail.after[addTail.last].start_ms === addTail.before[addTail.last].start_ms &&
-      addTail.after[addTail.last].end_ms + 1 === addTail.after[addTail.last + 1].start_ms &&
+      addTail.after[addTail.last].end_ms === addTail.after[addTail.last + 1].start_ms &&
       addTail.after[addTail.last + 1].end_ms === addTail.before[addTail.last].end_ms &&
       addTail.lineEndAfter === addTail.lineEndBefore &&
       addTail.winEndAfter === addTail.winEndBefore,

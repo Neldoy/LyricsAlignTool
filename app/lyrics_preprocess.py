@@ -13,8 +13,9 @@
 - ``end = start + dur``；若 ``dur < 0`` 则 clamp 为 ``end = start``，
   token 与 OCR 窗都做该保护。
 - 成行后执行算法文档 §3 的**行内一键匹配**：前 n-1 个字的
-  ``end = max(start+1, 下一字 start-1)``；每行末字保留 ASR 原 ``end``；
-  单字占位行（``？``）自然不变。因此最终不变量为 ``end >= start``。
+  ``end = max(start+1, 下一字 start)``；每行末字保留 ASR 原 ``end``；
+  单字占位行（``？``）自然不变。字区间按左闭右开 ``[start, end)``，
+  相邻字允许首尾相接（前字 end == 后字 start）。
 - 除 aligned 行（§2.5）的同字数文本替换外，不改写任何 ASR 文本。
 
 公开入口::
@@ -182,12 +183,13 @@ def _try_replace_aligned(line: Line, ocr_chars: list[str]) -> bool:
 def _apply_one_key_matching(line: Line) -> None:
     """算法文档 §3：每行内部一键匹配，不跨行、不改 start/文本。
 
-    前 n-1 个字的 end = ``max(start+1, 下一字 start-1)``（左闭右闭，故 -1ms）；
-    末字保留 ASR 原 end；单字行（如 ``？`` 占位）无下一字，自然不动。
+    前 n-1 个字的 end = ``max(start+1, 下一字 start)``；字区间按左闭右开
+    ``[start, end)``，相邻字首尾相接合法，不再预留 1ms。末字保留 ASR 原 end；
+    单字行（如 ``？`` 占位）无下一字，自然不动。
     """
     words = line.words
     for index in range(len(words) - 1):
-        words[index].end = max(words[index].start + 1, words[index + 1].start - 1)
+        words[index].end = max(words[index].start + 1, words[index + 1].start)
 
 
 def preprocess(ocr: list[SubLine], tokens: list[Token]) -> tuple[list[Line], dict]:

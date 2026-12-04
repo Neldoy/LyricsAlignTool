@@ -819,7 +819,7 @@ footer a{color:var(--muted)}
       <!-- 左：不能压到邻字 -->
       <rect x="20" y="34" width="440" height="232" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
       <text x="38" y="58" class="s-title">① 不会压到相邻字</text>
-      <text x="38" y="76" class="s-note">拖 end 最多贴到“后字 start − 1ms”</text>
+      <text x="38" y="76" class="s-note">拖 end 最多贴到“后字 start”</text>
 
       <rect x="40" y="104" width="86" height="40" rx="4" fill="#fff" stroke="#d9dce3"/>
       <text x="83" y="129" text-anchor="middle" class="s-mono">前字</text>
@@ -840,7 +840,7 @@ footer a{color:var(--muted)}
       <path d="M266 158h76" stroke="#e24b4a" stroke-width="1.5" marker-end="url(#ar)"/>
       <text x="304" y="176" text-anchor="middle" class="s-note" fill="#e24b4a">最远到这里，不会压过去</text>
       <text x="38" y="202" class="s-note">浅红区域 = 可以填满的空隙</text>
-      <text x="38" y="222" class="s-note">红色虚线 = 拖动尽头（后字 start − 1ms）</text>
+      <text x="38" y="222" class="s-note">红色虚线 = 拖动尽头（后字 start）</text>
 
       <!-- 右：拖过自己的另一端 -->
       <rect x="500" y="34" width="440" height="232" rx="10" fill="#fbfcfd" stroke="#e5e6eb"/>
@@ -870,7 +870,7 @@ footer a{color:var(--muted)}
       <text x="820" y="250" text-anchor="middle" class="s-note" fill="#185fa5">拖动点 = 新 end</text>
       <text x="518" y="262" class="s-note">区间仍然 start ≤ end</text>
     </svg>
-    <figcaption><b>图 5</b>　左：空隙可以填满，但会停在后字起点前 1ms；右：start 拖过 end 后两根光标交换，旧 end 变成新 start。</figcaption>
+    <figcaption><b>图 5</b>　左：空隙可以填满，但会停在后字起点；右：start 拖过 end 后两根光标交换，旧 end 变成新 start。</figcaption>
   </figure>
 
   <div class="callout"><b>缩放：</b>滚轮以鼠标位置为中心缩放；按 <kbd>Z</kbd> 或点「本行波形」放大当前句；按 <kbd>F</kbd>、双击波形或点「整曲波形」回到全曲。</div>

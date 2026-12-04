@@ -54,7 +54,8 @@ export function redo() {
 /* --------------------------- 时间编辑 --------------------------- */
 
 /* 所有起止时间修改（拖边界/点按/输入框/键盘/播放头）的唯一入口。
- * 贴合：start 不得进入前字（至少 prev.end+1），end 不得进入后字（至多 next.start-1）；
+ * 区间为左闭右开 [start, end)：start 不得早于前字 end，end 不得晚于后字 start，
+ * 相邻字首尾相接（prev.end == cur.start）合法；
  * 交换：start 滑过自己的 end（或 end 滑过 start）时两根光标互换身份，永远保持 start ≤ end。
  * 返回编辑后被拖光标的新身份（'start'/'end'），拖拽手势据此在跨越后继续控制同一根光标。 */
 export function editWordAt(idx, kind, ms, opts) {
@@ -71,12 +72,12 @@ export function editWordAt(idx, kind, ms, opts) {
   var prev = idx > 0 ? l.words[idx - 1] : null;
   var next = idx < l.words.length - 1 ? l.words[idx + 1] : null;
   if (kind === 'start') {
-    if (prev && v < prev.end_ms + 1) v = prev.end_ms + 1;
+    if (prev && v < prev.end_ms) v = prev.end_ms;
     if (v > w.end_ms) {
       var oldEnd = w.end_ms;
-      var upper = next ? next.start_ms - 1 : Infinity;
+      var upper = next ? next.start_ms : Infinity;
       if (upper > oldEnd) {
-        /* 起点滑过终点：两光标交换，被拖光标变成 end，最多贴到后字 start-1 */
+        /* 起点滑过终点：两光标交换，被拖光标变成 end，最多贴到后字 start */
         w.start_ms = oldEnd;
         w.end_ms = Math.min(v, upper);
         kind = 'end';
@@ -87,12 +88,12 @@ export function editWordAt(idx, kind, ms, opts) {
       w.start_ms = v;
     }
   } else {
-    if (next && v > next.start_ms - 1) v = next.start_ms - 1;
+    if (next && v > next.start_ms) v = next.start_ms;
     if (v < w.start_ms) {
       var oldStart = w.start_ms;
-      var lower = prev ? prev.end_ms + 1 : -Infinity;
+      var lower = prev ? prev.end_ms : -Infinity;
       if (lower < oldStart) {
-        /* 终点滑过起点：两光标交换，被拖光标变成 start，最多贴到前字 end+1 */
+        /* 终点滑过起点：两光标交换，被拖光标变成 start，最多贴到前字 end */
         w.start_ms = Math.max(v, lower);
         w.end_ms = oldStart;
         kind = 'start';
@@ -231,7 +232,7 @@ function opReplaceWord(idx, chars) {
 
 /* 插字：在 idx 位置（该字之前）插入占位字「※」。
  * 前面空隙 ≥50ms：新字填满整个空隙；
- * 空隙 <50ms（含拖动贴合的 end+1 状态）或行首：空隙连同当前字前 40% 一起给新字，
+ * 空隙 <50ms（含贴合，前字 end == 当前字 start）或行首：空隙连同当前字前 40% 一起给新字，
  * 当前字保留后 60%。50ms 以下单独成字没有意义，视为紧贴。
  * 新字与当前字都至少 1ms（§4.1 连带修复）：放不下就不插。 */
 function opInsertWord(idx) {
@@ -244,10 +245,10 @@ function opInsertWord(idx) {
     w = { char: PLACEHOLDER_CHAR, start_ms: prev.end_ms, end_ms: cur.start_ms };
   } else {
     var from = prev ? prev.end_ms : cur.start_ms;
-    var cut = clamp(Math.round(cur.start_ms + (cur.end_ms - cur.start_ms) * 0.4), from + 1, cur.end_ms - 2);
-    if (cut < from + 1 || cut > cur.end_ms - 2) return null; /* 当前字太短，分不出两段 */
+    var cut = clamp(Math.round(cur.start_ms + (cur.end_ms - cur.start_ms) * 0.4), from + 1, cur.end_ms - 1);
+    if (cut < from + 1 || cut > cur.end_ms - 1) return null; /* 当前字太短，分不出两段 */
     w = { char: PLACEHOLDER_CHAR, start_ms: from, end_ms: cut };
-    cur.start_ms = cut + 1; /* 与相邻字至少留 1ms 贴合间隙 */
+    cur.start_ms = cut; /* 左闭右开：新字结束即当前字开始，不额外留间隙 */
   }
   l.words.splice(idx, 0, w);
   return { line: S.curLine, word: idx };
@@ -299,10 +300,10 @@ function opInsertWordAfter(idx) {
     w = { char: PLACEHOLDER_CHAR, start_ms: cur.end_ms, end_ms: next.start_ms };
   } else {
     var to = next ? next.start_ms : cur.end_ms;
-    var cut = clamp(Math.round(cur.end_ms - (cur.end_ms - cur.start_ms) * 0.4), cur.start_ms + 2, to - 1);
-    if (cut < cur.start_ms + 2 || cut > to - 1) return null; /* 当前字太短，分不出两段 */
+    var cut = clamp(Math.round(cur.end_ms - (cur.end_ms - cur.start_ms) * 0.4), cur.start_ms + 1, to - 1);
+    if (cut < cur.start_ms + 1 || cut > to - 1) return null; /* 当前字太短，分不出两段 */
     w = { char: PLACEHOLDER_CHAR, start_ms: cut, end_ms: to };
-    cur.end_ms = cut - 1; /* 与相邻字至少留 1ms 贴合间隙 */
+    cur.end_ms = cut; /* 左闭右开：当前字结束即新字开始，不额外留间隙 */
   }
   l.words.splice(idx + 1, 0, w);
   return { line: S.curLine, word: idx + 1 };

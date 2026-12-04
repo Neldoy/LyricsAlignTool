@@ -160,7 +160,8 @@ export function findPlayingLine(ms) {
     var s = Number(l.start_ms) || 0;
     var e = Number(l.end_ms) || 0;
     if (e < s) e = s;
-    if (ms >= s && ms <= e) return i;
+    /* 左闭右开 [s, e)：播放头正好落在 e 时归下一行；零时长行走“最近行”兜底。 */
+    if (ms >= s && ms < e) return i;
     var d = ms < s ? (s - ms) : (ms - e);
     if (d < bestD) { bestD = d; best = i; }
   }

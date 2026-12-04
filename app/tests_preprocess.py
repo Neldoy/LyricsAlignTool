@@ -189,11 +189,11 @@ class FixturePreprocessTest(unittest.TestCase):
                     {(token.start, token.end) for token in kept},
                     "末字 end 应等于原始 ASR token end",
                 )
-            # 前 n-1 个字：end = max(start+1, 下一字 start-1)
+            # 前 n-1 个字：end = max(start+1, 下一字 start)（左闭右开，首尾相接合法）
             for index in range(len(line["words"]) - 1):
                 expected_end = max(
                     line["words"][index]["start_ms"] + 1,
-                    line["words"][index + 1]["start_ms"] - 1,
+                    line["words"][index + 1]["start_ms"],
                 )
                 self.assertEqual(
                     line["words"][index]["end_ms"],
@@ -349,8 +349,8 @@ class SyntheticTest(unittest.TestCase):
         doc, _ = lp.preprocess_text(text, title="t")
         line = doc["lines"][0]
         words = line["words"]
-        self.assertEqual(words[0]["end_ms"], 5999)  # 下一字 start - 1
-        self.assertEqual(words[1]["end_ms"], 6999)
+        self.assertEqual(words[0]["end_ms"], 6000)  # 下一字 start（左闭右开，首尾相接）
+        self.assertEqual(words[1]["end_ms"], 7000)
         self.assertEqual(words[2]["end_ms"], 7100)  # 末字保留 ASR 原 end
         self.assertEqual(line["end_ms"], 7100)
         self.assertEqual([word["start_ms"] for word in words], [5000, 6000, 7000])

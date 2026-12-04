@@ -1037,6 +1037,22 @@ describe('findPlayingLine', () => {
     }
   });
 
+  test('相邻行边界归后一行（左闭右开）', () => {
+    const snap = snapS();
+    try {
+      S.lines = [
+        { start_ms: 0, end_ms: 1000 },
+        { start_ms: 1000, end_ms: 2000 }
+      ];
+      assert.equal(findPlayingLine(999), 0);
+      assert.equal(findPlayingLine(1000), 1); /* 共享边界归后一行 */
+      assert.equal(findPlayingLine(1999), 1);
+      assert.equal(findPlayingLine(2000), 1); /* 末行末端靠“最近行”兜底 */
+    } finally {
+      restoreS(snap);
+    }
+  });
+
   test('空行列表返回 -1', () => {
     const snap = snapS();
     try {
@@ -1920,5 +1936,108 @@ describe('commitText：L0 / 合并 / L1 / L2 串联', () => {
     const r = commitWith(text, [bad], { clean: true });
     assert.equal(r.ok, false);
     assert.ok(r.issues.some((i) => i.code === 'L1' && /交叉/.test(i.message)));
+  });
+});
+
+// ---------------------------------------------------------------- editWordAt 贴合
+
+describe('editWordAt：左闭右开贴合', () => {
+  function withSandbox(fn) {
+    const saved = {
+      lines: S.lines, curLine: S.curLine, curWord: S.curWord,
+      duration: S.durationMs, baseline: S.preBaseline,
+      undo: S.undo, redo: S.redo, rev: S.rev, dirty: S.dirty
+    };
+    const raf = globalThis.requestAnimationFrame;
+    try {
+      S.durationMs = 0;
+      S.preBaseline = null;
+      S.undo = [];
+      S.redo = [];
+      globalThis.requestAnimationFrame = function () { return 0; };
+      return fn();
+    } finally {
+      S.lines = saved.lines;
+      S.curLine = saved.curLine;
+      S.curWord = saved.curWord;
+      S.durationMs = saved.duration;
+      S.preBaseline = saved.baseline;
+      S.undo = saved.undo;
+      S.redo = saved.redo;
+      S.rev = saved.rev;
+      S.dirty = saved.dirty;
+      if (raf === undefined) delete globalThis.requestAnimationFrame;
+      else globalThis.requestAnimationFrame = raf;
+    }
+  }
+
+  /* 两字之间留 100ms 空隙，用来验证“最多贴到邻字边界”，而不是边界再让 1ms。 */
+  function gappedLine() {
+    return [{
+      start_ms: 1000, end_ms: 2000, text: '甲乙',
+      words: [
+        { char: '甲', start_ms: 1000, end_ms: 1400 },
+        { char: '乙', start_ms: 1500, end_ms: 2000 }
+      ],
+      win_start_ms: 1000, win_end_ms: 2000
+    }];
+  }
+
+  test('start 最左贴到前字 end（相接合法，不再 +1）', () => {
+    withSandbox(() => {
+      S.lines = gappedLine();
+      S.curLine = 0;
+      S.curWord = 1;
+      editWordAt(1, 'start', 1300); /* 想拖进前字内部 */
+      assert.equal(S.lines[0].words[1].start_ms, 1400); /* 甲.end */
+    });
+  });
+
+  test('end 最右贴到后字 start（相接合法，不再 -1）', () => {
+    withSandbox(() => {
+      S.lines = gappedLine();
+      S.curLine = 0;
+      S.curWord = 0;
+      editWordAt(0, 'end', 1600); /* 想拖进后字内部 */
+      assert.equal(S.lines[0].words[0].end_ms, 1500); /* 乙.start */
+    });
+  });
+
+  test('start 越过自身 end：交换后最多到后字 start', () => {
+    withSandbox(() => {
+      S.lines = [{
+        start_ms: 1000, end_ms: 2000, text: '甲乙',
+        words: [
+          { char: '甲', start_ms: 1000, end_ms: 1500 },
+          { char: '乙', start_ms: 1600, end_ms: 2000 }
+        ],
+        win_start_ms: 1000, win_end_ms: 2000
+      }];
+      S.curLine = 0;
+      S.curWord = 0;
+      const kind = editWordAt(0, 'start', 1700);
+      assert.equal(kind, 'end');
+      assert.equal(S.lines[0].words[0].start_ms, 1500); /* 旧 end 变新 start */
+      assert.equal(S.lines[0].words[0].end_ms, 1600);   /* 后字 start，相接合法 */
+    });
+  });
+
+  test('end 越过自身 start：交换后最多到前字 end', () => {
+    withSandbox(() => {
+      S.lines = [{
+        start_ms: 1000, end_ms: 2000, text: '甲乙',
+        words: [
+          { char: '甲', start_ms: 1000, end_ms: 1400 },
+          { char: '乙', start_ms: 1500, end_ms: 2000 }
+        ],
+        win_start_ms: 1000, win_end_ms: 2000
+      }];
+      S.curLine = 0;
+      S.curWord = 1;
+      const kind = editWordAt(1, 'end', 1300);
+      assert.equal(kind, 'start');
+      assert.equal(S.lines[0].words[1].start_ms, 1400); /* 前字 end，相接合法 */
+      assert.equal(S.lines[0].words[1].end_ms, 1500);   /* 旧 start 变新 end */
+    });
   });
 });

@@ -91,6 +91,24 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 也会跟窗（越界才扩）；粘贴/新增块（无配对旧行）**仍严格**按文本框括号走 L1，不放宽。
 不改 `checks.js` 判据、`model.syncLineWindow`、`editing.js` 与后端。
 
+### 2026-12-04：字区间统一为左闭右开（取消 1ms 贴合间隙）
+
+需求：用户纠正此前误判——`[语音]`/字块存的是 `(start, dur)`，换算成 `[start, end)` 是左闭右开，
+相邻字允许 `prev.end == next.start`，不必再按闭区间预留 1ms。
+
+| 项 | 结果 |
+|---|---|
+| 拖边界 `editing.editWordAt` | ✅ start 最多贴到 `prev.end`、end 最多贴到 `next.start`；交换分支同步 |
+| 前/后添字紧贴分支 | ✅ `cur.start = cut` / `cur.end = cut`，不再 ±1；最小正时长 1ms 约束保留 |
+| 预处理一键匹配 | ✅ `end = max(start+1, 下一字 start)`，导入后相邻字首尾相接 |
+| 播放头当前行 `model.findPlayingLine` | ✅ 上界改 `ms < e`，边界归后一行；零时长行走“最近行”兜底 |
+| 不改 | ✅ L1/L2 校验（`prev.end > cur.start`）与 QRC 序列化（`dur = end - start`）本来就是半开区间；均分/拆字的 `+1` 是最小正时长，保留 |
+| 测试 | ✅ 单测 169（新增 5 项：findPlayingLine 相邻边界 1 + editWordAt 贴合/交换 4）、冒烟 131；全量 190/11/18/131/169 |
+| 文档 | ✅ DESIGN §4.1/§4.5、预处理 §3、使用说明图文版图 5、历史方案注记 |
+
+下游：现有交付 QRC（豆包链路）本来就有大量相邻字（141 份样本 2709 对相邻 / 0 重叠），
+预览播放器按 `start+dur` 读，不要求间隙；机顶盒端已由用户确认接受相接。
+
 ### 2026-12-03：重构完成（10 个提交，含前置 8c3ea1b）
 
 | Commit | 内容 |
@@ -107,7 +125,7 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 
 结果：前端 **19 个 ES 模块**（入口 `main.js`，模块地图见 §3；这是**当时的快照**，当前为 22 个）；
 后端收敛为 `common` / `storage` / `lyrics_doc`（`server.py` 只留路由与导入编排）；测试统一入口
-`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 190/11/18/131/164）。
+`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 190/11/18/131/169）。
 更早的 `8c3ea1b` 已先把 `main.js` 拆成 14 个职责单一脚本，本节 9 个提交从 ESM 化起算。
 
 ### 2026-12-02 晚：OCR/ASR 预处理 + 单文本框编辑器（历史）
@@ -269,8 +287,8 @@ run.bat                                                          # 浏览器自�
 | `app/static/index.html` | 单页结构，只加载一个模块入口 | 136 行 |
 | `app/static/assets/app.css` | 浅色主题与布局（含 `#draftLint`、行号槽红点、右上角问题摘要/浮层、字幕→语音胶囊） | 902 行 |
 | `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，131 项；需要 Node 22+/Chrome/ffmpeg） | 1423 行 |
-| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（164 项，无需浏览器） | 1924 行 |
-| `scripts/run_tests.py` | 统一测试入口（5 步：190/11/18/131/164；`--backend-only` 只跑 Python） | 158 行 |
+| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（169 项，无需浏览器） | 2043 行 |
+| `scripts/run_tests.py` | 统一测试入口（5 步：190/11/18/131/169；`--backend-only` 只跑 Python） | 158 行 |
 | `scripts/setup_env.ps1` | 一条命令还原运行时 | 98 行 |
 | `package.json` | `{"private":true,"type":"module"}`，让 `.js` 按 ESM 解析 | — |
 | `docs/DESIGN.md` | **接口契约 + 交互规格**。改功能前先读，改完同步更新 | — |
@@ -483,13 +501,13 @@ L2 行间全过才落盘；文本语音行数**可与模型行数不等**（一�
 **统一入口（优先用这个）**：
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 5 步：190/11/18/131/164
+workenv\python.exe scripts\run_tests.py        # 5 步：190/11/18/131/169
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
 ```
 
-- 5 步依次是：后端 190、预处理 11、音频 18、前端冒烟 131、Node 单测 164；任一步失败整体退出码为 1。
+- 5 步依次是：后端 190、预处理 11、音频 18、前端冒烟 131、Node 单测 169；任一步失败整体退出码为 1。
 - `--backend-only` 只跑前 3 步 Python 测试（跳过前端，不需要 Node/Chrome/ffmpeg）。
 - 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本用 ffmpeg 现造 20s 测试视频（复用缓存前
   校验 1 视频 + 4 音轨 / 20±1s，不合规自动重建），临时 data / Chrome profile **只写 `%TEMP%`，不碰真实 `data/`**；
