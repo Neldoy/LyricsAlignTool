@@ -57,6 +57,23 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 `for f in app/static/assets/*.js; do node -e "import('./$f')"; done`
 （浏览器专用模块 `main.js`/`debug.js` 会报 `window is not defined`，其余必须无错）。
 
+### 2026-12-04：行内「字幕复制到语音」（master `2b04c6f`）
+
+需求：预处理已对「同字数 + 起点差 ≤600ms」的行做自动替换；剩下的行用户会手改到字数相等，
+再逐字纠错。新增一个逐行、可人工判断的一键入口，避免批量覆盖 OCR 本身有问题的行。
+
+| 项 | 结果 |
+|---|---|
+| 胶囊 `#ocrCopy` | ✅ 光标所在块 OCR 汉字数 == 语音单字 token 数且内容未一致时，块上方空行右端浮出「字幕→语音」 |
+| 判定/替换纯函数 | ✅ `pre_text.ocrCopyPlan`；不加时间门，起点差只进 tooltip；内容一致/字数不等/多字 token/语法破损/无字幕均不显示 |
+| 文本槽位 | ✅ `buildPreText` 非空前置一个空行，块 1 也有统一槽位；空行不进模型 / `lyrics.json` / QRC |
+| 写入 | ✅ `execCommand('insertText')` 保 `Ctrl+Z`，失败降级 `setRangeText` + input；恢复光标/`scrollTop`；只改文本、不自动保存 |
+| 测试 | ✅ 单测 145、冒烟 122（真实鼠标点击 + 块 1 槽位 + CRLF/尾随空格）；全量 190/11/18/122/145 |
+| 文档 | ✅ 方案 `docs/改版方案-字幕复制到语音.md`、DESIGN §3.1/§4.9、预处理 §2.5 |
+
+独立只读复核：无 P0；已修 CRLF 偏移、全角空格前缀、行尾空格、死状态 `gutterCache.tops`、
+双失败 toast，并补块 1 与真实 mousedown 用例。
+
 ### 2026-12-03：重构完成（10 个提交，含前置 8c3ea1b）
 
 | Commit | 内容 |
@@ -73,7 +90,7 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 
 结果：前端 **19 个 ES 模块**（入口 `main.js`，模块地图见 §3；这是**当时的快照**，当前为 22 个）；
 后端收敛为 `common` / `storage` / `lyrics_doc`（`server.py` 只留路由与导入编排）；测试统一入口
-`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 190/11/18/96/129）。
+`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 190/11/18/122/145）。
 更早的 `8c3ea1b` 已先把 `main.js` 拆成 14 个职责单一脚本，本节 9 个提交从 ESM 化起算。
 
 ### 2026-12-02 晚：OCR/ASR 预处理 + 单文本框编辑器（历史）
@@ -232,11 +249,11 @@ run.bat                                                          # 浏览器自�
 
 | 文件 | 职责 | 规模 |
 |---|---|---|
-| `app/static/index.html` | 单页结构，只加载一个模块入口 | 134 行 |
-| `app/static/assets/app.css` | 浅色主题与布局（含 `#draftLint`、行号槽红点、右上角问题摘要/浮层） | 877 行 |
-| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，96 项；需要 Node 22+/Chrome/ffmpeg） | 1071 行 |
-| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（129 项，无需浏览器） | 1571 行 |
-| `scripts/run_tests.py` | 统一测试入口（5 步：190/11/18/96/129；`--backend-only` 只跑 Python） | 158 行 |
+| `app/static/index.html` | 单页结构，只加载一个模块入口 | 136 行 |
+| `app/static/assets/app.css` | 浅色主题与布局（含 `#draftLint`、行号槽红点、右上角问题摘要/浮层、字幕→语音胶囊） | 902 行 |
+| `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，122 项；需要 Node 22+/Chrome/ffmpeg） | 1333 行 |
+| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（145 项，无需浏览器） | 1709 行 |
+| `scripts/run_tests.py` | 统一测试入口（5 步：190/11/18/122/145；`--backend-only` 只跑 Python） | 158 行 |
 | `scripts/setup_env.ps1` | 一条命令还原运行时 | 98 行 |
 | `package.json` | `{"private":true,"type":"module"}`，让 `.js` 按 ESM 解析 | — |
 | `docs/DESIGN.md` | **接口契约 + 交互规格**。改功能前先读，改完同步更新 | — |
@@ -446,13 +463,13 @@ L2 行间全过才落盘；文本语音行数**可与模型行数不等**（一�
 **统一入口（优先用这个）**：
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 5 步：190/11/18/96/129
+workenv\python.exe scripts\run_tests.py        # 5 步：190/11/18/122/145
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
 ```
 
-- 5 步依次是：后端 188、预处理 11、音频 18、前端冒烟 87、Node 单测 129；任一步失败整体退出码为 1。
+- 5 步依次是：后端 190、预处理 11、音频 18、前端冒烟 122、Node 单测 145；任一步失败整体退出码为 1。
 - `--backend-only` 只跑前 3 步 Python 测试（跳过前端，不需要 Node/Chrome/ffmpeg）。
 - 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本用 ffmpeg 现造 20s 测试视频（复用缓存前
   校验 1 视频 + 4 音轨 / 20±1s，不合规自动重建），临时 data / Chrome profile **只写 `%TEMP%`，不碰真实 `data/`**；
