@@ -59,6 +59,14 @@ class TestPeakPoints(unittest.TestCase):
         self.assertEqual(len(points), 3)
         self.assertEqual(points, [0.0, 0.0, 1.0])
 
+    def test_non_positive_max_points_is_clamped(self):
+        # 0 / 负数曾是 ZeroDivisionError；现在至少输出一个点
+        pcm = np.array([1, 2, 3], dtype=np.int16)
+        for cap in (0, -5):
+            points = audio.peak_points(pcm, max_points=cap)
+            self.assertEqual(len(points), 1)
+            self.assertEqual(points, [1.0])
+
 
 class TestPcmDurationMs(unittest.TestCase):
     def test_8000_samples_at_8000hz(self):
@@ -106,6 +114,21 @@ class TestFfmpegPath(unittest.TestCase):
         with mock.patch.dict(os.environ, {"LYRICS_FFMPEG": os.path.join(tempfile.gettempdir(), "no-such-ffmpeg")}):
             self.assertNotEqual(audio.ffmpeg_path(), os.environ["LYRICS_FFMPEG"])
             self.assertTrue(audio.ffmpeg_path())
+
+
+class TestRunErrors(unittest.TestCase):
+    def test_timeout_is_friendly_runtime_error(self):
+        with mock.patch.object(audio.subprocess, "run",
+                               side_effect=audio.subprocess.TimeoutExpired(["ffmpeg"], 1)):
+            with self.assertRaises(RuntimeError) as ctx:
+                audio._run([], timeout=1)
+        self.assertIn("超时", str(ctx.exception))
+
+    def test_missing_ffmpeg_is_friendly_runtime_error(self):
+        with mock.patch.object(audio.subprocess, "run", side_effect=OSError("no such file")):
+            with self.assertRaises(RuntimeError) as ctx:
+                audio._run([])
+        self.assertIn("无法启动 ffmpeg", str(ctx.exception))
 
 
 class TestPathHelpers(unittest.TestCase):
@@ -158,6 +181,59 @@ class TestPathHelpers(unittest.TestCase):
                 fh.write(b"x")
             audio._remove_quietly(target)
             self.assertFalse(os.path.exists(target))
+
+    def test_source_newer_branches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "video.mp4")
+            cache = os.path.join(tmp, "a0.m4a")
+            self.assertFalse(audio._source_newer(src, cache))  # 源不存在：保留缓存
+            with open(cache, "wb") as fh:
+                fh.write(b"x")
+            self.assertFalse(audio._source_newer(src, cache))
+            with open(src, "wb") as fh:
+                fh.write(b"x")
+            os.utime(cache, (1, 1))
+            os.utime(src, (2, 2))
+            self.assertTrue(audio._source_newer(src, cache))
+            missing_cache = os.path.join(tmp, "a1.m4a")
+            self.assertTrue(audio._source_newer(src, missing_cache))
+
+    def test_source_meta_roundtrip_and_future_mtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "video.mp4")
+            cached = os.path.join(tmp, "a0.m4a")
+            with open(src, "wb") as fh:
+                fh.write(b"video")
+            with open(cached, "wb") as fh:
+                fh.write(b"audio")
+            # 没有 sidecar：源比缓存新 -> 需要重做
+            os.utime(cached, (1, 1))
+            os.utime(src, (2, 2))
+            self.assertFalse(audio._cache_matches_source(src, cached))
+            # 写入 sidecar 后匹配；源 mtime 在未来也不会每次重抽
+            audio._write_source_meta(src, cached)
+            os.utime(src, (4102444800, 4102444800))  # 2100-01-01
+            self.assertFalse(audio._cache_matches_source(src, cached))
+            audio._write_source_meta(src, cached)
+            self.assertTrue(audio._cache_matches_source(src, cached))
+
+    def test_peaks_cache_only_in_cache_dir_and_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(audio._peaks_cache_path(os.path.join(tmp, "a0.m4a"), 8000, 8000))
+            cache_dir = os.path.join(tmp, ".cache")
+            os.makedirs(cache_dir)
+            src = os.path.join(cache_dir, "a0.m4a")
+            with open(src, "wb") as fh:
+                fh.write(b"x" * 2048)
+            cache = audio._peaks_cache_path(src, 8000, 8000)
+            self.assertTrue(cache and cache.startswith(src))
+            st = os.stat(src)
+            result = {"duration_ms": 1000, "points": [0.0, 0.5, 1.0]}
+            audio._write_peaks_cache(cache, st, result)
+            self.assertEqual(audio._read_peaks_cache(cache, st), result)
+            # 源文件 mtime 变了 -> 缓存判失效
+            os.utime(src, (st.st_atime + 1, st.st_mtime + 1))
+            self.assertIsNone(audio._read_peaks_cache(cache, os.stat(src)))
 
 
 if __name__ == "__main__":

@@ -31,7 +31,6 @@ import {
   mergeLines
 } from '../app/static/assets/text_sync.js';
 import {
-  blocksToLines,
   checkBetween,
   checkLine,
   checkLines,
@@ -121,6 +120,17 @@ function blocksFrom(lines) {
   const parsed = parsePreText(buildPreText(lines));
   assert.equal(parsed.errors.length, 0, parsed.errors.map((e) => e.message).join(' | '));
   return parsed.blocks;
+}
+
+/* 测试用：解析块 → 校验最小行结构（生产代码已不再需要这个适配器）。 */
+function blocksToLines(blocks) {
+  return blocks.map((b) => ({
+    start_ms: b.words[0].start_ms,
+    end_ms: b.words[b.words.length - 1].end_ms,
+    words: b.words,
+    win_start_ms: b.winStart,
+    win_end_ms: b.winEnd
+  }));
 }
 
 /* commitText 的测试桩：文本脏（默认）或干净（opts.clean）两条路径。 */
@@ -289,9 +299,10 @@ describe('parsePreWords', () => {
     ]);
   });
 
-  test('空标注 / 超大数字（Infinity）抛错', () => {
+  test('空标注 / 超大数字（Infinity / 超 2^31ms）抛错', () => {
     assert.throws(() => parsePreWords('(0,50)', 1), /空标注/);
     assert.throws(() => parsePreWords('甲(0,' + '9'.repeat(400) + ')', 1), /时间超出范围/);
+    assert.throws(() => parsePreWords('甲(3000000000,10)', 1), /时间超出范围/);
   });
 });
 
@@ -345,6 +356,13 @@ describe('parsePreText', () => {
 
   test('空文本返回空块、无错误', () => {
     assert.deepEqual(parsePreText(''), { blocks: [], errors: [], errorTotal: 0 });
+  });
+
+  test('窗口时间超 2^31ms 报 L0（parseInt 失真前拦住）', () => {
+    const parsed = parsePreText('[语音] [3000000000,1000]甲(0,10)');
+    assert.equal(parsed.blocks.length, 0);
+    assert.equal(parsed.errors.length, 1);
+    assert.match(parsed.errors[0].message, /窗口时间超出范围/);
   });
 
   test('L0 收集全部错误（3 处一次报 3 条）', () => {
@@ -746,6 +764,15 @@ describe('model：normLine', () => {
     assert.equal(out.ocr_text, 'OCR');
   });
 
+  test('有 words 时 text 恒由 words 重算（stale text 自愈）', () => {
+    const out = normLine({
+      text: '旧文本',
+      words: [{ char: '甲', start_ms: 0, end_ms: 100 },
+              { char: '乙', start_ms: 100, end_ms: 200 }]
+    });
+    assert.equal(out.text, '甲乙');
+  });
+
   test('缺 win_* 时按首末字兜底；已有则原样保留（D14）', () => {
     const noWin = normLine({
       start_ms: 0,
@@ -786,6 +813,19 @@ describe('model：normLine', () => {
     const out = normLine({ start_ms: 0, end_ms: 2, text: '甲乙丙' });
     assert.deepEqual(out.words, []);
     assert.equal(out.text, '甲乙丙');
+  });
+
+  test('负时间钳到 0（与后端 normalize 一致，避免导出负 start）', () => {
+    const out = normLine({
+      words: [{ char: '甲', start_ms: -50, end_ms: -10 }],
+      start_ms: -50,
+      end_ms: -10
+    });
+    assert.deepEqual(out.words, [{ char: '甲', start_ms: 0, end_ms: 0 }]);
+    assert.equal(out.start_ms, 0);
+    assert.equal(out.end_ms, 0);
+    assert.equal(out.win_start_ms, 0);
+    assert.equal(out.win_end_ms, 0);
   });
 
   test('丢弃空字符的字，文本仍取拼接', () => {
@@ -1086,6 +1126,16 @@ describe('text_sync：签名 / LCS / mapCurrent', () => {
     assert.deepEqual(lcsPairs([], ['a']), []);
   });
 
+  test('lcsPairs 重复后缀保持旧回溯口径（不因裁剪改配对）', () => {
+    // 旧实现：CAA vs A 用 a[1]，不是末尾的 a[2]
+    assert.deepEqual(lcsPairs(['C', 'A', 'A'], ['A']), [[1, 0]]);
+    // 重复 C 的尾部也不能提前锚定
+    assert.deepEqual(lcsPairs(['A', 'C', 'C'], ['B', 'A', 'C', 'C', 'C']),
+      [[0, 1], [1, 2], [2, 3]]);
+    // 两侧完全相同：逐行配对
+    assert.deepEqual(lcsPairs(['A', 'A'], ['A', 'A']), [[0, 0], [1, 1]]);
+  });
+
   test('mapCurrent：自身存活跟随，被删落到后一个存活行，末尾夹回前一个', () => {
     assert.equal(mapCurrent([0, 1, 2], 1), 1);
     assert.equal(mapCurrent([0, -1, 1], 1), 1);
@@ -1374,6 +1424,34 @@ describe('text_sync：边界字增删 → 窗口跟随', () => {
       const r = commitText();
       assert.equal(r.ok, true, JSON.stringify(r.issues));
       assert.equal(r.lines[0].win_start_ms, 500);
+    } finally {
+      S.lines = saved.lines;
+      S.preBaseline = saved.baseline;
+      S.lineBin = saved.bin;
+      S.curLine = saved.cur;
+      S.precheck = saved.precheck;
+      S.commitIssues = saved.commitIssues;
+      if (saved.ed === undefined) delete el.draftEditor;
+      else el.draftEditor = saved.ed;
+    }
+  });
+
+  test('预检对“只有字幕/空行”与提交同口径报 L0', () => {
+    const saved = {
+      lines: S.lines, baseline: S.preBaseline, ed: el.draftEditor,
+      bin: S.lineBin, cur: S.curLine, precheck: S.precheck, commitIssues: S.commitIssues
+    };
+    try {
+      S.lines = [mkModel('甲乙', 0, 1000)];
+      S.lineBin = {};
+      S.curLine = 0;
+      S.commitIssues = null;
+      el.draftEditor = { value: '[字幕] [0,100]只有字幕\n\n' };
+      S.preBaseline = '__saved_baseline__';
+      const pre = runPrecheck();
+      assert.equal(pre.length, 1);
+      assert.equal(pre[0].code, 'L0');
+      assert.match(pre[0].message, /没有任何 \[语音\] 行/);
     } finally {
       S.lines = saved.lines;
       S.preBaseline = saved.baseline;

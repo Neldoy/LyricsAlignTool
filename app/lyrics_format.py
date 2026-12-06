@@ -16,7 +16,7 @@ _BY = ""
 def _as_int(value: object) -> int:
     try:
         return int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 

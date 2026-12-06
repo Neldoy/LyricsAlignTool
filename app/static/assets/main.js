@@ -111,13 +111,17 @@ function activateZone(zone, ev) {
   if (zone !== 'wave' && zone !== 'editor') return;
   if (S.activeZone === zone) return;
   if (!S.project) { S.activeZone = zone; return; }
-  if (zone === 'wave' && !tryCommitForZone()) {
-    swallowClick = true;
-    if (ev) { ev.preventDefault(); ev.stopImmediatePropagation(); }
-    return;
+  var commit = null;
+  if (zone === 'wave') {
+    commit = tryCommitForZone();
+    if (!commit) {
+      swallowClick = true;
+      if (ev) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+      return;
+    }
   }
   S.activeZone = zone;
-  flushZones();
+  flushZones(commit);
 }
 
 /* 区的判定沿用旧版（方案 §4）：文本区 = 编辑器面板 mousedown / 文本框聚焦；

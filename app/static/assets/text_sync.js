@@ -12,14 +12,15 @@ import { copyWords } from './model.js';
 
 export var PLACEHOLDER_CHAR = '？';
 
-/* 签名：只用逐字文本（不含 ocrText、不含时间） */
+/* 签名：只用逐字文本（不含 ocrText、不含时间）。
+ * String() 本身已按 UTF-16 原样保留，不需要 Array.from 再拼回去。 */
 export function lineSig(text) {
-  return Array.from(String(text == null ? '' : text)).join('');
+  return String(text == null ? '' : text);
 }
 
 export function isPlaceholderText(text) {
-  var chars = Array.from(String(text || ''));
-  return chars.length === 1 && chars[0] === PLACEHOLDER_CHAR;
+  var s = String(text || '');
+  return s.length === 1 && s === PLACEHOLDER_CHAR;
 }
 
 /* 进回收站的扩展字段（不含 ocr_* / win_* / 时间） */
@@ -32,26 +33,73 @@ function pickExtras(l) {
   };
 }
 
-/* LCS 锚点（升序 [旧下标, 新下标]）。前向回溯，平局先跳过旧行 → 并列时取更早的旧行。 */
+/* LCS 锚点（升序 [旧下标, 新下标]）。前向回溯，平局先跳过旧行 → 并列时取更早的旧行。
+ * 常见路径是"整篇只改一两行"：先剥掉公共前缀（原回溯从 (0,0) 起逐行配对，必然锚定）
+ * 与"两侧剩余部分里都只出现一次"的公共后缀，中间通常只剩 1 行，避免整篇 O(n×m)。
+ * 后缀有重复时不能裁：重复行会走更早的匹配，必须留给原回溯，保证锚点与旧实现一致。 */
 export function lcsPairs(a, b) {
-  var n = a.length;
-  var m = b.length;
-  var dp = [];
-  var i, j;
-  for (i = 0; i <= n; i++) dp.push(new Uint16Array(m + 1));
-  for (i = n - 1; i >= 0; i--) {
-    for (j = m - 1; j >= 0; j--) {
-      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  var n0 = a.length;
+  var m0 = b.length;
+
+  /* 完全相同：原回溯就是逐行配对，直接返回 */
+  if (n0 === m0) {
+    var same = true;
+    for (var q = 0; q < n0; q++) {
+      if (a[q] !== b[q]) { same = false; break; }
+    }
+    if (same) {
+      var all = [];
+      for (var r = 0; r < n0; r++) all.push([r, r]);
+      return all;
     }
   }
+
+  var pre = 0;
+  var i;
+  while (pre < n0 && pre < m0 && a[pre] === b[pre]) pre++;
+
+  /* 后缀只在剩余区间内两边都唯一时裁，避免改变重复行的配对 */
+  var freqA = new Map();
+  var freqB = new Map();
+  for (i = pre; i < n0; i++) freqA.set(a[i], (freqA.get(a[i]) || 0) + 1);
+  for (i = pre; i < m0; i++) freqB.set(b[i], (freqB.get(b[i]) || 0) + 1);
+  var suf = 0;
+  while (suf < n0 - pre && suf < m0 - pre &&
+         a[n0 - 1 - suf] === b[m0 - 1 - suf] &&
+         freqA.get(a[n0 - 1 - suf]) === 1 && freqB.get(b[m0 - 1 - suf]) === 1) suf++;
+
   var out = [];
+  var i, j;
+  for (i = 0; i < pre; i++) out.push([i, i]);
+
+  var n = n0 - pre - suf;
+  var m = m0 - pre - suf;
+  if (!n || !m) {
+    for (j = 0; j < suf; j++) out.push([n0 - suf + j, m0 - suf + j]);
+    return out;
+  }
+
+  /* LCS 长度不会超过 min(n,m)；超 65535 行时换 32 位，避免计数回绕 */
+  var Row = (n > 65535 || m > 65535) ? Uint32Array : Uint16Array;
+  var dp = [];
+  for (i = 0; i <= n; i++) dp.push(new Row(m + 1));
+  for (i = n - 1; i >= 0; i--) {
+    var row = dp[i];
+    var below = dp[i + 1];
+    for (j = m - 1; j >= 0; j--) {
+      row[j] = a[pre + i] === b[pre + j]
+        ? below[j + 1] + 1
+        : Math.max(below[j], row[j + 1]);
+    }
+  }
   i = 0;
   j = 0;
   while (i < n && j < m) {
-    if (a[i] === b[j]) { out.push([i, j]); i++; j++; }
+    if (a[pre + i] === b[pre + j]) { out.push([pre + i, pre + j]); i++; j++; }
     else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
     else j++;
   }
+  for (j = 0; j < suf; j++) out.push([n0 - suf + j, m0 - suf + j]);
   return out;
 }
 

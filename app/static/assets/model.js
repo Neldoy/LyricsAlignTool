@@ -31,12 +31,14 @@ export function normLine(raw) {
     if (!ch) continue;
     words.push({
       char: ch,
-      start_ms: Math.round(Number(w.start_ms) || 0),
-      end_ms: Math.round(Number(w.end_ms) || 0)
+      start_ms: Math.max(0, Math.round(Number(w.start_ms) || 0)),
+      end_ms: Math.max(0, Math.round(Number(w.end_ms) || 0))
     });
   }
   var text = raw && raw.text != null ? String(raw.text) : '';
-  if (!text) {
+  /* v2 不变量：有 words 时 text 恒由 words 拼接（后端 normalize 同口径）；
+   * 旧文档/手改 json 的 stale text 在这里自愈，列表与导出不再各说各话。 */
+  if (words.length) {
     var buf = '';
     for (var j = 0; j < words.length; j++) buf += words[j].char;
     text = buf;
@@ -44,8 +46,8 @@ export function normLine(raw) {
   /* v2 行：行 start 取首字 start、行 end 取末字 end（导出/落盘 QRC 的不变量）。
    * [语音] 括号不是展示值：D14 起它是权威窗口 win_start_ms/win_end_ms，
    * 只有纯波形路径（文本不脏）保存时才按首末字重算。 */
-  var start = words.length ? words[0].start_ms : Math.round(Number(raw && raw.start_ms) || 0);
-  var end = words.length ? words[words.length - 1].end_ms : Math.round(Number(raw && raw.end_ms) || 0);
+  var start = words.length ? words[0].start_ms : Math.max(0, Math.round(Number(raw && raw.start_ms) || 0));
+  var end = words.length ? words[words.length - 1].end_ms : Math.max(0, Math.round(Number(raw && raw.end_ms) || 0));
   /* 只有行文本、没有逐字数据、且行起止有效时，按行起止均分出字块，保证可编辑。
    * 每字至少 1ms（改版方案 §4.1 连带修复）：时长不够分的行不伪造字块，
    * words 留空后由加载迁移丢弃（D17）。 */
@@ -192,16 +194,7 @@ export function buildDoc() {
   /* v2 文档。行字段（words/text/start/end + ocr/asr 扩展字段）原样带上；
    * text 由 words 拼接、行 start = 首字 start、行 end = 末字 end（不变量，
    * 覆盖波形拖拽等所有编辑路径）。 */
-  for (i = 0; i < S.lines.length; i++) {
-    var pl = S.lines[i];
-    if (pl.words && pl.words.length) {
-      var buf = '';
-      for (var wi = 0; wi < pl.words.length; wi++) buf += pl.words[wi].char;
-      pl.text = buf;
-      pl.start_ms = pl.words[0].start_ms;
-      pl.end_ms = pl.words[pl.words.length - 1].end_ms;
-    }
-  }
+  for (i = 0; i < S.lines.length; i++) reflowLine(S.lines[i]);
   var meta = Object.assign({}, S.meta);
   meta.title = S.meta.title || '';
   meta.artist = S.meta.artist || '';

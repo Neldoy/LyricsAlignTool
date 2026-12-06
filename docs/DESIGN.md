@@ -26,10 +26,12 @@ data/<项目名>/
   lyrics_ocr.txt        # 导入时的 [字幕]+[语音] 对比文件（原始字节，只读输入）
   lyrics.json           # 校对中间态（v2，本工具写）
   <输入名去_ocr>_<首字ms>_qrc.txt  # 交付 QRC（由 json 生成、占位行过滤、[ti:未知]）
-  .cache/               # 抽轨缓存（m4a/peaks），可随时删
+  .cache/               # 抽轨缓存（m4a/peaks/源指纹），可随时删
 ```
 
-项目 id = 目录名（URL 里 `quote` 编码）。**路径穿越必须校验**（realpath 前缀判断）。
+项目 id = 目录名（URL 里 `quote` 编码）。**路径穿越必须校验**（realpath 前缀判断）；
+路径分量还拒绝分隔符/控制字符、以点开头、以空格或点结尾，以及 Windows 保留设备名
+（`CON`/`NUL`/`COM1`…，带扩展名同样拒绝）。
 **只有含 `lyrics_ocr.txt` 的工程才会出现在项目列表并被打开**；缺少它的旧格式工程
 （初稿 txt + v1 json）直接跳过，数据仍保留在磁盘上，需手工处理或删除。
 不写 `lyrics.txt`、不建初稿 `.backup`。
@@ -78,11 +80,11 @@ kind/aligned/flags` 口径见 `预处理流程与前端展示方案.md` §3.2。
 | DELETE | `/api/projects/<id>` | 删除整个项目目录（视频/歌词/`.cache`），不可恢复；只允许 data 根下的直接子目录，目录不存在 → 404。Windows 下文件被占用（正在播放）→ 500 `{error}`。返回 `{ok:true, id}` |
 | POST | `/api/projects/import` | 启动页按**本机路径**导入：`{video, lyric, name}`（JSON）。`video` 与 `lyric` 均必填；`video` 扩展名须在 `VIDEO_EXTS`（`.mp4/.mkv/.mov/.webm/.m4v/.ts`）。路径先去掉首尾空白与包裹引号（Windows 复制地址），再转绝对路径；读源文件复制进项目目录，其余落盘/预处理/返回结构与 upload 一致。视频复制失败会删掉半截目录 |
 | GET | `/api/projects/<id>/video` | Range 流式返回原视频（小窗播放用）；`.ts/.mkv` 浏览器播不了，先用 ffmpeg 流复制（`-map 0:v:0 -c copy`）成 `.cache/preview.mp4` 再返回 |
-| GET | `/api/projects/<id>/audio?track=<n>` | 抽第 n 条音轨，缓存为 `.cache/a<n>.m4a`，Range 流式 |
-| GET | `/api/projects/<id>/peaks?track=<n>` | `{duration_ms, points:[0..1 × ≤8000]}`（分桶取峰值） |
+| GET | `/api/projects/<id>/audio?track=<n>` | 抽第 n 条音轨，缓存为 `.cache/a<n>.m4a`，Range 流式；源视频 size+mtime_ns 变了才重新抽轨（sidecar 记录；旧缓存退回 mtime 判断） |
+| GET | `/api/projects/<id>/peaks?track=<n>` | `{duration_ms, points:[0..1 × ≤8000]}`（分桶取峰值）；结果缓存为 `.cache/a<n>.m4a.peaks<sr>_<n>.json`，源文件 size + mtime_ns 变了才重算 |
 | GET | `/api/projects/<id>/lyrics` | 返回 lyrics.json；不存在则返回空 v2 文档（不落盘） |
 | POST | `/api/projects/<id>/lyrics/save` | body = v2 文档；normalize → 写 lyrics.json → 重写 `<输入名去_ocr>_<首字ms>_qrc.txt`（过滤无语音占位行、`[ti:未知]`）→ 返回 `{doc, qrc_name, first_ms, warnings}`。`warnings` 是后端镜像体检（L1/L2 + 插字占位符 `※`，只报警不阻断，防前端 JS bug）；唯一保存入口 |
-| GET | `/api/projects/<id>/lyrics/export` | 直接返回当前 `_qrc.txt`（缺失时由 json 现场生成并写盘），不写 `lyrics.txt`；`Content-Disposition: attachment`，下载名同文件名 |
+| GET | `/api/projects/<id>/lyrics/export` | 返回当前 `_qrc.txt`；缺失、或 `lyrics.json` 比它新（保存只写了一半/手改了 json）时由 json 现场重生成并写盘；不写 `lyrics.txt`；`Content-Disposition: attachment`，下载名同文件名 |
 
 QRC 序列化口径（`lyrics_to_qrc`）：`[ti:未知]`、`[ar:]` 置空、`[al:未知专辑]`、`[by:]` 置空、
 `<QrcHeadInfo SaveTime>` 每次按末行 end 重生成（毫秒转秒**向上取整**，避免截掉末字）；`GET /lyrics/draft`、`POST /lyrics/sync`、
@@ -348,6 +350,8 @@ legacy 架构（初稿 txt + 文本合并引擎 + 双区 active/freeze + 2s 外�
 - **切行预检**（§4.6）：光标跨块时对整篇文本只读跑一遍 L0+L1+L2，更新行号槽红点、角标
   计数（`N 个问题`）与右上角摘要（`#lintSummary`：第 N 块 · 问题类型；点开 `#lintPop` 列出
   全部问题并定位），不弹条、不阻断、不落盘；提交时仍全量重跑并以那次结果为准。
+  只有 `[字幕]`/空行时与 `commitText` 同口径报 L0（没有任何 `[语音]` 行）；切区闸门跑出的
+  `commitText` 结果直接复用给 `saveAll`，同一次点击不重复做合并/校验。
 - **草稿暂存**：锁定期间文本按工程 id 写 `localStorage`（键 `lyricsDraft:<id>`，输入防抖
   1s）；进入工程时若草稿与磁盘内容不同，询问是否恢复；提交成功 / 放弃 / 删工程时清除。
   提交一直失败时用 `#draftLint` 右侧「还原到已保存版本」退回基线。

@@ -24,38 +24,8 @@ window.__waveState = function () {
     width: rt.view.w
   };
 };
-/* 以下 4 个钩子（__curState/__wordBarRect/__wordBarRectOf/__alignProbe）仅供手工调试：
- * 仓库内脚本与冒烟均不依赖，勿在自动化里新增引用。 */
+/* 当前行/字（导航断言用；冒烟依赖） */
 window.__curState = function () { return { line: S.curLine, word: S.curWord }; };
-/* 字块条上第 k 个字块的矩形（CSS px，相对 #wordCanvas）；手工调试专用 */
-window.__wordBarRect = function (k) { return rt.bar ? rt.bar.wordRect(S.curLine, k) : null; };
-window.__wordBarRectOf = function (line, k) { return rt.bar ? rt.bar.wordRect(line, k) : null; };
-/* 时间轴一致性探针：字块条与波形对同一个 ms 的 x，必须逐像素一致；手工调试专用 */
-window.__alignProbe = function (line, word) {
-  if (!rt.bar || !rt.view) return null;
-  var li = line == null ? S.curLine : line;
-  var wi = word == null ? 1 : word;
-  var l = S.lines[li];
-  if (!l || !l.words || !l.words[wi]) return null;
-  var ms = l.words[wi].start_ms;
-  var wx = rt.bar.timeToX(ms);
-  var vx = rt.view.timeToX(ms);
-  return {
-    line: li,
-    word: wi,
-    char: l.words[wi].char,
-    ms: ms,
-    endMs: l.words[wi].end_ms,
-    wordX: wx,
-    waveX: vx,
-    diff: Math.abs(wx - vx),
-    blockW: (l.words[wi].end_ms - ms) * rt.view.pxPerMs,
-    pxPerMs: rt.view.pxPerMs,
-    viewStartMs: rt.view.viewStart,
-    barW: rt.bar.w,
-    waveW: rt.view.w
-  };
-};
 window.__editState = function () {
   var l = curLine();
   return {

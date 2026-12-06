@@ -36,20 +36,35 @@ export function scheduleRefresh(rebuild) {
   });
 }
 
+/* 行列表的逐行渲染缓存：行数不变时只写真正变了的行。
+ * 播放推进/拖动每次换行都会 refresh，整列 5000 行重写 textContent 会明显卡；
+ * 缓存里存已渲染的文本/时长/title/class，未变化就完全不碰 DOM。 */
+var listCache = [];
+var listActive = -1;
+var listCountText = null;
+
 function renderList() {
   var n = S.lines.length;
   var i;
   if (!n) {
-    var empty = document.createElement('div');
-    empty.className = 'line-empty';
-    empty.textContent = '暂无歌词行';
-    el.lineList.replaceChildren(empty);
-    el.lineCount.textContent = '0 行';
+    if (listCache.length || listActive !== -1) {
+      var empty = document.createElement('div');
+      empty.className = 'line-empty';
+      empty.textContent = '暂无歌词行';
+      el.lineList.replaceChildren(empty);
+      listCache = [];
+      listActive = -1;
+    }
+    if (listCountText !== '0 行') {
+      el.lineCount.textContent = '0 行';
+      listCountText = '0 行';
+    }
     return;
   }
   /* 行数不变时原地更新，不重建节点：避免选中/拖动刷新时整列 DOM 重建（闪烁、滚动位置丢失） */
   var rows = el.lineList.querySelectorAll('.line-item');
-  if (rows.length !== n) {
+  var rebuilt = rows.length !== n;
+  if (rebuilt) {
     var frag = document.createDocumentFragment();
     for (i = 0; i < n; i++) {
       var row = document.createElement('div');
@@ -68,25 +83,50 @@ function renderList() {
     }
     el.lineList.replaceChildren(frag);
     rows = el.lineList.querySelectorAll('.line-item');
+    listCache = new Array(n);
+    listActive = -1;
   }
   for (i = 0; i < n; i++) {
     var l = S.lines[i];
     var q = lineQuality(l);
+    var text = l.text || '';
+    var dur = fmtDur(l.end_ms - l.start_ms);
+    var title = q.reasons.length ? q.reasons.join('；') : '';
+    var cls = i === S.curLine ? 'line-item active' : 'line-item';
+    var noText = String(i + 1);
+    var cached = listCache[i];
+    if (cached && cached.text === text && cached.dur === dur &&
+        cached.title === title && cached.cls === cls && cached.no === noText) {
+      continue;
+    }
     var elRow = rows[i];
-    var cls = 'line-item';
-    if (i === S.curLine) cls += ' active';
     /* 质量告警只留在 title 里，不再给行加 bad/warn 配色（列表保持黑字灰号） */
-    if (elRow.className !== cls) elRow.className = cls;
-    if (q.reasons.length) elRow.title = q.reasons.join('；');
-    else if (elRow.title) elRow.title = '';
-    elRow.children[0].textContent = String(i + 1);
-    elRow.children[1].textContent = l.text || '';
-    elRow.children[2].textContent = fmtDur(l.end_ms - l.start_ms);
+    if (cached ? cached.cls !== cls : elRow.className !== cls) elRow.className = cls;
+    if (cached ? cached.title !== title : elRow.title !== title) elRow.title = title;
+    if (cached ? cached.no !== noText : elRow.children[0].textContent !== noText) {
+      elRow.children[0].textContent = noText;
+    }
+    if (cached ? cached.text !== text : elRow.children[1].textContent !== text) {
+      elRow.children[1].textContent = text;
+    }
+    if (cached ? cached.dur !== dur : elRow.children[2].textContent !== dur) {
+      elRow.children[2].textContent = dur;
+    }
+    listCache[i] = { text: text, dur: dur, title: title, cls: cls, no: noText };
   }
-  el.lineCount.textContent = lineCountText();
-  /* 当前行是唯一状态（选中与播放同一行），滚动只跟它 */
-  var focusRow = el.lineList.querySelector('.line-item.active');
-  if (focusRow && focusRow.scrollIntoView) focusRow.scrollIntoView({ block: 'nearest' });
+  var countText = lineCountText();
+  if (countText !== listCountText) {
+    el.lineCount.textContent = countText;
+    listCountText = countText;
+  }
+  /* 当前行是唯一状态（选中与播放同一行）；只有活动行变了才滚动，避免每帧抢滚动位置 */
+  var active = S.curLine >= 0 && S.curLine < n ? S.curLine : -1;
+  if (rebuilt || active !== listActive) {
+    if (active >= 0 && rows[active] && rows[active].scrollIntoView) {
+      rows[active].scrollIntoView({ block: 'nearest' });
+    }
+    listActive = active;
+  }
 }
 
 /* 左列表标题：文本里语音行数与模型行数不一致时把两个数都写出来（§6.1），否则用户以为新行丢了 */

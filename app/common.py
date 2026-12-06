@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from datetime import datetime
 
 
 def as_int(value, default: int = 0) -> int:
     try:
         return int(round(float(value)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # 超长整数/Infinity 转 float 会溢出；不能让脏 JSON 把整个接口打成 500
         return default
 
 
@@ -28,16 +30,26 @@ def json_bytes(obj) -> bytes:
 
 
 def atomic_write(path: str, data: bytes) -> None:
-    """先写同目录临时文件再 os.replace，避免写一半断电留下坏 json。"""
-    parent = os.path.dirname(path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as fh:
-        fh.write(data)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    """先写同目录临时文件再 os.replace，避免写一半断电留下坏 json。
+
+    临时名用 mkstemp 唯一化：服务是 threaded，同一路径的并发保存若共用
+    `path + ".tmp"` 会互相截断。任何异常都清掉临时文件再抛出。
+    """
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def read_json_doc(path: str) -> dict:

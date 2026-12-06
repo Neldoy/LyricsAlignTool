@@ -13,6 +13,7 @@ var PRE_WORD_RE = /([^()]*)\((\d+),(\d+)\)/g;
 var TAG_RE = /^\[(字幕|语音)\]\s*(.*)$/;
 var BRACKET_RE = /^\[(\d+),(\d+)\](.*)$/;
 var PLACEHOLDER_MARK = '※';          /* 插字占位符（任何位置都拦；「？」是无语音占位行/普通字） */
+var MAX_MS = 0x7fffffff;             /* 约 24.8 天；再大就是脏数据/手滑，别让 parseInt 失真 */
 /* CJK 口径与 Python `lyrics_preprocess._CJK_RE` 一致（含扩展 A 与兼容区，不含标点/英文/空格）。 */
 var CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
 export var L0_MAX_ERRORS = 5;
@@ -90,7 +91,7 @@ export function parsePreWords(body, blockNo) {
     }
     var ws = parseInt(m[2], 10);
     var dur = parseInt(m[3], 10);
-    if (!isFinite(ws) || !isFinite(dur)) {
+    if (!isFinite(ws) || !isFinite(dur) || ws > MAX_MS || dur > MAX_MS || ws + dur > MAX_MS) {
       throw new Error('第 ' + blockNo + ' 块[语音]行时间超出范围：' + m[0].slice(0, 24));
     }
     words.push({ char: ch, start_ms: ws, end_ms: ws + Math.max(0, dur) });
@@ -107,8 +108,13 @@ export function parsePreWords(body, blockNo) {
  *   blocks   解析成功的 [语音] 行（顺序 = 文本顺序）
  *   errors   L0 语法问题（最多 L0_MAX_ERRORS 条；全部收集，不 fail-fast）
  * 块号 = 第几条 [语音] 标记行（括号破损的 [语音] 行也占号，与行号槽一致）。 */
+var parseCache = { src: null, result: null };
+
 export function parsePreText(text) {
   var src = String(text == null ? '' : text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  /* 同一次按键/联动里 parsePreText 会被预检、提交、胶囊各调一次；
+   * 全文解析结果只读，按整串文本缓存。 */
+  if (parseCache.src === src) return parseCache.result;
   var rows = src.split('\n');
   var blocks = [];
   var errors = [];
@@ -179,7 +185,8 @@ export function parsePreText(text) {
     }
     var winStart = parseInt(br[1], 10);
     var winDur = parseInt(br[2], 10);
-    if (!isFinite(winStart) || !isFinite(winDur)) {
+    if (!isFinite(winStart) || !isFinite(winDur) ||
+        winStart > MAX_MS || winDur > MAX_MS || winStart + winDur > MAX_MS) {
       err(no, '第 ' + no + ' 块[语音]行窗口时间超出范围：' + br[0].slice(0, 24));
       pending = null;
       continue;
@@ -199,15 +206,21 @@ export function parsePreText(text) {
     });
     pending = null; /* 文件末尾孤立的 [字幕] 忽略（不报错、不占号） */
   }
-  return { blocks: blocks, errors: errors, errorTotal: errorTotal };
+  var result = { blocks: blocks, errors: errors, errorTotal: errorTotal };
+  parseCache = { src: src, result: result };
+  return result;
 }
 
 /* 文本框块元数据：返回每块 {block, charStart, charEnd, voiceStart}。
  * 块 = 一条 [语音] 标记行；charStart = 紧邻其上的 [字幕] 行首（有则含它），否则 [语音] 行首；
  * charEnd = [语音] 行尾（不含换行）；voiceStart = [语音] 行首。 */
+var metaCache = { src: null, result: null };
+
 export function preBlockMeta(text) {
   /* 与 parsePreText 共用换行归一：CRLF 下 split('\n') 会把 \r 留在行尾，偏移量全体错位 */
   var src = String(text == null ? '' : text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  /* 光标联动/行数标题/胶囊定位会在同一帧里反复调用；结果只读，按整串缓存。 */
+  if (metaCache.src === src) return metaCache.result;
   var lines = src.split('\n');
   var offsets = [];
   var off = 0;
@@ -230,6 +243,7 @@ export function preBlockMeta(text) {
       subStart = -1; /* 中间夹了无关文本：字幕与语音不再配对 */
     }
   }
+  metaCache = { src: src, result: blocks };
   return blocks;
 }
 

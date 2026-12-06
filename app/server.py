@@ -37,6 +37,9 @@ def _api(fn):
             return jsonify({"error": str(exc) or "参数不合法"}), 400
         except RuntimeError as exc:
             return jsonify({"error": str(exc) or "处理失败"}), 500
+        except OSError as exc:
+            # 权限/磁盘满/文件被占用：给中文前缀，别把裸 OSError 落到兜底 500
+            return jsonify({"error": f"文件操作失败：{exc}"}), 500
 
     return wrapper
 
@@ -119,17 +122,21 @@ def _parse_lyric(raw: bytes):
 
 
 def _new_project(root: str, base_name: str):
-    """建项目目录；同名不覆盖，追加 _2/_3 …"""
+    """建项目目录；同名不覆盖，追加 _2/_3 …。
+
+    用 makedirs 的 FileExistsError 占位，不用 isdir 预检：threaded 服务下
+    两个同名导入同时预检会都通过，然后一个覆盖另一个。
+    """
     pid = store.display_name(base_name) or "project"
-    final, n = pid, 1
-    while os.path.isdir(os.path.join(root, final)):
-        n += 1
-        final = f"{pid}_{n}"
-        if n > 99:
-            raise ValueError("同名项目太多，换个 name 再试")
-    proj = store.safe_join(root, final)
-    os.makedirs(proj, exist_ok=True)
-    return final, proj
+    for n in range(1, 100):
+        final = pid if n == 1 else f"{pid}_{n}"
+        proj = store.safe_join(root, final)
+        try:
+            os.makedirs(proj)
+            return final, proj
+        except FileExistsError:
+            continue
+    raise ValueError("同名项目太多，换个 name 再试")
 
 
 def _video_ext(filename, *, default=None):

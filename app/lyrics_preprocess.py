@@ -25,6 +25,7 @@
 
 from __future__ import annotations
 
+import bisect
 import logging
 import re
 from dataclasses import dataclass, field
@@ -39,8 +40,9 @@ ALIGN_MS = 600
 PLACEHOLDER = "？"
 
 # 只认这两种行；标记行（如「[字幕] OCR 未识别到有效字幕」）不匹配，自动跳过。
-_SUBTITLE_RE = re.compile(r"^\[字幕\]\s*\[(\d+),(\d+)\](.*)$")
-_VOICE_RE = re.compile(r"^\[语音\]\s*\[(\d+),(\d+)\](.*)$")
+# 允许行首缩进（手工整理/复制来的文件常见），与前端 parsePreText 的 trim 口径一致。
+_SUBTITLE_RE = re.compile(r"^\s*\[字幕\]\s*\[(\d+),(\d+)\](.*)$")
+_VOICE_RE = re.compile(r"^\s*\[语音\]\s*\[(\d+),(\d+)\](.*)$")
 # ASR token：文本(start,dur)。空文本 token 的文本部分为空串。
 _TOKEN_RE = re.compile(r"([^()]*)\((\d+),(-?\d+)\)")
 
@@ -48,7 +50,7 @@ _TOKEN_RE = re.compile(r"([^()]*)\((\d+),(-?\d+)\)")
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 
-@dataclass
+@dataclass(slots=True)
 class SubLine:
     """一条有效 [字幕] 行。text 为 OCR 原文（不做 strip 改写）。"""
 
@@ -57,7 +59,7 @@ class SubLine:
     end: int
 
 
-@dataclass
+@dataclass(slots=True)
 class Token:
     """一个 ASR 字/token；end 已保证 >= start。"""
 
@@ -66,7 +68,7 @@ class Token:
     end: int
 
 
-@dataclass
+@dataclass(slots=True)
 class Line:
     """一条输出行（OCR 行 / 无语音占位行 / 无字幕孤儿行）。"""
 
@@ -97,7 +99,8 @@ def parse_comparison(text: str) -> tuple[list[SubLine], list[Token]]:
     subs: list[SubLine] = []
     tokens: list[Token] = []
 
-    for raw in text.splitlines():
+    # 直接调纯函数时也可能带 BOM（服务端上传路径已用 utf-8-sig 剥过）
+    for raw in text.lstrip("\ufeff").splitlines():
         if not raw.strip():
             continue
         m = _SUBTITLE_RE.match(raw)
@@ -110,46 +113,102 @@ def parse_comparison(text: str) -> tuple[list[SubLine], list[Token]]:
             continue
         m = _VOICE_RE.match(raw)
         if m is not None:
-            for tm in _TOKEN_RE.finditer(m.group(3)):
-                start = int(tm.group(2))
-                tokens.append(Token(tm.group(1), start, _clamp_end(start, int(tm.group(3)))))
+            # findall 直接给元组，比 finditer 少 5 万次 Match.group 调用（大文件导入可见）
+            for text, start_s, dur_s in _TOKEN_RE.findall(m.group(3)):
+                start = int(start_s)
+                tokens.append(Token(text, start, _clamp_end(start, int(dur_s))))
 
     subs.sort(key=lambda s: s.start)
     tokens.sort(key=lambda t: t.start)
     return subs, tokens
 
 
-def _overlap(token: Token, sub: SubLine) -> int:
-    return min(token.end, sub.end) - max(token.start, sub.start)
+class _WindowIndex:
+    """已排序字幕窗的二分索引，供 ``_classify`` 在 O(log S) 内找候选窗。
+
+    原来的实现每个 token 都线性扫全部字幕窗，语料大时是 O(token × 窗)；
+    这里预存 starts/ends、前缀最大 end 与按 end 排序的索引，逐 token 只做
+    二分 + 少量回溯。语义与原线性实现逐项对齐（重叠最大、并列取更早的窗；
+    前窗取结束最晚、同 end 取更早；后窗取开始最早）。
+    """
+
+    __slots__ = ("subs", "starts", "ends", "prefix_max_end", "end_order", "end_values")
+
+    def __init__(self, subs: list[SubLine]):
+        self.subs = subs
+        self.starts = [s.start for s in subs]
+        self.ends = [s.end for s in subs]
+        pref = []
+        cur = -1
+        for end in self.ends:
+            if end > cur:
+                cur = end
+            pref.append(cur)
+        self.prefix_max_end = pref
+        order = sorted(range(len(subs)), key=lambda i: (self.ends[i], i))
+        self.end_order = order
+        self.end_values = [self.ends[i] for i in order]
+
+    def first_at(self, token: Token) -> int:
+        """start 落窗 [start, end) 的窗；取重叠最大，并列取更早。"""
+        i = bisect.bisect_right(self.starts, token.start) - 1
+        best, best_ov = -1, -1
+        while i >= 0 and self.prefix_max_end[i] > token.start:
+            if self.ends[i] > token.start:
+                ov = min(token.end, self.ends[i]) - token.start
+                if ov > best_ov or (ov == best_ov and i < best):
+                    best, best_ov = i, ov
+            i -= 1
+        return best
+
+    def crossed(self, token: Token) -> int:
+        """跨边界正重叠的窗；取重叠最大，并列取更早。"""
+        i = bisect.bisect_left(self.starts, token.end) - 1
+        best, best_ov = -1, 0
+        while i >= 0 and self.prefix_max_end[i] > token.start:
+            ov = min(token.end, self.ends[i]) - max(token.start, self.starts[i])
+            if ov > best_ov or (ov == best_ov and ov > 0 and i < best):
+                best, best_ov = i, ov
+            i -= 1
+        return best
+
+    def previous(self, token: Token):
+        """结束时间 <= token.start 且结束最晚的窗；同 end 取更早的窗。"""
+        pos = bisect.bisect_right(self.end_values, token.start) - 1
+        if pos < 0:
+            return None
+        end = self.end_values[pos]
+        while pos > 0 and self.end_values[pos - 1] == end:
+            pos -= 1
+        return self.end_order[pos]
+
+    def next(self, token: Token):
+        """开始时间 >= token.start 的最早窗；同 start 取更早的窗。"""
+        i = bisect.bisect_left(self.starts, token.start)
+        return i if i < len(self.starts) else None
 
 
-def _classify(token: Token, subs: list[SubLine]) -> tuple[str, object]:
+def _classify(token: Token, subs: list[SubLine], index: _WindowIndex | None = None) -> tuple[str, object]:
     """按 §2.2 的顺序把 token 落位，命中即停。
 
     返回 ``("win", 窗索引)`` 或 ``("gap", (前窗索引, 后窗索引))``；
     gap 两端缺失时为 None。
     """
+    index = index or _WindowIndex(subs)
+
     # 1. start 落窗 [start, end)；多个窗命中取重叠最大，并列取更早的窗。
-    hits = [i for i, s in enumerate(subs) if s.start <= token.start < s.end]
-    if hits:
-        return "win", max(hits, key=lambda i: (_overlap(token, subs[i]), -i))
+    hit = index.first_at(token)
+    if hit >= 0:
+        return "win", hit
 
     # 2. 跨边界正重叠；取重叠最大，并列取更早的窗。
-    hits = [i for i, s in enumerate(subs) if _overlap(token, s) > 0]
-    if hits:
-        return "win", max(hits, key=lambda i: (_overlap(token, subs[i]), -i))
+    hit = index.crossed(token)
+    if hit >= 0:
+        return "win", hit
 
     # 3. 窗间取更近：完全相等归后窗；片头/片尾按单侧距离。
-    prev_i = None
-    for i, s in enumerate(subs):
-        if s.end <= token.start:
-            if prev_i is None or s.end > subs[prev_i].end:
-                prev_i = i
-    next_i = None
-    for i, s in enumerate(subs):
-        if s.start >= token.start:
-            if next_i is None or s.start < subs[next_i].start:
-                next_i = i
+    prev_i = index.previous(token)
+    next_i = index.next(token)
 
     d_prev = token.start - subs[prev_i].end if prev_i is not None else None
     d_next = subs[next_i].start - token.start if next_i is not None else None
@@ -216,8 +275,9 @@ def preprocess(ocr: list[SubLine], tokens: list[Token]) -> tuple[list[Line], dic
 
     per_window: list[list[Token]] = [[] for _ in windows]
     gaps: dict[tuple[int | None, int | None], list[Token]] = {}
+    window_index = _WindowIndex(windows)
     for token in kept:
-        target, key = _classify(token, windows)
+        target, key = _classify(token, windows, window_index)
         if target == "win":
             per_window[key].append(token)  # type: ignore[index]
         else:

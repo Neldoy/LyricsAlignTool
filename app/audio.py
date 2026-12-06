@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -39,13 +40,18 @@ def ffmpeg_path() -> str:
 
 
 def _run(args: list, timeout: int = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [ffmpeg_path()] + args,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        creationflags=_CREATE_NO_WINDOW,
-        timeout=timeout,
-    )
+    try:
+        return subprocess.run(
+            [ffmpeg_path()] + args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=_CREATE_NO_WINDOW,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"ffmpeg 处理超时（{timeout}s）") from exc
+    except OSError as exc:
+        raise RuntimeError(f"无法启动 ffmpeg：{exc}") from exc
 
 
 # ---------------------------------------------------------------- 容器探测
@@ -75,7 +81,7 @@ def _count_streams(stderr_text: str, kind: str) -> int:
 def probe_info(path: str) -> dict:
     """读容器头：时长 + 视频/音频流条数。只读头部，不解码，可放心在列表里调。"""
     st = os.stat(path)
-    key = (os.path.realpath(path), st.st_size, int(st.st_mtime))
+    key = (os.path.realpath(path), st.st_size, st.st_mtime_ns)
     hit = _info_cache.get(key)
     if hit is not None:
         return hit
@@ -140,6 +146,53 @@ def _is_usable(path: str) -> bool:
     return os.path.isfile(path) and os.path.getsize(path) > 1024
 
 
+def _source_newer(source: str, cached: str) -> bool:
+    """缓存是否比源文件旧。源视频被替换/重下后，.cache 里的旧抽轨必须重做。"""
+    try:
+        src_mtime = os.path.getmtime(source)
+    except OSError:
+        return False  # 源没了但缓存还在：继续用缓存，别把已有音频也弄没
+    try:
+        cache_mtime = os.path.getmtime(cached)
+    except OSError:
+        return True   # 缓存刚好被删：必须重做
+    return src_mtime > cache_mtime
+
+
+def _source_meta_path(cached: str) -> str:
+    return cached + ".src.json"
+
+
+def _cache_matches_source(source: str, cached: str) -> bool:
+    """缓存是否由当前源文件产出。
+
+    优先读 sidecar（源 size + mtime_ns）——只靠 mtime 时，源文件时间戳在未来
+    （跨机器拷贝/时钟偏差）会导致每次请求都判定“源更新了”而反复重抽。
+    sidecar 缺失（旧缓存）时退回 mtime 启发式。
+    """
+    try:
+        st = os.stat(source)
+        with open(_source_meta_path(cached), "rb") as fh:
+            meta = json.loads(fh.read().decode("utf-8"))
+        return meta.get("size") == st.st_size and meta.get("mtime_ns") == st.st_mtime_ns
+    except (OSError, ValueError):
+        return not _source_newer(source, cached)
+
+
+def _write_source_meta(source: str, cached: str) -> None:
+    """记录产出缓存的源指纹；失败不影响主流程（下次退回 mtime 判断）。"""
+    tmp = None
+    try:
+        st = os.stat(source)
+        tmp = f"{_source_meta_path(cached)}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(json.dumps({"size": st.st_size, "mtime_ns": st.st_mtime_ns}).encode("utf-8"))
+        os.replace(tmp, _source_meta_path(cached))
+    except OSError:
+        if tmp:
+            _remove_quietly(tmp)
+
+
 def _remove_quietly(path: str) -> None:
     """删除失败（不存在/被占用）不抛。"""
     try:
@@ -174,7 +227,7 @@ def extract_track(video: str, out_path: str, index: int) -> str:
     """抽第 index 条音轨到 out_path；已存在且非空直接复用（缓存）。"""
     _ensure_parent(out_path)
     with _lock_for(out_path):
-        if _is_usable(out_path):
+        if _is_usable(out_path) and _cache_matches_source(video, out_path):
             return out_path
 
         tmp = _prepare_part(out_path)
@@ -188,6 +241,7 @@ def extract_track(video: str, out_path: str, index: int) -> str:
                 raise RuntimeError(f"抽轨失败：{err2 or err or '未知错误'}")
 
         os.replace(tmp, out_path)
+        _write_source_meta(video, out_path)
     return out_path
 
 
@@ -199,7 +253,7 @@ def remux_preview(video: str, out_path: str) -> str:
     """
     _ensure_parent(out_path)
     with _lock_for(out_path):
-        if _is_usable(out_path):
+        if _is_usable(out_path) and _cache_matches_source(video, out_path):
             return out_path
 
         tmp = _prepare_part(out_path)
@@ -219,6 +273,7 @@ def remux_preview(video: str, out_path: str) -> str:
             msg = res.stderr.decode("utf-8", "replace").strip()
             raise RuntimeError(f"预览转封装失败：{msg or '未知错误'}")
         os.replace(tmp, out_path)
+        _write_source_meta(video, out_path)
     return out_path
 
 
@@ -247,20 +302,23 @@ def pcm_duration_ms(pcm: np.ndarray, sample_rate: int) -> int:
 
 
 def peak_points(pcm: np.ndarray, max_points: int = 8000) -> list:
-    """按桶取绝对值峰值，归一化到 0..1。"""
+    """按桶取绝对值峰值，归一化到 0..1。
+
+    ``np.maximum.reduceat`` 直接按桶起点归约，不需要把 PCM 补零到整桶再
+    reshape（旧实现会额外复制一整份数组）。
+    """
     n = int(pcm.size)
     if n <= 0:
         return []
+    max_points = max(1, int(max_points))
     points = min(max_points, n)
     bucket = int(np.ceil(n / float(points)))
     points = int(np.ceil(n / float(bucket)))
 
-    arr = np.abs(pcm.astype(np.float32))
-    pad = points * bucket - n
-    if pad:
-        arr = np.concatenate([arr, np.zeros(pad, dtype=np.float32)])
-    # 每个桶取最大值，再按全局最大值归一化
-    vals = arr.reshape(points, bucket).max(axis=1)
+    arr = np.abs(pcm.astype(np.int32))
+    starts = np.arange(0, n, bucket, dtype=np.int64)
+    # 转回 float32 再归一化，与旧实现的舍入结果逐位一致（int32 / float 会多出一位精度）
+    vals = np.maximum.reduceat(arr, starts).astype(np.float32)
     top = float(vals.max()) if vals.size else 0.0
     if top <= 0:
         return [0.0] * points
@@ -268,9 +326,64 @@ def peak_points(pcm: np.ndarray, max_points: int = 8000) -> list:
     return [round(float(v), 4) for v in vals]
 
 
+# ---------------------------------------------------------------- 峰值缓存
+# .cache/aN.m4a 是抽轨缓存，每次打开工程/切轨都会重新解码一遍画波形（几百 MB 的
+# 长片段要几百毫秒到几秒）。把峰值按源文件 size + mtime_ns 缓存在同一个 .cache 下，
+# 重复打开直接读 JSON。只认 .cache 目录，避免往用户素材目录里写文件。
+
+
+def _peaks_cache_path(path: str, sample_rate: int, max_points: int) -> str | None:
+    if os.path.basename(os.path.dirname(os.path.abspath(path))) != ".cache":
+        return None
+    return f"{path}.peaks{sample_rate}_{max_points}.json"
+
+
+def _read_peaks_cache(cache_path: str, st: os.stat_result):
+    try:
+        with open(cache_path, "rb") as fh:
+            doc = json.loads(fh.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    if doc.get("size") != st.st_size or doc.get("mtime_ns") != st.st_mtime_ns:
+        return None
+    points = doc.get("points")
+    duration = doc.get("duration_ms")
+    if not isinstance(points, list) or not isinstance(duration, int):
+        return None
+    return {"duration_ms": duration, "points": points}
+
+
+def _write_peaks_cache(cache_path: str, st: os.stat_result, result: dict) -> None:
+    """原子写；缓存失败不影响波形结果。"""
+    doc = dict(result)
+    doc["size"] = st.st_size
+    doc["mtime_ns"] = st.st_mtime_ns
+    # 同一轨道可能被并发请求 peaks；临时名带上进程/线程，别互相截断
+    tmp = f"{cache_path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, cache_path)
+    except OSError:
+        _remove_quietly(tmp)
+
+
 def peaks(path: str, sample_rate: int = 8000, max_points: int = 8000) -> dict:
+    st = os.stat(path)
+    cache_path = _peaks_cache_path(path, sample_rate, max_points)
+    if cache_path:
+        hit = _read_peaks_cache(cache_path, st)
+        if hit is not None:
+            return hit
     pcm = read_pcm(path, sample_rate)
-    return {
+    result = {
         "duration_ms": pcm_duration_ms(pcm, sample_rate),
         "points": peak_points(pcm, max_points),
     }
+    if cache_path:
+        _write_peaks_cache(cache_path, st, result)
+    return result

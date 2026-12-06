@@ -25,13 +25,6 @@ export function fmtDur(ms) {
   return (Math.max(0, ms) / 1000).toFixed(2) + 's';
 }
 
-export function fmtClock(ms) {
-  var v = Math.max(0, Math.round(ms || 0));
-  var m = Math.floor(v / 60000);
-  var s = (v % 60000) / 1000;
-  return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1);
-}
-
 /* 编辑即暂停：所有改动（拖边界/增删字/改字/撤销/提交文本框）都不该边播边改，
  * 否则播放推进会把“当前行”从正在编辑的行上带走。 */
 export function pausePlayback() {

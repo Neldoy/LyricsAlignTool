@@ -95,10 +95,15 @@ export function runPrecheck() {
   if (!preTextDirty()) { setPrecheck(null); return null; }
   var parsed = parsePreText(editorValue());
   var issues = parsed.errors.slice();
-  if (!parsed.errors.length && parsed.blocks.length) {
-    /* 预检用独立回收站副本：不读也不改会话 lineBin */
-    var merged = mergeLines(S.lines, parsed.blocks, {});
-    issues = issues.concat(checkLines(merged.lines));
+  if (!parsed.errors.length) {
+    if (!parsed.blocks.length) {
+      /* 与 commitText 同口径：只有 [字幕]/空行时保存会被拦，预检也要提前显示 */
+      issues.push({ code: 'L0', block: 0, blocks: [], message: '文本里没有任何 [语音] 行：要清空请删除工程，不要靠保存' });
+    } else {
+      /* 预检用独立回收站副本：不读也不改会话 lineBin */
+      var merged = mergeLines(S.lines, parsed.blocks, {});
+      issues = issues.concat(checkLines(merged.lines));
+    }
   }
   setPrecheck(issues);
   return issues;

@@ -7,7 +7,7 @@ import { S, el, rt } from './state.js';
 import { Api } from './api.js';
 import { fmtTime, fmtDur, pausePlayback } from './util.js';
 import { toast, setStatus, clearStatus, updateDirtyUI, preTextDirty, showLint } from './status.js';
-import { applyEditorUI, resetEditor } from './editor.js';
+import { resetEditor } from './editor.js';
 import { refresh } from './lines.js';
 import { cancelPendingTrackSeek, setLoopChip, buildTracks, pickDefaultTrack, loadPeaks, loadLyrics, saveAll, flushZones } from './playback.js';
 import { closeWordEditor } from './editing.js';
@@ -64,8 +64,9 @@ function doSelectProject(p) {
   S.activeZone = 'wave'; /* 新工程默认在波形区 */
   S.rev = 0;
   S.navGuard = 0;
+  /* 只锁编辑器，等 loadLyrics 的 applyLyrics 再 unlock：
+   * 旧实现在歌词回来前就 applyEditorUI，用户可在空模型上输入，随后被载入结果覆盖。 */
   resetEditor();
-  applyEditorUI();
   clearStatus();
   updateDirtyUI();
   setLoopChip();
@@ -268,6 +269,7 @@ export function startImport() {
   var vpath = cleanLocalPath(el.startVideo.value);
   var lpath = cleanLocalPath(el.startLyric.value);
   if (!vpath) { el.startStatus.textContent = '先填写视频文件路径'; return; }
+  if (!lpath) { el.startStatus.textContent = '先填写歌词文件路径'; return; }
   el.startVideo.value = vpath;
   el.startLyric.value = lpath;
   el.btnStartUpload.disabled = true;
@@ -324,6 +326,7 @@ function triggerExport() {
 
 export function exportQrc() {
   if (!S.project) return;
+  if (!S.lines.length && !preTextDirty()) { toast('没有歌词可导出'); return; }
   /* /lyrics/export 读磁盘 _qrc.txt。有未保存修改时先保存，保存成功（且期间没有新修改）才下载；
    * 然后无条件跑一次只读体检（含干净工程，防磁盘历史脏数据 / 残留「※」占位），有问题阻止下载。
    * 下载名仍由 Content-Disposition 决定（方案 §3.3）。 */

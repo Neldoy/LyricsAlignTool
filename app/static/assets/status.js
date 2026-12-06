@@ -116,13 +116,29 @@ export function hideLint() {
 }
 
 /* 右上角问题摘要 + 浮层：切行预检（S.precheck）与提交被拦（S.commitIssues）共用。
- * 摘要显示第一条的「第 N 块 · 问题类型」，点开浮层列出全部（每条带完整 message）。 */
+ * 摘要显示第一条的「第 N 块 · 问题类型」，点开浮层列出全部（每条带完整 message）。
+ * 每次按键都会走到这里；问题集合没变就不重建浮层按钮列表。 */
+var lintSig = null;
+
+function lintSignature(issues) {
+  var parts = [];
+  for (var i = 0; i < issues.length; i++) {
+    var it = issues[i] || {};
+    parts.push((it.code || '') + '|' + (it.block || 0) + '|' +
+      (it.blocks || []).join(',') + '|' + (it.message || ''));
+  }
+  return parts.join('\n');
+}
+
 export function syncLintSummary() {
   var issues = (S.commitIssues && S.commitIssues.length ? S.commitIssues : (S.precheck || []));
   var btn = el.lintSummary;
   var pop = el.lintPop;
   var list = el.lintPopList;
   if (!btn) return;
+  var sig = lintSignature(issues);
+  if (sig === lintSig) return;
+  lintSig = sig;
   if (!issues.length) {
     btn.hidden = true;
     if (pop) pop.hidden = true;

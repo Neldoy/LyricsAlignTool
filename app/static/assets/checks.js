@@ -10,22 +10,6 @@ import { lineWindow } from './pre_text.js';
 
 var PLACEHOLDER_MARK = '※';          /* 插字占位符（任何位置都拦；「？」是无语音占位行/普通字） */
 
-/* 解析出来的块（parsePreText）→ 校验用的最小行结构 */
-export function blocksToLines(blocks) {
-  var out = [];
-  for (var i = 0; i < blocks.length; i++) {
-    var b = blocks[i];
-    out.push({
-      start_ms: b.words[0].start_ms,
-      end_ms: b.words[b.words.length - 1].end_ms,
-      words: b.words,
-      win_start_ms: b.winStart,
-      win_end_ms: b.winEnd
-    });
-  }
-  return out;
-}
-
 /* L1：只看这一行自己。行区间取 start_ms/end_ms，窗口取 lineWindow。 */
 export function checkLine(idx, l) {
   var n = idx + 1;

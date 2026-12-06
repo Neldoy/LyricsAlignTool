@@ -263,6 +263,50 @@ class SyntheticTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             lp.preprocess_text("")
 
+    def test_window_index_matches_linear_classify(self) -> None:
+        """二分索引与旧线性实现逐项一致（重叠/并列/零时长/片头片尾）。"""
+
+        def naive(token, subs):
+            def ov(s):
+                return min(token.end, s.end) - max(token.start, s.start)
+
+            hits = [i for i, s in enumerate(subs) if s.start <= token.start < s.end]
+            if hits:
+                return "win", max(hits, key=lambda i: (ov(subs[i]), -i))
+            hits = [i for i, s in enumerate(subs) if ov(s) > 0]
+            if hits:
+                return "win", max(hits, key=lambda i: (ov(subs[i]), -i))
+            prev_i = None
+            for i, s in enumerate(subs):
+                if s.end <= token.start and (prev_i is None or s.end > subs[prev_i].end):
+                    prev_i = i
+            next_i = None
+            for i, s in enumerate(subs):
+                if s.start >= token.start and (next_i is None or s.start < subs[next_i].start):
+                    next_i = i
+            d_prev = token.start - subs[prev_i].end if prev_i is not None else None
+            d_next = subs[next_i].start - token.start if next_i is not None else None
+            if d_prev is not None and d_next is not None:
+                if min(d_prev, d_next) <= lp.NEAR_MS:
+                    return "win", (prev_i if d_prev < d_next else next_i)
+            elif d_prev is not None:
+                if d_prev <= lp.NEAR_MS:
+                    return "win", prev_i
+            elif d_next is not None:
+                if d_next <= lp.NEAR_MS:
+                    return "win", next_i
+            return "gap", (prev_i, next_i)
+
+        subs = [lp.SubLine("a", 0, 100), lp.SubLine("b", 50, 150),
+                lp.SubLine("c", 200, 300), lp.SubLine("z", 500, 500)]
+        tokens = [lp.Token("x", 75, 80), lp.Token("x", 90, 160), lp.Token("x", 100, 120),
+                  lp.Token("x", 150, 160), lp.Token("x", 175, 190),
+                  lp.Token("x", 400, 410), lp.Token("x", 500, 500)]
+        index = lp._WindowIndex(subs)
+        for token in tokens:
+            with self.subTest(token=(token.start, token.end)):
+                self.assertEqual(lp._classify(token, subs, index), naive(token, subs))
+
     def test_no_voice_all_placeholder(self) -> None:
         text = "[字幕] [5000,1000]啊\n[字幕] [8000,700]哦\n"
         doc, stats = lp.preprocess_text(text, title="t")
@@ -296,6 +340,14 @@ class SyntheticTest(unittest.TestCase):
         self.assertEqual(stats["deleted"], 0)
         self.assertEqual(len(doc["lines"]), 1)
         self.assertEqual(doc["lines"][0]["kind"], "ocr")
+        self.assertEqual(doc["lines"][0]["text"], "你好")
+
+    def test_indented_markers_and_bom(self) -> None:
+        text = "\ufeff  [字幕] [5000,1000]你好\n\t[语音] [5000,1000]你(5000,400)好(5400,600)\n"
+        doc, stats = lp.preprocess_text(text, title="t")
+        self.assertEqual(stats["ocr_lines"], 1)
+        self.assertEqual(stats["asr_tokens"], 2)
+        self.assertEqual(len(doc["lines"]), 1)
         self.assertEqual(doc["lines"][0]["text"], "你好")
 
     def test_empty_text_token_not_output_not_deleted(self) -> None:

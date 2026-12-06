@@ -303,11 +303,14 @@ def save_preprocessed(proj: str, doc: dict) -> dict:
     warnings 是后端镜像体检结果（只报警、不阻断，方案 §3）：前端收到后显示在
     #draftLint，但不影响落盘。
     """
-    norm = write_json_doc(os.path.join(proj, storage.JSON_NAME), doc)
+    # 先把 QRC 文本算出来再落盘：序列化失败时不要留下“新 json + 旧 QRC”的半截结果
+    norm = normalize(doc)
+    qrc = qrc_text(norm)
+    common.atomic_write(os.path.join(proj, storage.JSON_NAME), common.json_bytes(norm))
     base = _qrc_base((norm.get("meta") or {}).get("ocr_filename"))
     name = qrc_filename(norm)
     path = storage.safe_join(proj, name)
-    common.atomic_write(path, qrc_text(norm).encode("utf-8"))
+    common.atomic_write(path, qrc.encode("utf-8"))
     _remove_old_generated_qrc(proj, base, name)
     return {
         "doc": norm,
@@ -317,11 +320,26 @@ def save_preprocessed(proj: str, doc: dict) -> dict:
     }
 
 
+def _qrc_newer_than_json(proj: str, qrc_path: str) -> bool:
+    """交付 QRC 是否仍是 json 的派生结果。
+
+    lyrics.json 比 QRC 新说明上次保存只写了一半，或有人手改了 json；此时必须
+    重新生成，不能把旧 QRC 当交付物导出去。json 不存在时按旧行为直接信 QRC。
+    """
+    jp = os.path.join(proj, storage.JSON_NAME)
+    try:
+        qst = os.stat(qrc_path)
+        jst = os.stat(jp)
+    except OSError:
+        return True
+    return qst.st_mtime_ns >= jst.st_mtime_ns
+
+
 def read_or_write_qrc(proj: str, doc: dict) -> tuple:
-    """导出用：优先读磁盘当前交付 QRC，不存在则用 json 现场生成并写盘。"""
+    """导出用：磁盘 QRC 仍是当前 json 的派生结果就直接读，否则现场重生成并写盘。"""
     name = qrc_filename(doc)
     path = storage.safe_join(proj, name)
-    if os.path.isfile(path):
+    if os.path.isfile(path) and _qrc_newer_than_json(proj, path):
         with open(path, "rb") as fh:
             return name, fh.read().decode("utf-8-sig")
     text = qrc_text(normalize(doc))             # 与 §3.3 一致：始终先 normalize

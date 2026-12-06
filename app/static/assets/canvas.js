@@ -1,9 +1,12 @@
 /* canvas.js — 职责：WaveView / WordBar 共用的 canvas 工具与主题色。
- * 依赖：无（纯原生 canvas / DOM 工具，无第三方依赖）。
- * 这里只放两边逐字相同的公共逻辑：主题色、数值夹取、时间格式化、画布尺寸适配、
+ * 依赖：util.js（clamp；单一来源，避免两个视图各自复制一份）。
+ * 这里只放两边逐字相同的公共逻辑：主题色、数值夹取、画布尺寸适配、
  * 鼠标横向坐标、resize 监听、当前字的边界命中。绘制算法仍各自留在视图文件里。 */
 'use strict';
 
+import { clamp } from './util.js';
+
+export { clamp };
 export const C = {
   bg: '#ffffff',
   wave: '#3d4553',
@@ -19,16 +22,9 @@ export const C = {
   lineTick: 'rgba(24,95,165,0.22)',
   wordBand: 'rgba(226,75,74,0.10)',
   wordLine: 'rgba(226,75,74,0.38)',
-  gap: '#f0f2f5',
-  blockFill: '#ffffff',
-  blockBorder: '#d9dce3',
   barBg: '#fafbfc',
   hint: '#b7bec9'
 };
-
-export function clamp(v, a, b) {
-  return v < a ? a : (v > b ? b : v);
-}
 
 export function cssNum(ms) {
   return (Math.round(ms) / 1000).toFixed(2) + 's';

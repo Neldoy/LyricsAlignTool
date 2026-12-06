@@ -1,9 +1,9 @@
 /* viewport.js — 职责：横向滚动条（滑块几何与拖动 / 滚轮交互）。
- * 依赖：state.js（S/el/rt）、util.js（clamp / fmtClock）。 */
+ * 依赖：state.js（S/el/rt）、util.js（clamp / fmtTime）。 */
 'use strict';
 
 import { S, el, rt } from './state.js';
-import { clamp, fmtClock } from './util.js';
+import { clamp, fmtTime } from './util.js';
 
 /* ---------------------------- 横向滚动条 ---------------------------- */
 
@@ -26,7 +26,7 @@ export function updateScroll() {
   if (left + w > trackW) left = Math.max(0, trackW - w);
   thumb.style.left = left.toFixed(1) + 'px';
   thumb.style.width = w.toFixed(1) + 'px';
-  track.title = fmtClock(start) + ' – ' + fmtClock(start + span) + ' / ' + fmtClock(dur);
+  track.title = fmtTime(start) + ' – ' + fmtTime(start + span) + ' / ' + fmtTime(dur);
 }
 
 export function bindScroll() {

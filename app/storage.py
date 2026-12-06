@@ -27,13 +27,20 @@ JSON_NAME = "lyrics.json"
 OCR_NAME = "lyrics_ocr.txt"                           # 预处理工程原始对比文件（只读输入）
 CACHE_DIR = ".cache"
 
+# Windows 设备名（大小写不敏感，且带扩展名也保留：CON.txt 同样打不开）
+_WIN_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
 
 # ---------------------------------------------------------------- 基础工具
 
 
 def check_name(name: str) -> str:
     """校验单个路径分量（项目 id / 文件名），拒绝穿越与非法字符。"""
-    raw = (name or "").strip()
+    raw = str(name if name is not None else "").strip()
     if not raw or raw in (".", ".."):
         raise ValueError("名称不能为空")
     if "/" in raw or "\\" in raw or ":" in raw:
@@ -42,6 +49,11 @@ def check_name(name: str) -> str:
         raise ValueError("名称包含非法字符")
     if raw.startswith("."):
         raise ValueError("名称不能以点开头")
+    # Windows 会忽略结尾的空格/点，("a", "a.", "a ") 会落到同一个目录/文件
+    if raw.endswith((" ", ".")):
+        raise ValueError("名称不能以空格或点结尾")
+    if raw.split(".", 1)[0].upper() in _WIN_RESERVED:
+        raise ValueError("名称是 Windows 保留设备名")
     return raw
 
 
@@ -100,6 +112,30 @@ def delete_project(data_dir: str, pid: str) -> None:
 # ---------------------------------------------------------------- 文件查找
 
 
+_line_count_cache: dict = {}
+_LINE_COUNT_CACHE_MAX = 256
+
+
+def _json_line_count(path: str) -> int:
+    """项目列表只关心行数：按 size/mtime_ns 缓存，避免每次刷新都重读整份 json。"""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return 0
+    key = (os.path.realpath(path), st.st_size, st.st_mtime_ns)
+    hit = _line_count_cache.get(key)
+    if hit is not None:
+        return hit
+    try:
+        count = len(common.read_json_doc(path).get("lines") or [])
+    except (OSError, ValueError, TypeError):
+        count = 0
+    if len(_line_count_cache) >= _LINE_COUNT_CACHE_MAX:
+        _line_count_cache.clear()
+    _line_count_cache[key] = count
+    return count
+
+
 def list_files(root: str) -> list:
     try:
         return sorted(os.listdir(root))
@@ -123,13 +159,9 @@ def find_video(proj: str) -> str | None:
     return cands[0][2]
 
 
-def has_ocr(proj: str) -> bool:
-    return os.path.isfile(os.path.join(proj, OCR_NAME))
-
-
 def is_preprocessed(proj: str) -> bool:
     """当前架构只支持预处理工程：判定依据是工程内有 lyrics_ocr.txt。"""
-    return has_ocr(proj)
+    return os.path.isfile(os.path.join(proj, OCR_NAME))
 
 
 # ---------------------------------------------------------------- 项目扫描
@@ -145,14 +177,19 @@ def list_projects(data_dir: str) -> list:
     out = []
     # 按项目目录的最近修改时间倒序：最新导入/改动的排最上面
     entries = []
-    for ent in os.scandir(root):
-        if not ent.is_dir() or ent.name.startswith("."):
-            continue
-        try:
-            mtime = ent.stat().st_mtime
-        except OSError:
-            mtime = 0.0
-        entries.append((mtime, ent.name, ent))
+    try:
+        with os.scandir(root) as it:
+            for ent in it:
+                if not ent.is_dir() or ent.name.startswith("."):
+                    continue
+                try:
+                    mtime = ent.stat().st_mtime
+                except OSError:
+                    mtime = 0.0
+                entries.append((mtime, ent.name, ent))
+    except OSError:
+        # data 目录被移走/无权限：列表接口返回空，不要让整个启动页 500
+        return []
     entries.sort(key=lambda x: (x[0], x[1]), reverse=True)
     for _mtime, _name, ent in entries:
         proj = ent.path
@@ -168,12 +205,7 @@ def list_projects(data_dir: str) -> list:
 
         jp = os.path.join(proj, JSON_NAME)
         has_json = os.path.isfile(jp)
-        line_count = 0
-        if has_json:
-            try:
-                line_count = len(common.read_json_doc(jp).get("lines") or [])
-            except (OSError, ValueError):
-                line_count = 0
+        line_count = _json_line_count(jp) if has_json else 0
 
         n_tracks = min(int(info.get("audio") or 0), len(TRACK_LABELS))
         out.append(
@@ -191,8 +223,12 @@ def list_projects(data_dir: str) -> list:
 
 
 def display_name(name: str) -> str:
-    """把上传时的 name 规整成安全目录名（保留中文，空格换下划线）。"""
-    raw = unicodedata.normalize("NFKC", (name or "")).strip()
+    """把上传时的 name 规整成安全目录名（保留中文，空格换下划线）。
+
+    JSON 里的 name 可能是数字/布尔；先 str() 再规整，别让 .strip() 抛 AttributeError。
+    """
+    raw = unicodedata.normalize("NFKC", str(name if name is not None else "")).strip()
     raw = re.sub(r"\s+", "_", raw)
     raw = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", raw).strip("._")
-    return raw[:64]
+    # 截断后可能又落回点/空格结尾（Windows 会忽略），再收一次
+    return raw[:64].rstrip(" .")

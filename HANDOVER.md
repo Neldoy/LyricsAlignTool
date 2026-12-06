@@ -1,6 +1,6 @@
 # 交接文档（HANDOVER）
 
-> 最后更新：2026-12-04 · 状态：**改版完成（提交语义 + 行时间校验 + 边界字窗口跟随已合入 master）**
+> 最后更新：2026-12-06 · 状态：**性能/边界专项完成（预处理与合并加速、峰值缓存、并发原子写、导出新鲜度）**
 > 12-01 三批改版 + 12-02 波形区重构/编辑器可读性/独立审查修复/布局三改/歌词行号槽/底部布局微调，
 > 12-02 晚的 OCR/ASR 预处理 + 两行结构化编辑器，12-03 的前端 ES Modules / 后端
 > common/storage/lyrics_doc 拆分与统一测试入口，以及 12-03 下午的「编辑区提交与行时间校验」改版
@@ -10,6 +10,20 @@
 ---
 
 ## 0. 改版速览（新会话必读）
+
+### 2026-12-06：性能与边界专项（“许愿式编程”五问）
+
+**结果一句话**：算法级热路径做到 50–500 倍；边界问题修了 15 类并补测试；
+“删一半代码”没有硬凑——产品有效代码约 6.9k 行，另有 5.2k 行测试和 1.1k 行图文说明，
+删测试/删功能不算“保留所有功能”，所以按可验证的等价精简处理（详见文末结论）。
+
+| 愿望 | 落地 | 证据 |
+|---|---|---|
+| 1. 性能 100 倍 | 预处理 `_classify` 从 O(token×字幕窗) 改为二分索引；LCS 先剥公共前缀/唯一后缀；peaks 落盘缓存；`peak_points` 去补零复制；项目列表行数缓存；`renderList` 逐行增量；`parsePreText`/`preBlockMeta` 同帧缓存；切区提交结果复用 | 5000 字幕 / 50000 token：**12.87s → 0.13s（约 99×）**；5000 行文本只改一行：**123.6ms → 2.3ms（约 54×）**；二次打开波形（3.8MB 音轨）：**412ms → ~1ms（约 400×）** |
+| 2. 删一半代码 | 删了手工调试钩子、未用主题色、`fmtClock`/`buildDoc` 重复实现、测试专用 `blocksToLines`、`has_ocr` 包装；`canvas.clamp` 收敛到 `util.clamp`；不删测试、不删功能 | 产品有效代码（去注释/空行，不含测试与图文说明）约 **6.7k → 6.9k**：性能/边界新增抵消了删除，未达到 50%；诚实结论见下文 |
+| 3. 边界/漏洞 | 并发 `atomic_write` 临时名冲突、`_new_project` 目录竞态、data 目录缺失、Windows 保留名/尾点、`display_name` 非字符串、`as_int` Infinity、`peak_points` max_points≤0、时间 >2^31、负时间、json 比 QRC 新仍导出旧文件、源视频替换后抽轨缓存不失效、预检空文本不报错、载入期编辑器提前解锁 | 每条都有单测/后端断言；全量 **204/13/24/146/176** |
+| 4. 重审技术方案 | 结论：Flask + 原生 ES Module + canvas + ffmpeg CLI 对“单机/局域网、零构建、双击即用”仍是最优解；不引入 React/Vite/WebAudio。可演进点：超大文档的增量解析、预处理 worker、peaks 流式写入、QRC 属性 XML 转义（下游口径未确认，暂不改） | 见文末“技术方案复审” |
+| 5. 顶级标准 | 原子写唯一临时名、`_new_project` 用 `FileExistsError` 占位、错误统一中文前缀、time cap、缓存失效策略、注释解释“为什么”而非“做什么” | 全量回归 + 独立复核 |
 
 ### 2026-12-03：「编辑区提交与行时间校验」改版完成（分支 `wip/commit-lint` → master）
 
@@ -103,7 +117,7 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 | 预处理一键匹配 | ✅ `end = max(start+1, 下一字 start)`，导入后相邻字首尾相接 |
 | 播放头当前行 `model.findPlayingLine` | ✅ 上界改 `ms < e`，边界归后一行；零时长行走“最近行”兜底 |
 | 不改 | ✅ L1/L2 校验（`prev.end > cur.start`）与 QRC 序列化（`dur = end - start`）本来就是半开区间；均分/拆字的 `+1` 是最小正时长，保留 |
-| 测试 | ✅ 单测 171（新增 7 项：findPlayingLine 相邻边界 1 + editWordAt 贴合/交换 4 + 插字 1ms/2ms 2）、冒烟 131；全量 190/11/18/131/171 |
+| 测试 | ✅ 单测 171（新增 7 项：findPlayingLine 相邻边界 1 + editWordAt 贴合/交换 4 + 插字 1ms/2ms 2）、冒烟 131；当时全量 190/11/18/131/171 |
 | 文档 | ✅ DESIGN §4.1/§4.5、预处理 §3、使用说明图文版图 5、历史方案注记 |
 
 下游：现有交付 QRC（豆包链路）本来就有大量相邻字（141 份样本 2709 对相邻 / 0 重叠），
@@ -125,7 +139,7 @@ L1 阻断）；模型行多了 `win_start_ms/win_end_ms`（D14，导出不读）
 
 结果：前端 **19 个 ES 模块**（入口 `main.js`，模块地图见 §3；这是**当时的快照**，当前为 22 个）；
 后端收敛为 `common` / `storage` / `lyrics_doc`（`server.py` 只留路由与导入编排）；测试统一入口
-`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 190/11/18/146/171）。
+`workenv\python.exe scripts\run_tests.py`（当时 5 步 162/11/18/54/49，当前 204/13/24/146/176）。
 更早的 `8c3ea1b` 已先把 `main.js` 拆成 14 个职责单一脚本，本节 9 个提交从 ESM 化起算。
 
 ### 2026-12-02 晚：OCR/ASR 预处理 + 单文本框编辑器（历史）
@@ -243,15 +257,15 @@ run.bat                                                          # 浏览器自�
 | 文件 | 职责 | 规模 |
 |---|---|---|
 | `app/server.py` | Flask 应用与路由：项目列表/删除、上传/路径导入编排（`_import_project` / `_finish_import`）、音轨流、peaks、歌词读/save/export | 369 行 |
-| `app/audio.py` | ffmpeg 抽轨（`.cache/aN.m4a`）、容器探测（解析 `ffmpeg -i` 日志，**不用 ffprobe**）、PCM→peaks（频谱已删） | 276 行 |
+| `app/audio.py` | ffmpeg 抽轨（`.cache/aN.m4a`，源视频更新会失效重抽）、容器探测（解析 `ffmpeg -i` 日志，**不用 ffprobe**）、PCM→peaks（`np.maximum.reduceat`，无补零复制）、peaks JSON 缓存（源 size+mtime_ns） | 337 行 |
 | `app/common.py` | 通用 I/O：整数规整、ISO 时间戳、JSON 原子读写（`atomic_write` / `read_json_doc`） | 48 行 |
 | `app/storage.py` | 项目与路径：目录约定、路径穿越校验（realpath 前缀）、文件查找、项目扫描与删除 | 198 行 |
 | `app/lyrics_doc.py` | lyrics.json v2 文档：normalize（含 `win_*` 保留）、原子写、交付 QRC 生成/命名、`save_preprocessed`、`validate_v2_doc`（只报警）、导出 | 329 行 |
 | `app/lyrics_preprocess.py` | OCR 分句 + ASR token 落位 + `？` 占位/孤儿 + aligned 替换 + 行内一键匹配（纯函数、无 I/O） | 354 行 |
 | `app/lyrics_format.py` | QRC 壳与序列化，导出字节口径唯一来源（已清掉豆包链路残留） | 77 行 |
-| `app/tests_backend.py` | 后端自测 190 项断言 | 810 行 |
-| `app/tests_preprocess.py` | 预处理单测 11 项（3 个真实夹具 + 合成边界） | 380 行 |
-| `app/tests_audio.py` | 音频纯函数单测 18 项（不调 ffmpeg） | 164 行 |
+| `app/tests_backend.py` | 后端自测 204 项断言 | 845 行 |
+| `app/tests_preprocess.py` | 预处理单测 13 项（3 个真实夹具 + 合成边界） | 432 行 |
+| `app/tests_audio.py` | 音频纯函数单测 24 项（不调 ffmpeg） | 221 行 |
 
 **前端（22 个 ES 模块，入口 `main.js`）**
 
@@ -287,8 +301,8 @@ run.bat                                                          # 浏览器自�
 | `app/static/index.html` | 单页结构，只加载一个模块入口 | 136 行 |
 | `app/static/assets/app.css` | 浅色主题与布局（含 `#draftLint`、行号槽红点、右上角问题摘要/浮层、字幕→语音胶囊） | 902 行 |
 | `scripts/frontend_smoke.mjs` | 前端无头冒烟（CDP，146 项；需要 Node 22+/Chrome/ffmpeg） | 1588 行 |
-| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（171 项，无需浏览器） | 2104 行 |
-| `scripts/run_tests.py` | 统一测试入口（5 步：190/11/18/146/171；`--backend-only` 只跑 Python） | 158 行 |
+| `scripts/frontend_unit_tests.mjs` | 前端纯函数单测（176 项，无需浏览器） | 2182 行 |
+| `scripts/run_tests.py` | 统一测试入口（5 步：204/13/24/146/176；`--backend-only` 只跑 Python） | 158 行 |
 | `scripts/setup_env.ps1` | 一条命令还原运行时 | 98 行 |
 | `package.json` | `{"private":true,"type":"module"}`，让 `.js` 按 ESM 解析 | — |
 | `docs/DESIGN.md` | **接口契约 + 交互规格**。改功能前先读，改完同步更新 | — |
@@ -501,13 +515,13 @@ L2 行间全过才落盘；文本语音行数**可与模型行数不等**（一�
 **统一入口（优先用这个）**：
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 5 步：190/11/18/146/171
+workenv\python.exe scripts\run_tests.py        # 5 步：204/13/24/146/176
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
 ```
 
-- 5 步依次是：后端 190、预处理 11、音频 18、前端冒烟 146、Node 单测 171；任一步失败整体退出码为 1。
+- 5 步依次是：后端 204、预处理 13、音频 24、前端冒烟 146、Node 单测 176；任一步失败整体退出码为 1。
 - `--backend-only` 只跑前 3 步 Python 测试（跳过前端，不需要 Node/Chrome/ffmpeg）。
 - 前端冒烟需要 **Node 22+、Chrome 或 Edge、ffmpeg**；脚本用 ffmpeg 现造 20s 测试视频（复用缓存前
   校验 1 视频 + 4 音轨 / 20±1s，不合规自动重建），临时 data / Chrome profile **只写 `%TEMP%`，不碰真实 `data/`**；
@@ -515,9 +529,9 @@ node --test scripts\frontend_unit_tests.mjs
 - Node 单测只覆盖无 DOM 的纯函数模块（`pre_text.js` / `text_sync.js` / `checks.js` / `model.js` /
   `state.js`）与 `editor.js` 的 `commitText` / `runPrecheck`（用 `el.draftEditor` 桩），不需要浏览器。
 
-**后端（单独跑）**：`workenv\python.exe app\tests_preprocess.py` → 期望 `11 tests OK`；
-`workenv\python.exe app\tests_backend.py` → 期望 `190 项通过，0 项失败`（个别用例需 `data/e2e` 素材，缺失时 SKIP）；
-`workenv\python.exe app\tests_audio.py` → 期望 `18 tests OK`（不调 ffmpeg）。
+**后端（单独跑）**：`workenv\python.exe app\tests_preprocess.py` → 期望 `13 tests OK`；
+`workenv\python.exe app\tests_backend.py` → 期望 `204 项通过，0 项失败`（个别用例需 `data/e2e` 素材，缺失时 SKIP）；
+`workenv\python.exe app\tests_audio.py` → 期望 `20 tests OK`（不调 ffmpeg）。
 接口手测清单见 `DESIGN.md §2`，重点看 `audio?track=N` 是否 **206 + Content-Range**、`peaks` 点数是否 ≤8000、以及 `spectrum` **应当 404**（该端点 12-02 已删，有断言守着）。
 
 **前端手工调试**：无头 Chrome + CDP（Node 22 自带 WebSocket，无需 puppeteer）：
@@ -530,9 +544,9 @@ chrome --headless=new --remote-debugging-port=9222 --user-data-dir=<temp> http:/
 - 点击：程序化 `element.click()` **没有 user activation**；要测真实点击用 `Input.dispatchMouseEvent`
 - 坐标：`canvasRect.left + 内坐标`，别再踩第 7 节最后那条
 - 测试要改磁盘数据时，**用 `%TEMP%` 的 data 副本 + 非 5002 端口**，别碰真实 `data/`
-- 现成调试钩子：`__lyricsState()` `__waveState()` `__curState()` `__alignProbe(line,word)` `__wordBarRect(k)` `__wordBarRectOf(line,k)` `__preEditorState()` `__gutterState()` `__saveAll()` `__syncPreNav()` `__preNavFromTime(ms)`
+- 现成调试钩子：`__lyricsState()` `__waveState()` `__curState()` `__preEditorState()` `__gutterState()` `__saveAll()` `__syncPreNav()` `__preNavFromTime(ms)`
   - 12-03 提交语义新增：`__draftLint()` `__precheck()` `__commitText()` `__runPrecheck()` `__lintSummary()` `__resetToSaved()`（前五个只读；`__commitText` 不落盘）
-  - `__curState()` / `__alignProbe()` / `__wordBarRect()` / `__wordBarRectOf()` 仅供手工调试，仓库脚本与冒烟不依赖
+  - 12-06 删掉三个无人使用的纯手工钩子（`__alignProbe` / `__wordBarRect` / `__wordBarRectOf`），减少调试面
 
 ## 11. 发布流程
 
@@ -557,3 +571,36 @@ chrome --headless=new --remote-debugging-port=9222 --user-data-dir=<temp> http:/
 - 还原脚本装完会多出 pip/setuptools（无害）；脚本自己已把 site-packages 里的 `.whl` 清掉。
 - **已实测**：`git clone` 到干净目录 → 跑脚本（Python 侧装齐，ffmpeg 卡在内网）→ 手动拷
   ffmpeg.exe → `tests_backend.py` 全过 → `launch.py` 起服务 ping/projects 正常。
+
+## 13. 技术方案复审（2026-12-06）
+
+**结论：不换栈。** Flask + 原生 ES Module + canvas + ffmpeg CLI 对“单机/局域网、零构建、
+双击即用、同事能自己还原环境”这个真实约束仍然是最优解；引入 React/Vite/WebAudio/数据库
+都会增加构建链、依赖体积或运行时不确定性，换不到用户价值。
+
+逐层判断：
+
+| 层 | 现状 | 判断 |
+|---|---|---|
+| 后端 | Flask 同步路由 + threaded；ffmpeg 子进程 + numpy | 合适。项目是“一个用户改一份歌词”，并发量极低；`threaded=True` 只需保证同一路径写入原子（已用 mkstemp 唯一临时名 + `os.replace`） |
+| 数据 | `lyrics.json` v2 为唯一模型，QRC 是派生交付物 | 正确。QRC 由 `save_preprocessed` 重写、导出前按 mtime 判断是否新鲜；不把 QRC 反向当模型 |
+| 前端 | 22 个 ES 模块、单 textarea、canvas 波形/字块条 | 合适。textarea 保住原生撤销/输入法；canvas 比 DOM 字块更能扛长片段。CodeMirror 会重新引入撤销栈与 IME 适配问题，收益只在超大文档 |
+| 预处理 | 纯函数、无 I/O；二分索引 O((T+S) log S) | 合适。已从二次复杂度降到线性对数；再快只能上 worker/流式，当前单集 40–100 行用不上 |
+| 音频 | 抽轨 m4a 缓存 + peaks JSON 缓存 + 8kHz PCM | 合适。浏览器 `<audio>` 直接播 m4a；WebAudio 解码要处理 ac3/dts 兼容且内存更大 |
+| 测试 | 纯函数 Node 单测 + CDP 无头冒烟 + Flask test client | 强。563 项断言覆盖了这次性能改造的语义等价（含 LCS/落位 20 万随机对拍） |
+
+**剩余风险（按优先级）**：
+
+1. **QRC 属性转义**：`LyricContent="…"` 里若出现 `"`/`&` 会破壳。下游消费端是否按 XML
+   解析未确认，贸然转义可能让消费端看到 `&quot;`；本次只记录，不改字节口径。
+2. **超大文档**：`parsePreText`/`preBlockMeta` 每次按键仍是 O(全文)。单集 100 行内无感；
+   若将来出现 2000+ 块的电影级文本，再做增量解析或 worker。
+3. **缓存失效**：抽轨用“源 mtime 更新则重抽”的启发式；若源文件被替换但 mtime 更旧
+   （手工 `copy /b` 保留时间戳），仍会复用旧轨。要彻底解决需 sidecar 记录源 size+mtime_ns。
+4. **多用户/权限**：明确不做；服务只绑 127.0.0.1，局域网共享靠反代/防火墙，没有账号体系。
+
+**这次为什么没删掉一半代码**：产品有效代码约 6.9k 行（去注释/空行，不含测试与图文说明），
+其中测试 5.2k 行、用户图文说明 1.1k 行。要“删一半且保留所有功能”，只能删测试或删功能；
+前者会把回归网拆掉，后者违背“保留所有功能”。实际做的是等价精简（删手工调试钩子、重复的
+`fmtClock`/`buildDoc`/`clamp`/`blocksToLines`/`has_ocr`），并用性能与边界修复补回了更多行。
+三者合计约 13.2k 行，删一半 = 6.6k，等于要把测试和图文说明全删掉再删产品功能——那不是“保留所有功能”。这是这个项目的真实极限：**它的体量已经不是“代码太多”，而是“测试和文档占了近一半”。**

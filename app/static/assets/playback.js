@@ -399,12 +399,14 @@ function reportCommitFailure(r) {
  *  2. 全过：S.lines = 候选行（文本路径按锚点映射当前行），记下修订号后 POST /lyrics/save；
  *  3. 响应回来时若期间模型或文本又变了，不回灌、不清脏；
  *  4. 网络/后端失败：模型已是合并结果 → 重生成文本并解锁，再按普通"保存失败"提示，重按保存即可。 */
-export function saveAll() {
+export function saveAll(precommit) {
   if (!S.project) return Promise.resolve(false);
   var id = S.project.id;
   /* 只对同一工程的在途保存去重：切工程后旧 promise 不能挡住新工程的保存 */
   if (S.savingAll && S.savingAll.projectId === id) return S.savingAll;
-  var r = commitText();
+  /* 切区闸门已经跑过一次 commitText（可能含 O(n×m) 合并和全量校验）；
+   * 同一同步点击里直接复用，别在 saveAll 里再算一遍。 */
+  var r = precommit || commitText();
   if (!r.ok) {
     reportCommitFailure(r);
     return Promise.resolve(false);
@@ -478,17 +480,20 @@ export function saveAll() {
   return p;
 }
 
-/* 切工程前把脏区落盘（文本区优先：先提交文本再整模型写盘，避免互相覆盖） */
-export function flushZones() {
-  return (S.dirty || preTextDirty()) ? saveAll() : Promise.resolve(true);
+/* 切工程前把脏区落盘（文本区优先：先提交文本再整模型写盘，避免互相覆盖）。
+ * precommit 是刚刚跑过的 commitText 结果（切区闸门用），避免重复计算。 */
+export function flushZones(precommit) {
+  return (S.dirty || preTextDirty()) ? saveAll(precommit) : Promise.resolve(true);
 }
 
-/* 切区用（main.js activateZone，D16）：同步跑一次提交检测，不过就报错并返回 false（这次点击作废）。 */
+/* 切区用（main.js activateZone，D16）：同步跑一次提交检测。
+ * 通过返回 commitText 结果（供紧接着的 flushZones 复用），不过则报错并返回 null
+ * （这次点击整条作废）。 */
 export function tryCommitForZone() {
   var r = commitText();
-  if (r.ok) return true;
+  if (r.ok) return r;
   reportCommitFailure(r);
-  return false;
+  return null;
 }
 
 export function applyRate() {

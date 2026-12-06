@@ -14,12 +14,14 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import common  # noqa: E402
 import lyrics_doc  # noqa: E402
 import lyrics_format  # noqa: E402
 import storage as store  # noqa: E402
@@ -94,6 +96,23 @@ def test_roundtrip(tmp: str) -> None:
     check("往返文本一致", back["lines"][0]["text"] == "你好")
     check("往返字时间一致", back["lines"][0]["words"] == doc["lines"][0]["words"])
     check("文件是 UTF-8 中文可读", "测试".encode("utf-8") in open(path, "rb").read())
+    check("as_int 吞掉 Infinity（不抛 500）", common.as_int(float("inf")) == 0)
+    check("as_int 吞掉超长数字串", common.as_int("1e999") == 0)
+
+    # threaded 服务下同一路径并发保存不能共用 .tmp 名互相截断
+    race_path = os.path.join(tmp, "race.txt")
+    payloads = [(f"payload-{i}-" * 200).encode("utf-8") for i in range(8)]
+    threads = [threading.Thread(target=common.atomic_write, args=(race_path, p)) for p in payloads]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    check("并发 atomic_write 结果是某个完整写入", open(race_path, "rb").read() in payloads)
+    leftovers = [n for n in os.listdir(tmp) if n.startswith("race.txt.") and n.endswith(".tmp")]
+    check("并发 atomic_write 无残留临时文件", leftovers == [], str(leftovers))
+    check("display_name 接受非字符串 name", store.display_name(123) == "123")
+    truncated = store.display_name("a" * 63 + ".b")
+    check("display_name 截断后不以点/空格结尾", not truncated.endswith((".", " ")), truncated)
 
     # 缺 text 时用字拼回；缺 album/source 补默认
     doc2 = {"meta": {"title": ""}, "lines": [{"start_ms": 0, "end_ms": 0, "words":
@@ -230,7 +249,8 @@ def test_validate_v2() -> None:
 
 def test_traversal(tmp: str) -> None:
     case("2. 路径穿越 / 非法名被拒")
-    for bad in ["../etc", "..\\etc", "a/b", "/abs", ".", "..", "", "x:y", "a\x00b"]:
+    for bad in ["../etc", "..\\etc", "a/b", "/abs", ".", "..", "", "x:y", "a\x00b",
+                "CON", "con.txt", "NUL", "COM1", "a."]:
         try:
             store.safe_join(tmp, bad)
             check(f"safe_join 拒绝 {bad!r}", False)
@@ -435,6 +455,7 @@ def test_projects_order() -> None:
         ids = [it["id"] for it in (client.get("/api/projects").get_json() or [])]
         check("最新的项目在最上面", ids == ["新项目", "旧项目"], str(ids))
         check("旧格式工程被过滤", "旧格式" not in ids, str(ids))
+        check("data 目录不存在 -> 空列表", store.list_projects(os.path.join(data, "no-such")) == [])
     finally:
         shutil.rmtree(data, ignore_errors=True)
 
@@ -705,6 +726,20 @@ def test_placeholder_filter(tmp: str) -> None:
     check("QRC 缺失时导出可现场生成", resp.status_code == 200, str(resp.status_code))
     check("现场生成后写盘", os.path.isfile(os.path.join(proj, name)))
     check("现场生成内容与原先一致", resp.data.decode("utf-8") == qrc)
+
+    # json 比 QRC 新（保存只写了一半 / 手改 json）：导出必须重生成，不能拿旧交付物
+    jp = os.path.join(proj, "lyrics.json")
+    doc = lyrics_doc.read_json_doc(jp)
+    doc["lines"][-1]["words"][-1]["char"] = "替"
+    lyrics_doc.write_json_doc(jp, doc)
+    qp = os.path.join(proj, name)
+    os.utime(qp, (1, 1))
+    resp = client.get("/api/projects/占位样例/lyrics/export")
+    fresh = resp.data.decode("utf-8")
+    check("json 比 QRC 新 -> 导出重生成", resp.status_code == 200 and "替(" in fresh,
+          f"{resp.status_code} {fresh[-200:]}")
+    with open(qp, "r", encoding="utf-8") as fh:
+        check("重生成结果已写回磁盘", "替(" in fh.read())
 
 
 def test_upload_failures(tmp: str) -> None:
