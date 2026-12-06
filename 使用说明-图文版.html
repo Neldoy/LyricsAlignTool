@@ -345,20 +345,7 @@ footer a{color:var(--muted)}
   <h2><span class="num">01</span>功能说明</h2>
   <p class="lead">这个工具负责校对：机器给出歌词初稿，你一边听，一边校准每个字的起止时间和错字，最后导出 QRC 歌词。</p>
 
-  <div class="cards">
-    <div class="card">
-      <h4><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 6h6M5 9h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span>输入</h4>
-      <p>一个片段视频（建议 1 视频 + 4 音轨）+ 一份 <code>*_ocr.txt</code> 对比文件（含 <code>[字幕]</code> 与 <code>[语音]</code> 行）。</p>
-    </div>
-    <div class="card">
-      <h4><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 2.5v7m0 0 3-3m-3 3-3-3M3.5 12.5h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>输出</h4>
-      <p>一份 QRC 歌词文件。工程目录里也会留一份，方便随时取用。</p>
-    </div>
-    <div class="card">
-      <h4><span class="ico"><svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 5v3.2l2 1.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>你要做的</h4>
-      <p>听音频，确认每个字什么时候开始、什么时候结束；顺手改掉识别错的字。</p>
-    </div>
-  </div>
+  <p>输入：一个片段视频（建议 1 视频 + 4 音轨）+ 一份 <code>*_ocr.txt</code> 对比文件；输出：一份 QRC。你要做的是听音频，确认每个字什么时候开始、什么时候结束，顺手改掉识别错的字。</p>
 
   <figure class="fig-scroll">
     <svg class="fig-svg" viewBox="0 0 960 252" role="img" aria-label="从源视频和对比文件到交付 QRC 的流程图">
@@ -424,22 +411,7 @@ footer a{color:var(--muted)}
 <!-- ============================================================ 02 -->
 <section id="start">
   <h2><span class="num">02</span>启动工具</h2>
-  <p>解压后双击 <code>run.bat</code> 即可，无需安装。</p>
-
-  <div class="steps">
-    <div class="step">
-      <h4>把压缩包完整解压</h4>
-      <p>解压到一个普通文件夹，不要在压缩软件的预览窗口里直接双击 <code>run.bat</code>。</p>
-    </div>
-    <div class="step">
-      <h4>双击 <code>run.bat</code></h4>
-      <p>会弹出一个黑色命令行窗口，大约 1–2 秒后自动打开浏览器。黑窗口<b>使用期间不能关</b>；关掉网页不等于关服务。</p>
-    </div>
-    <div class="step">
-      <h4>看到启动页就成功了</h4>
-      <p>浏览器地址通常是 <code>http://127.0.0.1:5002/</code>；没自动打开时，以黑窗口里显示的地址为准。</p>
-    </div>
-  </div>
+  <p>完整解压到普通文件夹 → 双击 <code>run.bat</code> → 等黑窗口启动并自动打开浏览器（通常是 <code>http://127.0.0.1:5002/</code>）。黑窗口<b>使用期间不能关</b>；关网页不等于关服务。</p>
 
   <div class="callout"><b>用完怎么关？</b>　先关浏览器页面，再关黑色命令行窗口。文件都已保存到工程目录，不会因为关窗口丢失。</div>
 </section>
@@ -1164,7 +1136,7 @@ footer a{color:var(--muted)}
 </section>
 
 <footer>
-  <span>歌词校对台使用说明 · 2026-12-04</span>
+  <span>歌词校对台使用说明 · 2026-12-06</span>
 </footer>
 
 </main>

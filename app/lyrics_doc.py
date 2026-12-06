@@ -61,7 +61,7 @@ def _norm_flags(value) -> list:
 def _line_ext(ln: dict) -> dict:
     """行级 v2 扩展字段（normalize 用）。
 
-    win_start_ms / win_end_ms（改版方案 D14）是 `[语音]` 括号的权威窗口，
+    win_start_ms / win_end_ms（DESIGN D14）是 `[语音]` 括号的权威窗口，
     只服务编辑器显示与行时间校验，导出仍只用 start_ms / end_ms。
     成对字段同缺同存：只剩一半时整对置 None（前端按首末字兜底，避免两端口径分叉）。
     """

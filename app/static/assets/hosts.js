@@ -8,7 +8,7 @@ import { pushUndo, editWordAt, shiftLine, openWordEditor } from './editing.js';
 import { refresh, setCurrent, scrollListToLine, highlightPreBlock } from './lines.js';
 import { seekTo, setSelection } from './playback.js';
 
-/* 文本未提交 = 波形区锁定（改版方案 D2）：视图据此不进入拖拽手势（否则 beginEdit→pushUndo 会脏撤销栈）。
+/* 文本未提交 = 波形区锁定（DESIGN D2）：视图据此不进入拖拽手势（否则 beginEdit→pushUndo 会脏撤销栈）。
  * 真正改模型的函数在 editing.js 里还有一道守卫，这里只是让手势别启动。 */
 function locked() { return preTextDirty(); }
 

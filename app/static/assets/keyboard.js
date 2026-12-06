@@ -26,7 +26,7 @@ export function onKeyDown(e) {
     return;
   }
 
-  /* 焦点在输入框时其余快捷键一律不拦截：Ctrl+Z/Y 走文本框原生撤销（改版方案 §6.3 复核 B4），
+  /* 焦点在输入框时其余快捷键一律不拦截：Ctrl+Z/Y 走文本框原生撤销（DESIGN §4.2/§5（复核 B4）），
    * Enter 由字块条就地输入框自己提交（见 #wordEdit） */
   if (typing) return;
   if (ctrl && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }

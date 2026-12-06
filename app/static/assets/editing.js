@@ -84,7 +84,7 @@ export function editWordAt(idx, kind, ms, opts) {
       }
       /* 放不下（后字紧贴/重叠）：不动，宁可拖不动也不压到邻字 */
     } else if (v < w.end_ms) {
-      /* 拖到与终点相等也不动：每字至少 1ms（改版方案 §4.1 连带修复） */
+      /* 拖到与终点相等也不动：每字至少 1ms（DESIGN §4.4 连带修复） */
       w.start_ms = v;
     }
   } else {

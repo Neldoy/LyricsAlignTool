@@ -6,9 +6,7 @@
     workenv/python.exe app/tests_preprocess.py -v
 
 夹具来自 ``对轴方案/样本`` 的三个 ``*_ocr.txt``，原样复制到
-``app/tests/fixtures/ocr/``；期望数字见
-``docs/预处理流程与前端展示方案.md`` §8.1 与
-``docs/预处理-OCR分句与ASR落位.md`` §2.5 / §4。
+``app/tests/fixtures/ocr/``；算法口径见 ``docs/预处理.md``。
 """
 
 from __future__ import annotations

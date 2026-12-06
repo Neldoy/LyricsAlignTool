@@ -61,7 +61,7 @@
         <div class="lint-pop-head">检测到的问题（点击定位到块）</div>
         <div class="lint-pop-list" id="lintPopList"></div>
       </div>
-      <!-- 提交被拦时的常驻错误条（改版方案 §6.2）：第一条问题 + 还有 N 条 + 还原到已保存版本；点整条定位到出问题的块 -->
+      <!-- 提交被拦时的常驻错误条（DESIGN §4.3）：第一条问题 + 还有 N 条 + 还原到已保存版本；点整条定位到出问题的块 -->
       <div class="draft-lint" id="draftLint" hidden><span class="draft-lint-msg"></span><span class="draft-lint-more"></span><button class="draft-lint-reset" type="button" title="放弃文本框里的修改，回到上次保存的版本">还原到已保存版本</button></div>
       <div class="draft-wrap" id="draftWrap">
         <!-- 逻辑行分隔线（浅色网格线）：每行之间一条，位置同样由 main.js 按视觉行量出 -->
@@ -72,7 +72,7 @@
         <!-- 度量层：与 textarea 同字同宽，用来量光标所在"视觉行"的 y（软折行会把 1 个逻辑行拆成多行） -->
         <div class="draft-mirror" id="draftMirror" aria-hidden="true"><span id="draftCaret"></span></div>
         <textarea class="draft-editor" id="draftEditor" spellcheck="false">载入工程后显示 [字幕]/[语音] 对比文档，可直接编辑；点「保存」写回模型与交付 QRC。</textarea>
-        <!-- 「字幕→语音」逐行替换胶囊（改版方案 §3.4）：浮在当前块上方空行左端，mousedown 不抢焦点 -->
+        <!-- 「字幕→语音」逐行替换胶囊（DESIGN §5）：浮在当前块上方空行左端，mousedown 不抢焦点 -->
         <button class="ocr-copy" id="ocrCopy" type="button" hidden>字幕→语音</button>
       </div>
     </div>

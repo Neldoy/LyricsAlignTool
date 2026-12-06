@@ -14,7 +14,7 @@ function ms(v) {
 /* ---------------------------- 模型工具 ---------------------------- */
 
 /* v2 行扩展字段（方案 §3.2）：加载 / 编辑 / 保存全程保留。
- * win_start_ms / win_end_ms（改版方案 D14）：[语音] 括号的权威窗口，只服务编辑器显示与 L1 校验，导出不读。 */
+ * win_start_ms / win_end_ms（DESIGN D14）：[语音] 括号的权威窗口，只服务编辑器显示与 L1 校验，导出不读。 */
 var LINE_EXTRA_KEYS = ['ocr_text', 'asr_raw_text', 'ocr_start_ms', 'ocr_end_ms', 'kind', 'aligned', 'flags', 'win_start_ms', 'win_end_ms'];
 export function copyLineExtras(dst, raw) {
   if (!raw) return dst;
@@ -55,7 +55,7 @@ export function normLine(raw) {
   var start = words.length ? words[0].start_ms : ms(raw && raw.start_ms);
   var end = words.length ? words[words.length - 1].end_ms : ms(raw && raw.end_ms);
   /* 只有行文本、没有逐字数据、且行起止有效时，按行起止均分出字块，保证可编辑。
-   * 每字至少 1ms（改版方案 §4.1 连带修复）：时长不够分的行不伪造字块，
+   * 每字至少 1ms（DESIGN §4.4 连带修复）：时长不够分的行不伪造字块，
    * words 留空后由加载迁移丢弃（D17）。 */
   if (!words.length && text && end > start) {
     var chars = Array.from(text.replace(/\s+/g, ''));
@@ -145,7 +145,7 @@ export function lineQuality(l) {
   var level = 'ok';
   var reasons = [];
   if (!l.words || !l.words.length) return { level: level, reasons: reasons };
-  /* 只保留"不阻断"的信息（改版方案 §4.3）：行时长 < 500ms、时间越出整片。
+  /* 只保留"不阻断"的信息（DESIGN §4.3）：行时长 < 500ms、时间越出整片。
    * 0 时长 / 同行字交叉倒挂已升级为 L1 阻断（提交时 checks.js 报），这里不再重复。 */
   if (l.end_ms - l.start_ms < 500) { level = 'warn'; reasons.push('行时长 < 500ms'); }
   for (var i = 0; i < l.words.length; i++) {

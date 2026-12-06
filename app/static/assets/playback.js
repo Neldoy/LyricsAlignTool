@@ -397,7 +397,7 @@ function reportCommitFailure(r) {
   if (first && first.block > 0) locateBlock(first.block);
 }
 
-/* 唯一提交入口（改版方案 §3）：#btnSync / #btnEditorSync / Ctrl+S / 切区 / 切工程 / 导出前都走这里。
+/* 唯一提交入口（DESIGN §5）：#btnSync / #btnEditorSync / Ctrl+S / 切区 / 切工程 / 导出前都走这里。
  *  1. commitText() 在临时数组上完成 L0 → 合并 → L1 → L2，任何一条不过：模型与文本框都不动，只报错；
  *  2. 全过：S.lines = 候选行（文本路径按锚点映射当前行），记下修订号后 POST /lyrics/save；
  *  3. 响应回来时若期间模型或文本又变了，不回灌、不清脏；

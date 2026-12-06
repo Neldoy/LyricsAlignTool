@@ -69,7 +69,7 @@ export function preTextDirty() {
   return val !== S.preBaseline;
 }
 
-/* 波形区锁定（改版方案 D2 / §6.1）：由状态推导——文本脏即锁，不另设 flag。
+/* 波形区锁定（DESIGN D2 / §6.1）：由状态推导——文本脏即锁，不另设 flag。
  * 返回 true = 已锁。带 hint 时按"问题集合变化"去重弹一次提示，不每次 mousedown 都弹。 */
 export function waveLocked(hint) {
   if (!preTextDirty()) return false;

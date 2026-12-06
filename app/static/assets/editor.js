@@ -4,7 +4,7 @@
  *       lines.js（adoptCaretLine / selectLine / focusLineSoft / linkageMismatch / syncLineCount）、
  *       pre_text.js、text_sync.js、checks.js、draft.js。
  *
- * 改版方案（12-03）：保存 = 提交。L0 语法 → 合并结构 → L1 行内 → L2 行间 四步串联，
+ * 提交语义（12-03）：保存 = 提交。L0 语法 → 合并结构 → L1 行内 → L2 行间 四步串联，
  * 全过才由 playback.saveAll 写进 S.lines / 落盘；这里只产出"候选行"，不改模型（§3 关键顺序）。 */
 'use strict';
 

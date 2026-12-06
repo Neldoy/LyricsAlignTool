@@ -29,7 +29,7 @@ export const S = {
   preGenRev: -1,           // 上次把 textarea 内容从模型生成时的 S.rev
   lastPreBlock: -1,        // 编辑器上次所在块号（1..N，-1 无）；三方导航防回环
   navGuard: 0,             // 导航同步重入保护（列表/波形 → 编辑器）
-  /* ---- 改版方案（12-03）：提交语义 + 行时间校验 ---- */
+  /* ---- 提交语义（12-03）：行时间校验 + 草稿/回收站 ---- */
   precheck: null,          // 切行预检结果（问题数组；null = 未跑/已清），只显示不阻断
   commitIssues: null,      // 最近一次提交被拦的问题（锁定提示文案用）
   lastBlockSig: undefined, // 上次已提示过的问题集合签名（同集合不重复弹）

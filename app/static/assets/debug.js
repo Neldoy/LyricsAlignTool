@@ -59,7 +59,7 @@ window.__preEditorState = function () {
     value: editorValue()
   };
 };
-/* 提交相关只读钩子（改版方案）：#draftLint 文案 / 预检结果 / 提交检测结果（不改模型、不落盘） */
+/* 提交相关只读钩子（DESIGN）：#draftLint 文案 / 预检结果 / 提交检测结果（不改模型、不落盘） */
 window.__draftLint = function () {
   var box = el.draftLint;
   if (!box) return null;
