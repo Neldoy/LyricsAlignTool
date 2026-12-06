@@ -12,6 +12,10 @@ import os
 import tempfile
 from datetime import datetime
 
+# 时间上限（约 24.8 天）：与前端 pre_text.js 的 MAX_MS 一致。超过就是脏数据，
+# 导入/规范化直接拒绝或夹住，避免落盘一个之后永远存不回去的工程。
+MAX_MS = 0x7FFFFFFF
+
 
 def as_int(value, default: int = 0) -> int:
     try:

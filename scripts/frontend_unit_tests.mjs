@@ -815,6 +815,12 @@ describe('model：normLine', () => {
     assert.equal(out.text, '甲乙丙');
   });
 
+  test('超上限时间钳到 MAX_MS（与后端 common.MAX_MS 一致）', () => {
+    const out = normLine({ words: [{ char: '甲', start_ms: 0, end_ms: 1e12 }] });
+    assert.equal(out.words[0].end_ms, 0x7fffffff);
+    assert.equal(out.end_ms, 0x7fffffff);
+  });
+
   test('负时间钳到 0（与后端 normalize 一致，避免导出负 start）', () => {
     const out = normLine({
       words: [{ char: '甲', start_ms: -50, end_ms: -10 }],

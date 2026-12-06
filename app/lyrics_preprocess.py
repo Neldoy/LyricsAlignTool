@@ -31,7 +31,10 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
+import common
+
 logger = logging.getLogger(__name__)
+MAX_MS = common.MAX_MS
 
 LEAD_IN_MS = 1000
 NEAR_MS = 1000
@@ -109,14 +112,20 @@ def parse_comparison(text: str) -> tuple[list[SubLine], list[Token]]:
             if not body.strip():
                 continue  # 无文本，不是有效字幕
             start = int(m.group(1))
-            subs.append(SubLine(body, start, _clamp_end(start, int(m.group(2)))))
+            end = _clamp_end(start, int(m.group(2)))
+            if start > MAX_MS or end > MAX_MS:
+                raise ValueError(f"[字幕] 时间超出上限（{MAX_MS}ms）：{raw[:60]}")
+            subs.append(SubLine(body, start, end))
             continue
         m = _VOICE_RE.match(raw)
         if m is not None:
             # findall 直接给元组，比 finditer 少 5 万次 Match.group 调用（大文件导入可见）
             for text, start_s, dur_s in _TOKEN_RE.findall(m.group(3)):
                 start = int(start_s)
-                tokens.append(Token(text, start, _clamp_end(start, int(dur_s))))
+                end = _clamp_end(start, int(dur_s))
+                if start > MAX_MS or end > MAX_MS:
+                    raise ValueError(f"[语音] 时间超出上限（{MAX_MS}ms）：{raw[:60]}")
+                tokens.append(Token(text, start, end))
 
     subs.sort(key=lambda s: s.start)
     tokens.sort(key=lambda t: t.start)
@@ -130,6 +139,9 @@ class _WindowIndex:
     这里预存 starts/ends、前缀最大 end 与按 end 排序的索引，逐 token 只做
     二分 + 少量回溯。语义与原线性实现逐项对齐（重叠最大、并列取更早的窗；
     前窗取结束最晚、同 end 取更早；后窗取开始最早）。
+
+    复杂度：字幕窗基本不重叠时每 token O(log S)；若大量窗互相重叠，回溯可能
+    退化为 O(S)（要做“重叠最大”本来就要看所有候选窗），属于数据形态的上限。
     """
 
     __slots__ = ("subs", "starts", "ends", "prefix_max_end", "end_order", "end_values")

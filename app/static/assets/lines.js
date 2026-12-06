@@ -42,18 +42,20 @@ export function scheduleRefresh(rebuild) {
 var listCache = [];
 var listActive = -1;
 var listCountText = null;
+var listEmpty = false;   /* 首次 0 行也要渲染“暂无歌词行”，不能只看 cache 是否非空 */
 
 function renderList() {
   var n = S.lines.length;
   var i;
   if (!n) {
-    if (listCache.length || listActive !== -1) {
+    if (!listEmpty) {
       var empty = document.createElement('div');
       empty.className = 'line-empty';
       empty.textContent = '暂无歌词行';
       el.lineList.replaceChildren(empty);
       listCache = [];
       listActive = -1;
+      listEmpty = true;
     }
     if (listCountText !== '0 行') {
       el.lineCount.textContent = '0 行';
@@ -85,6 +87,7 @@ function renderList() {
     rows = el.lineList.querySelectorAll('.line-item');
     listCache = new Array(n);
     listActive = -1;
+    listEmpty = false;
   }
   for (i = 0; i < n; i++) {
     var l = S.lines[i];

@@ -336,7 +336,10 @@ export function loadLyrics() {
     return null;
   }).catch(function (e) {
     if (!S.project || S.project.id !== id) return;
-    setStatus('歌词加载失败：' + e.message, true);
+    /* 歌词请求失败时 resetEditor 已把编辑器锁成“载入中…”；这里必须解锁，
+     * 否则用户只能刷新页面。空模型下保存仍会被 L0 拦住，不会写坏数据。 */
+    applyEditorUI();
+    setStatus('歌词加载失败：' + e.message + '（可切到其它工程再回来重试）', true);
   });
 }
 

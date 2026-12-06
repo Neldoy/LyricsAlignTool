@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 
 import common
 import lyrics_format
@@ -18,15 +19,35 @@ from common import read_json_doc  # noqa: F401  （再导出）
 PLACEHOLDER_CHAR = "？"                                # 无语音占位行（不是插字占位符）
 INSERT_PLACEHOLDER = "※"                              # 编辑器插字占位符（导出前必须拦）
 
+# 同一工程的 json + QRC + 旧 QRC 清理必须是一个临界区：threaded 服务下两个保存
+# 并发时，A 写完 json、B 写完 json+QRC、A 再写 QRC，就会出现 json/QRC 版本错位。
+_save_locks: dict = {}
+_save_guard = threading.Lock()
+
+
+def _project_lock(proj: str) -> threading.Lock:
+    key = os.path.realpath(proj)
+    with _save_guard:
+        lock = _save_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _save_locks[key] = lock
+        return lock
+
 
 # ---------------------------------------------------------------- 规范化 / 读写
 
 
+def _ms(value) -> int:
+    """毫秒取整并夹到 [0, MAX_MS]；脏数据也保证能再保存一次。"""
+    return min(common.MAX_MS, max(0, common.as_int(value)))
+
+
 def _opt_ms(value):
-    """可空毫秒：None 保持 None，其余取整并 clamp 到 >=0。"""
+    """可空毫秒：None 保持 None，其余按 _ms 规整。"""
     if value is None:
         return None
-    return max(0, common.as_int(value))
+    return _ms(value)
 
 
 def _norm_flags(value) -> list:
@@ -89,12 +110,12 @@ def normalize(doc: dict) -> dict:
             ch = str(w.get("char") or "")
             if not ch:
                 continue
-            ws = max(0, common.as_int(w.get("start_ms")))
-            we = max(0, common.as_int(w.get("end_ms")))
+            ws = _ms(w.get("start_ms"))
+            we = _ms(w.get("end_ms"))
             words.append({"char": ch, "start_ms": ws, "end_ms": we})
 
-        start = max(0, common.as_int(ln.get("start_ms")))
-        end = max(0, common.as_int(ln.get("end_ms")))
+        start = _ms(ln.get("start_ms"))
+        end = _ms(ln.get("end_ms"))
         text_line = str(ln.get("text") or "")
         if words:
             start = words[0]["start_ms"]        # 行 start = 首字 start（契约）
@@ -113,12 +134,10 @@ def _line_window(ln: dict) -> tuple:
     ws = ln.get("win_start_ms")
     we = ln.get("win_end_ms")
     if ws is not None and we is not None:
-        return max(0, common.as_int(ws)), max(0, common.as_int(we))
+        return _ms(ws), _ms(we)
     if words:
-        return (max(0, common.as_int(words[0].get("start_ms"))),
-                max(0, common.as_int(words[-1].get("end_ms"))))
-    return (max(0, common.as_int(ln.get("start_ms"))),
-            max(0, common.as_int(ln.get("end_ms"))))
+        return _ms(words[0].get("start_ms")), _ms(words[-1].get("end_ms"))
+    return _ms(ln.get("start_ms")), _ms(ln.get("end_ms"))
 
 
 def validate_v2_doc(doc: dict) -> list:
@@ -306,12 +325,13 @@ def save_preprocessed(proj: str, doc: dict) -> dict:
     # 先把 QRC 文本算出来再落盘：序列化失败时不要留下“新 json + 旧 QRC”的半截结果
     norm = normalize(doc)
     qrc = qrc_text(norm)
-    common.atomic_write(os.path.join(proj, storage.JSON_NAME), common.json_bytes(norm))
     base = _qrc_base((norm.get("meta") or {}).get("ocr_filename"))
     name = qrc_filename(norm)
     path = storage.safe_join(proj, name)
-    common.atomic_write(path, qrc.encode("utf-8"))
-    _remove_old_generated_qrc(proj, base, name)
+    with _project_lock(proj):
+        common.atomic_write(os.path.join(proj, storage.JSON_NAME), common.json_bytes(norm))
+        common.atomic_write(path, qrc.encode("utf-8"))
+        _remove_old_generated_qrc(proj, base, name)
     return {
         "doc": norm,
         "qrc_name": name,
@@ -339,9 +359,10 @@ def read_or_write_qrc(proj: str, doc: dict) -> tuple:
     """导出用：磁盘 QRC 仍是当前 json 的派生结果就直接读，否则现场重生成并写盘。"""
     name = qrc_filename(doc)
     path = storage.safe_join(proj, name)
-    if os.path.isfile(path) and _qrc_newer_than_json(proj, path):
-        with open(path, "rb") as fh:
-            return name, fh.read().decode("utf-8-sig")
-    text = qrc_text(normalize(doc))             # 与 §3.3 一致：始终先 normalize
-    common.atomic_write(path, text.encode("utf-8"))
-    return name, text
+    with _project_lock(proj):
+        if os.path.isfile(path) and _qrc_newer_than_json(proj, path):
+            with open(path, "rb") as fh:
+                return name, fh.read().decode("utf-8-sig")
+        text = qrc_text(normalize(doc))         # 与 §3.3 一致：始终先 normalize
+        common.atomic_write(path, text.encode("utf-8"))
+        return name, text

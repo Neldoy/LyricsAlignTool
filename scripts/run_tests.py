@@ -6,11 +6,11 @@
     workenv\\python.exe scripts\\run_tests.py --backend-only # 只跑 Python 测试（跳过前端）
 
 依次运行（cwd = 仓库根目录，输出直通）:
-    1. app/tests_backend.py       后端自测（204 项）
-    2. app/tests_preprocess.py    预处理单测（13 项）
-    3. app/tests_audio.py         音频纯函数单测（24 项，不调 ffmpeg）
+    1. app/tests_backend.py       后端自测（209 项）
+    2. app/tests_preprocess.py    预处理单测（14 项）
+    3. app/tests_audio.py         音频纯函数单测（25 项，不调 ffmpeg）
     4. node scripts/frontend_smoke.mjs  前端无头冒烟（146 项，需要 Node 22+ / Chrome / ffmpeg）
-    5. node --test scripts/frontend_unit_tests.mjs  前端纯函数单测（176 项，无需浏览器）
+    5. node --test scripts/frontend_unit_tests.mjs  前端纯函数单测（177 项，无需浏览器）
 
 Python 解释器优先使用仓库内 workenv，缺失时回退到当前解释器。
 前端冒烟必需 node；缺失且未加 --backend-only 时直接报错。

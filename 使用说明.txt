@@ -121,10 +121,10 @@ A: 歌词行的高度和右边波形区（波形 + 滚动条 + 字块条 + 播�
   app\storage.py          项目目录约定、路径校验、项目扫描与删除
   app\lyrics_doc.py       lyrics.json v2 规范化、交付 QRC 生成、保存/导出
   app\lyrics_format.py    导出格式（从 OperaTool-Lab 原样复用，保证字节口径一致）
-  app\tests_*.py          后端 204 / 预处理 13 / 音频 24 项自测
+  app\tests_*.py          后端 209 / 预处理 14 / 音频 25 项自测
   app\static\             前端（22 个 ES 模块，入口 assets\main.js）
-  scripts\run_tests.py    统一测试入口（5 步：204/13/24/146/176）
-  scripts\frontend_smoke.mjs / frontend_unit_tests.mjs  前端冒烟 146 项 / 单测 176 项
+  scripts\run_tests.py    统一测试入口（5 步：209/14/25/146/177）
+  scripts\frontend_smoke.mjs / frontend_unit_tests.mjs  前端冒烟 146 项 / 单测 177 项
   VERSION                 版本号（唯一来源，启动页底部显示）
   data\                   素材（一个子文件夹一个项目）
 自检

@@ -5,6 +5,12 @@
 import { S } from './state.js';
 import { clamp, two } from './util.js';
 
+var MAX_MS = 0x7fffffff; /* 与 pre_text.js / 后端 common.MAX_MS 一致 */
+
+function ms(v) {
+  return Math.min(MAX_MS, Math.max(0, Math.round(Number(v) || 0)));
+}
+
 /* ---------------------------- 模型工具 ---------------------------- */
 
 /* v2 行扩展字段（方案 §3.2）：加载 / 编辑 / 保存全程保留。
@@ -31,8 +37,8 @@ export function normLine(raw) {
     if (!ch) continue;
     words.push({
       char: ch,
-      start_ms: Math.max(0, Math.round(Number(w.start_ms) || 0)),
-      end_ms: Math.max(0, Math.round(Number(w.end_ms) || 0))
+      start_ms: ms(w.start_ms),
+      end_ms: ms(w.end_ms)
     });
   }
   var text = raw && raw.text != null ? String(raw.text) : '';
@@ -46,8 +52,8 @@ export function normLine(raw) {
   /* v2 行：行 start 取首字 start、行 end 取末字 end（导出/落盘 QRC 的不变量）。
    * [语音] 括号不是展示值：D14 起它是权威窗口 win_start_ms/win_end_ms，
    * 只有纯波形路径（文本不脏）保存时才按首末字重算。 */
-  var start = words.length ? words[0].start_ms : Math.max(0, Math.round(Number(raw && raw.start_ms) || 0));
-  var end = words.length ? words[words.length - 1].end_ms : Math.max(0, Math.round(Number(raw && raw.end_ms) || 0));
+  var start = words.length ? words[0].start_ms : ms(raw && raw.start_ms);
+  var end = words.length ? words[words.length - 1].end_ms : ms(raw && raw.end_ms);
   /* 只有行文本、没有逐字数据、且行起止有效时，按行起止均分出字块，保证可编辑。
    * 每字至少 1ms（改版方案 §4.1 连带修复）：时长不够分的行不伪造字块，
    * words 留空后由加载迁移丢弃（D17）。 */

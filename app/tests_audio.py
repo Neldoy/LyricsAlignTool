@@ -59,6 +59,10 @@ class TestPeakPoints(unittest.TestCase):
         self.assertEqual(len(points), 3)
         self.assertEqual(points, [0.0, 0.0, 1.0])
 
+    def test_float_input_is_not_truncated(self):
+        pcm = np.array([0.1, -0.9, 0.5], dtype=np.float32)
+        self.assertEqual(audio.peak_points(pcm), [0.1111, 1.0, 0.5556])
+
     def test_non_positive_max_points_is_clamped(self):
         # 0 / 负数曾是 ZeroDivisionError；现在至少输出一个点
         pcm = np.array([1, 2, 3], dtype=np.int16)

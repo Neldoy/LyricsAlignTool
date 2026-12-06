@@ -29,7 +29,7 @@ CACHE_DIR = ".cache"
 
 # Windows 设备名（大小写不敏感，且带扩展名也保留：CON.txt 同样打不开）
 _WIN_RESERVED = {
-    "CON", "PRN", "AUX", "NUL",
+    "CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$",
     *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
 }
@@ -180,7 +180,13 @@ def list_projects(data_dir: str) -> list:
     try:
         with os.scandir(root) as it:
             for ent in it:
-                if not ent.is_dir() or ent.name.startswith("."):
+                if ent.name.startswith("."):
+                    continue
+                try:
+                    is_dir = ent.is_dir()
+                except OSError:
+                    continue  # 损坏的 junction/符号链接：跳过这一项，别让整个列表消失
+                if not is_dir:
                     continue
                 try:
                     mtime = ent.stat().st_mtime

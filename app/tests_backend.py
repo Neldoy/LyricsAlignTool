@@ -98,6 +98,12 @@ def test_roundtrip(tmp: str) -> None:
     check("文件是 UTF-8 中文可读", "测试".encode("utf-8") in open(path, "rb").read())
     check("as_int 吞掉 Infinity（不抛 500）", common.as_int(float("inf")) == 0)
     check("as_int 吞掉超长数字串", common.as_int("1e999") == 0)
+    huge = lyrics_doc.normalize({"version": 2, "lines": [{
+        "words": [{"char": "甲", "start_ms": -1, "end_ms": 10 ** 12}]}]})
+    check("normalize 时间夹到 [0, MAX_MS]",
+          huge["lines"][0]["words"][0]["start_ms"] == 0 and
+          huge["lines"][0]["words"][0]["end_ms"] == common.MAX_MS,
+          str(huge["lines"][0]["words"][0]))
 
     # threaded 服务下同一路径并发保存不能共用 .tmp 名互相截断
     race_path = os.path.join(tmp, "race.txt")
@@ -250,7 +256,7 @@ def test_validate_v2() -> None:
 def test_traversal(tmp: str) -> None:
     case("2. 路径穿越 / 非法名被拒")
     for bad in ["../etc", "..\\etc", "a/b", "/abs", ".", "..", "", "x:y", "a\x00b",
-                "CON", "con.txt", "NUL", "COM1", "a."]:
+                "CON", "con.txt", "NUL", "COM1", "CONIN$", "CONOUT$", "CLOCK$", "a."]:
         try:
             store.safe_join(tmp, bad)
             check(f"safe_join 拒绝 {bad!r}", False)
@@ -686,6 +692,26 @@ def test_preprocessed_save(tmp: str) -> None:
     with open(os.path.join(proj, new_name), "r", encoding="utf-8") as fh:
         qrc = fh.read()
     check("QRC 已重写含新字", "测(20000," in qrc, qrc[:400])
+
+    # 并发保存同一工程：json 与 QRC 必须来自同一次保存（按工程串行化）
+    base_doc = lyrics_doc.read_json_doc(os.path.join(proj, "lyrics.json"))
+
+    def save_variant(ch):
+        d = json.loads(json.dumps(base_doc))
+        d["lines"][0]["words"][0]["char"] = ch
+        lyrics_doc.save_preprocessed(proj, d)
+
+    threads = [threading.Thread(target=save_variant, args=(ch,)) for ch in ("甲", "乙", "丙", "丁")]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    final = lyrics_doc.read_json_doc(os.path.join(proj, "lyrics.json"))
+    final_name = lyrics_doc.qrc_filename(final)
+    with open(os.path.join(proj, final_name), "r", encoding="utf-8") as fh:
+        final_qrc = fh.read()
+    check("并发保存后 json 与 QRC 同版本", final_qrc == lyrics_doc.qrc_text(final),
+          f"{final_name} {final_qrc[:80]}")
 
 
 def test_placeholder_filter(tmp: str) -> None:

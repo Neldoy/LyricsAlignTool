@@ -315,10 +315,11 @@ def peak_points(pcm: np.ndarray, max_points: int = 8000) -> list:
     bucket = int(np.ceil(n / float(points)))
     points = int(np.ceil(n / float(bucket)))
 
-    arr = np.abs(pcm.astype(np.int32))
+    # 统一转 float32 再取绝对值：int16 全部精确可表示，浮点入参也不会被 int32 截断；
+    # int32 最小值的 abs 溢出也一并避开（旧实现就是 float32，口径不变）
+    arr = np.abs(pcm.astype(np.float32))
     starts = np.arange(0, n, bucket, dtype=np.int64)
-    # 转回 float32 再归一化，与旧实现的舍入结果逐位一致（int32 / float 会多出一位精度）
-    vals = np.maximum.reduceat(arr, starts).astype(np.float32)
+    vals = np.maximum.reduceat(arr, starts)  # 长度恒为 points = ceil(n / bucket)
     top = float(vals.max()) if vals.size else 0.0
     if top <= 0:
         return [0.0] * points

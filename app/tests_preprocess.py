@@ -263,6 +263,12 @@ class SyntheticTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             lp.preprocess_text("")
 
+    def test_time_over_max_ms_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            lp.preprocess_text("[字幕] [0,3000000000]啊\n")
+        with self.assertRaises(ValueError):
+            lp.preprocess_text("[字幕] [0,1000]啊\n[语音] [0,1000]甲(3000000000,10)\n")
+
     def test_window_index_matches_linear_classify(self) -> None:
         """二分索引与旧线性实现逐项一致（重叠/并列/零时长/片头片尾）。"""
 
