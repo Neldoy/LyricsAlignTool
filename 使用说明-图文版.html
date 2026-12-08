@@ -347,6 +347,8 @@ footer a{color:var(--muted)}
 
   <p>输入：一个片段视频（建议 1 视频 + 4 音轨）+ 一份 <code>*_ocr.txt</code> 对比文件；输出：一份 QRC。你要做的是听音频，确认每个字什么时候开始、什么时候结束，顺手改掉识别错的字。</p>
 
+  <p>也可以把<b>已经校对过的 QRC</b> 当输入（带不带 <code>&lt;QrcInfos&gt;</code> 壳都行）：这时不做预处理，逐句逐字时间原样保留，用于复核别人导出的结果、或拿回来继续改。纯文本和只有 <code>[语音]</code> 行的文本会被拒绝。</p>
+
   <figure class="fig-scroll">
     <svg class="fig-svg" viewBox="0 0 960 252" role="img" aria-label="从源视频和对比文件到交付 QRC 的流程图">
       <defs>
@@ -455,7 +457,7 @@ footer a{color:var(--muted)}
 
   <div class="legend">
     <button class="legend-item" data-pin="1" data-fig="startMock"><span class="n">1</span><span><b>视频文件</b><small>粘贴完整本机路径</small></span></button>
-    <button class="legend-item" data-pin="2" data-fig="startMock"><span class="n">2</span><span><b>歌词文件</b><small>自动带出同名 _ocr.txt</small></span></button>
+    <button class="legend-item" data-pin="2" data-fig="startMock"><span class="n">2</span><span><b>歌词文件</b><small>自动带出 _ocr.txt，也可填 QRC</small></span></button>
     <button class="legend-item" data-pin="3" data-fig="startMock"><span class="n">3</span><span><b>项目名</b><small>可留空，默认视频文件名</small></span></button>
     <button class="legend-item" data-pin="4" data-fig="startMock"><span class="n">4</span><span><b>导入</b><small>按路径复制素材并预处理</small></span></button>
   </div>
@@ -471,6 +473,7 @@ footer a{color:var(--muted)}
       <h4>歌词文件</h4>
       <p>输入视频路径后自动带出：去掉视频最后一个后缀，拼 <code>_ocr.txt</code>。例如 <code>ep01.mp4</code> → <code>ep01_ocr.txt</code>。</p>
       <p class="sub">文件不在同目录、或名字不按这个规则，直接手动改这一行。文件里要有 <code>[字幕]</code> 和 <code>[语音]</code> 两种行。</p>
+      <p class="sub">也可以填一份 QRC（如 <code>ep01_14920_qrc.txt</code>）：工具只拆壳解析、不做预处理，文本区只会出现 <code>[语音]</code> 行。</p>
     </div>
     <div class="step">
       <h4>项目名（可留空）</h4>

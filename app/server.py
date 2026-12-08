@@ -17,6 +17,7 @@ import audio
 import common
 import lyrics_doc as lyrics
 import lyrics_preprocess
+import lyrics_text
 import storage as store
 from version import read_version
 
@@ -49,10 +50,10 @@ def _project(data_dir: str, pid: str) -> str:
 
 
 def _require_preprocessed(proj: str) -> None:
-    """歌词接口只服务当前架构：缺 lyrics_ocr.txt 的旧格式工程一律拒绝，
-    防止直接调 API 把旧目录就地改写成 v2。"""
+    """歌词接口只服务当前架构：缺原始输入文件（lyrics_ocr.txt / lyrics_qrc_in.txt）
+    的旧格式工程一律拒绝，防止直接调 API 把旧目录就地改写成 v2。"""
     if not store.is_preprocessed(proj):
-        raise FileNotFoundError("旧格式工程不再支持（缺少 lyrics_ocr.txt）")
+        raise FileNotFoundError("旧格式工程不再支持（缺少 lyrics_ocr.txt 或 lyrics_qrc_in.txt）")
 
 
 def _video(proj: str, pid: str) -> str:
@@ -104,9 +105,11 @@ def _attachment(text: str, filename: str) -> Response:
 
 
 def _parse_lyric(raw: bytes):
-    """歌词原始字节 → (pre_doc, stats, warning)。
+    """歌词原始字节 → (doc, kind, stats, warning)。
 
-    只接受 `[字幕]` + `[语音]` 对比文件；缺 `[语音]` 允许（全占位并带 warning）。
+    两路输入（docs/DESIGN.md §2）：
+    - 含 `[字幕]`：`[字幕]`+`[语音]` 对比文件，走预处理（缺 `[语音]` 允许，全占位并带 warning）；
+    - 否则按 QRC（带/不带 `<QrcInfos>` 壳）直接解析，逐字时间与行窗口原样保留。
     """
     try:
         text = raw.decode("utf-8-sig")
@@ -114,11 +117,22 @@ def _parse_lyric(raw: bytes):
         raise ValueError("歌词文件不是 UTF-8 编码")
     if not text.strip():
         raise ValueError("歌词文件是空的")
-    if "[字幕]" not in text and "[语音]" not in text:
-        raise ValueError("歌词文件缺少 [字幕]/[语音] 标记，需要 OCR+ASR 对比文件")
-    doc, stats = lyrics_preprocess.preprocess_text(text, "")
-    warning = None if "[语音]" in text else "对比文件里没有 [语音] 行，所有字幕行均为无语音占位"
-    return doc, stats, warning
+    if "[字幕]" in text:
+        doc, stats = lyrics_preprocess.preprocess_text(text, "")
+        warning = (
+            None if "[语音]" in text
+            else "对比文件里没有 [语音] 行，所有字幕行均为无语音占位"
+        )
+        return doc, "compare", stats, warning
+    if "[语音]" in text:
+        raise ValueError(
+            "只有 [语音] 行的文本暂不支持导入，请用 QRC 或 [字幕]+[语音] 对比文件"
+        )
+    try:
+        doc, stats = lyrics_text.import_qrc(text)
+    except ValueError as exc:
+        raise ValueError(f"{exc}（歌词文件需要 [字幕]+[语音] 对比文件或 QRC）")
+    return doc, "qrc", stats, None
 
 
 def _new_project(root: str, base_name: str):
@@ -161,29 +175,33 @@ def _import_project(root, base_name, raw, lyric_name, save_video, error_prefix="
 
     歌词解析失败时不建目录；视频写入失败时回滚已建目录，不留半截项目。
     """
-    pre_doc, stats, warning = _parse_lyric(raw)
+    doc, kind, stats, warning = _parse_lyric(raw)
     final, proj = _new_project(root, base_name)
     try:
         save_video(proj)
     except OSError as exc:
         shutil.rmtree(proj, ignore_errors=True)
         raise RuntimeError(f"{error_prefix}：{exc}")
-    return _finish_import(proj, final, raw, lyric_name, pre_doc, stats, warning)
+    return _finish_import(proj, final, raw, lyric_name, doc, kind, stats, warning)
 
 
-def _finish_import(proj, final, raw, lyric_filename, pre_doc, stats, warning):
-    """视频已落盘后写歌词/预处理结果，返回响应 payload。"""
-    # 原始字节原样落盘（含 BOM/CRLF），永不修改
-    common.atomic_write(os.path.join(proj, store.OCR_NAME), raw)
-    meta = pre_doc.setdefault("meta", {})
+def _finish_import(proj, final, raw, lyric_filename, doc, kind, stats, warning):
+    """视频已落盘后写歌词/解析结果，返回响应 payload。
+
+    原始字节按来源落盘（含 BOM/CRLF），永不修改：对比文件写 `lyrics_ocr.txt`，
+    QRC 写 `lyrics_qrc_in.txt`；两者之一存在即视为当前架构工程。
+    """
+    input_name = store.OCR_NAME if kind == "compare" else store.QRC_IN_NAME
+    common.atomic_write(os.path.join(proj, input_name), raw)
+    meta = doc.setdefault("meta", {})
     meta["title"] = final
     meta["ocr_filename"] = os.path.basename(lyric_filename)
-    saved = lyrics.save_preprocessed(proj, pre_doc)
+    saved = lyrics.save_preprocessed(proj, doc)
     payload = {
         "id": final,
         "qrc_name": saved["qrc_name"],
         "first_ms": saved["first_ms"],
-        "preprocess": stats,
+        "preprocess" if kind == "compare" else "qrc": stats,
     }
     if warning:
         payload["warning"] = warning
@@ -245,7 +263,7 @@ def create_app(data_dir: str) -> Flask:
             raise ValueError("缺少 video 文件")
         lyric = request.files.get("ocr")
         if lyric is None or not lyric.filename:
-            raise ValueError("缺少歌词文件（需要 [字幕]/[语音] 对比文件）")
+            raise ValueError("缺少歌词文件（需要 [字幕]/[语音] 对比文件或 QRC）")
 
         ext = _video_ext(file.filename, default=".mp4")
         raw = lyric.read()
@@ -273,7 +291,7 @@ def create_app(data_dir: str) -> Flask:
         ext = _video_ext(video_src)
 
         if not str(body.get("lyric") or "").strip():
-            raise ValueError("缺少歌词文件（需要 [字幕]/[语音] 对比文件）")
+            raise ValueError("缺少歌词文件（需要 [字幕]/[语音] 对比文件或 QRC）")
         lyric_src = store.clean_local_path(body.get("lyric"))
         with open(lyric_src, "rb") as fh:
             raw = fh.read()

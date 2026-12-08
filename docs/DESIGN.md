@@ -1,7 +1,7 @@
 # 歌词校对台（LyricsAlignTool）设计契约
 
 > 本文件是当前实现的唯一契约：改字段名、路径、DOM id、交互语义前先改这里。
-> 目标：把「片段 mp4（1 视频 + 4 音轨）+ OCR/ASR 对比文件」变成人工校对后的 QRC。
+> 目标：把「片段 mp4（1 视频 + 4 音轨）+ OCR/ASR 对比文件」或「片段 mp4 + 已校对 QRC」变成人工校对后的 QRC。
 
 ## 0. 硬约束
 
@@ -17,13 +17,14 @@
 data/<项目名>/
   <任意>.mp4               # 1 视频 + N 音轨（固定顺序：原音/伴奏/人声/左伴右唱）
                            # 也支持 .ts/.mkv/.mov/.webm/.m4v；.ts/.mkv 预览另存 .cache/preview.mp4
-  lyrics_ocr.txt           # 导入的 [字幕]+[语音] 对比文件（原始字节，只读）
+  lyrics_ocr.txt           # 对比文件原始字节（只读输入；与 lyrics_qrc_in.txt 二选一）
+  lyrics_qrc_in.txt        # QRC 原始字节（只读输入；qrc 工程用，与 lyrics_ocr.txt 二选一）
   lyrics.json              # 校对中间态（v2，本工具写）
   <输入名去_ocr>_<首字ms>_qrc.txt   # 交付 QRC
   .cache/                  # 抽轨 m4a、peaks、源指纹 sidecar，可随时删
 ```
 
-项目 id = 目录名（URL `quote` 编码）。路径必须做 realpath 前缀校验；分量拒绝分隔符/控制字符、以点开头、以空格或点结尾、Windows 保留设备名（`CON`/`NUL`/`CONIN$`…）。只有含 `lyrics_ocr.txt` 的工程会出现在列表并被打开；旧格式工程跳过但保留磁盘数据。不写 `lyrics.txt`、不建 `.backup`。
+项目 id = 目录名（URL `quote` 编码）。路径必须做 realpath 前缀校验；分量拒绝分隔符/控制字符、以点开头、以空格或点结尾、Windows 保留设备名（`CON`/`NUL`/`CONIN$`…）。只有含 `lyrics_ocr.txt` 或 `lyrics_qrc_in.txt` 的工程会出现在列表并被打开；旧格式工程跳过但保留磁盘数据。不写 `lyrics.txt`、不建 `.backup`。
 
 ### 1.2 lyrics.json（v2）
 
@@ -42,7 +43,8 @@ data/<项目名>/
 - 时间一律毫秒、只存 start/end；`MAX_MS = 2^31-1`（前后端一致，超出导入 400 / 规范化夹住）。
 - 行 `start_ms` = 首字 start、`end_ms` = 末字 end、`text` 恒由 `words` 拼接；保存时重算。
 - `words[].char` 是 ASR token 文本：通常一个汉字，也允许英文词/多字 token（`Feel`、`你好`）；编辑器格式 `token(start,dur)` 由括号定界。
-- `ocr_*`/`asr_raw_text`/`kind`/`aligned`/`flags` 是扩展字段，加载→编辑→保存全程保留。
+- `ocr_*`/`asr_raw_text`/`kind`/`aligned`/`flags` 是扩展字段，加载→编辑→保存全程保留；`kind` 取值：`ocr` / `placeholder` / `orphan`（预处理链路）、`qrc`（QRC 导入，`ocr_text` 为空、`aligned=true`）。
+- `meta.source`：`ocr+asr`（对比文件）或 `qrc`（QRC 导入）；QRC 工程的 `meta.ocr_filename` 存 QRC 输入文件名，交付名靠它推导。
 - `win_start_ms/win_end_ms` 是 `[语音]` 括号的权威窗口，只服务编辑器显示与 L1 校验，**导出不读**；缺字段时前端按首末字兜底。
 - 文本框提交时窗口跟随（`text_sync.boundaryWindow`）：与旧行配对且首/末字的「字 + 时间」变化时，越界才扩、回缩收紧；边界字没动时采信文本框括号；新增/粘贴块不跟随。
 - 占位符：单个 `？` = 无语音占位行（导出过滤）；`※` = 编辑器插字占位符（导出前必须拦）。
@@ -67,7 +69,7 @@ data/<项目名>/
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/projects` | `{id,name,video,tracks,has_json,line_count,duration_ms}`，按目录 mtime 倒序；只含 `lyrics_ocr.txt` 的工程；探测失败不阻塞 |
-| POST | `/api/projects/upload` | multipart `video`/`ocr`/`name`；缺标记/纯文本/旧 QRC 一律 400 且不建目录；返回 `{id,preprocess,qrc_name,first_ms}` |
+| POST | `/api/projects/upload` | multipart `video`/`ocr`/`name`；歌词按内容分流（见下）；解析失败不建目录；返回 `{id,preprocess\|qrc,qrc_name,first_ms}` |
 | POST | `/api/projects/import` | JSON `{video,lyric,name}` 按本机路径复制导入；扩展名限 `mp4/mkv/mov/webm/m4v/ts`；复制失败回滚目录 |
 | DELETE | `/api/projects/<id>` | 删整个项目目录；只允许 data 直接子目录；文件占用 → 500 |
 | GET | `/api/projects/<id>/video` | Range 流式；`.ts/.mkv` 先流复制 `.cache/preview.mp4` |
@@ -78,6 +80,15 @@ data/<项目名>/
 | GET | `/api/projects/<id>/lyrics/export` | 返回当前 QRC；缺失或 json 更新时现场重生成；下载名同文件名 |
 
 QRC 口径：`[ti:未知]`、`[ar:]` 空、`[al:未知专辑]`、`[by:]` 空；`SaveTime` 按末行 end 向上取整；无语音占位行过滤；文件由 `lyrics_format.lyrics_to_qrc` 统一序列化。
+
+**歌词输入分流**（`_parse_lyric`，顺序判定）：
+
+1. 含 `[字幕]` → `[字幕]`+`[语音]` 对比文件，走 `lyrics_preprocess.preprocess_text`（原行为，缺 `[语音]` 时全占位 + warning）；
+2. 含 `[语音]` 但没有 `[字幕]` → 400（只有 `[语音]` 行的文本不收）；
+3. 否则按 QRC 解析：有 `<QrcInfos>` 壳则抽 `LyricContent="…"`，按 `^\[开始ms,时长ms\]` 筛数据行并前置 `[语音] `，再由 `lyrics_text.parse_voice_text` 出 v2；**不跑预处理**，逐字时间与行窗口原样保留；
+4. 都不像 → 400。
+
+QRC 输入的已知口径：交付名回剥到上游原名（`(_<数字>)?_qrc` 全部剥掉再拼 `_<首字ms>_qrc.txt`）；不追求字节幂等——头行固定 `[ti:未知]`、`SaveTime` 重算、行前缀按首末字重拼（上游行窗口更宽时会被收紧，字级时间不变）；编码只支持 UTF-8(-BOM)。
 
 **前端取数护栏**：`peaks`/`lyrics` 响应必须同时校验 project id 与 track 未变；默认人声轨失败自动退回第 0 轨。
 
@@ -174,5 +185,5 @@ main.wave-row  grid 220px + 1fr
 1. 真实 4 音轨片段 + 对比文件：列表出现、时长正确、4 轨可切、波形可画。
 2. 拖边界/改字/添删字 → 保存 → 重开一致；导出 QRC 与 `lyrics_to_qrc` 字节口径一致。
 3. 键盘、撤销/重做、切区自动保存、只读锁定生效。
-4. 旧 QRC/纯文本导入 400；缺 `lyrics_ocr.txt` 的工程不进列表。
-5. `workenv\python.exe scripts\run_tests.py` 全绿（当前 209/14/25/146/177）。
+4. QRC / 纯文本 / `[语音]`-only 三类输入的拒绝与接受口径见 §2；缺 `lyrics_ocr.txt` 与 `lyrics_qrc_in.txt` 的工程不进列表。
+5. `workenv\python.exe scripts\run_tests.py` 全绿（当前 245/14/54/25/146/177）。

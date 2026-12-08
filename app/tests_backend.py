@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -24,6 +25,7 @@ sys.path.insert(0, HERE)
 import common  # noqa: E402
 import lyrics_doc  # noqa: E402
 import lyrics_format  # noqa: E402
+import lyrics_text  # noqa: E402
 import storage as store  # noqa: E402
 import server  # noqa: E402
 
@@ -806,26 +808,25 @@ def test_upload_failures(tmp: str) -> None:
     check("无歌词文件 -> 400", resp.status_code == 400, f"{resp.status_code} {body}")
     check("无歌词文件不建目录", not os.path.isdir(os.path.join(tmp, "无歌词样例")))
 
-    # 旧 QRC 初稿 / 纯文本不再接受
-    legacy_text = (
-        "<QrcInfos>\n"
-        '<QrcHeadInfo SaveTime="1" Version="100"/>\n'
-        '<LyricInfo LyricCount="1">\n'
-        '<Lyric_1 LyricType="1" LyricContent="[ti:旧]\n'
-        "[5000,1000]你(5000,400)好(5400,600)\n"
-        '"/>\n'
-        "</LyricInfo>\n"
-        "</QrcInfos>"
-    )
-    resp = _upload(client, lyric=legacy_text, lyric_name="lyrics_qrc_5000.txt",
-                   name="旧格式样例")
+    # QRC 自 v1.2 起是合法输入（正例见 12），这里只测结构性失败
+    resp = _upload(client, lyric="<QrcInfos>\n</QrcInfos>\n",
+                   lyric_name="noshell_qrc.txt", name="无正文样例")
     body = resp.get_json() or {}
-    check("旧 QRC 上传 -> 400", resp.status_code == 400, f"{resp.status_code} {body}")
-    check("旧 QRC 提示标记缺失", "[字幕]" in (body.get("error") or ""), str(body))
-    check("旧 QRC 不建目录", not os.path.isdir(os.path.join(tmp, "旧格式样例")))
+    check("有壳无正文 -> 400", resp.status_code == 400, f"{resp.status_code} {body}")
+    check("有壳无正文提示 LyricContent", "LyricContent" in (body.get("error") or ""), str(body))
+    check("有壳无正文不建目录", not os.path.isdir(os.path.join(tmp, "无正文样例")))
+
+    resp = _upload(client, lyric="[1000,900]甲(1000,400)\n".encode("gbk"),
+                   lyric_name="gbk_qrc.txt", name="GBK样例")
+    body = resp.get_json() or {}
+    check("非 UTF-8 QRC -> 400", resp.status_code == 400, f"{resp.status_code} {body}")
+    check("非 UTF-8 提示编码", "UTF-8" in (body.get("error") or ""), str(body))
 
     resp = _upload(client, lyric="第一行\n第二行", lyric_name="plain.txt", name="纯文本样例")
+    body = resp.get_json() or {}
     check("纯文本上传 -> 400", resp.status_code == 400, str(resp.status_code))
+    check("纯文本提示两种输入", "对比文件" in (body.get("error") or "")
+          and "QRC" in (body.get("error") or ""), str(body))
     check("纯文本不建目录", not os.path.isdir(os.path.join(tmp, "纯文本样例")))
 
     # 旧 lyric 字段别名已移除：只传 lyric 视为缺歌词
@@ -834,6 +835,143 @@ def test_upload_failures(tmp: str) -> None:
     body = resp.get_json() or {}
     check("旧 lyric 字段 -> 400", resp.status_code == 400, f"{resp.status_code} {body}")
     check("旧 lyric 字段不建目录", not os.path.isdir(os.path.join(tmp, "旧字段样例")))
+
+
+# ---------------------------------------------------------------- 12. QRC 导入
+
+# 带壳 QRC：第二行故意留字间间隙（相 40ms → 连 100680），锁死"导入不许改写时间"
+_QRC_SHELL = (
+    "<QrcInfos>\n"
+    '<QrcHeadInfo SaveTime="95" Version="100"/>\n'
+    '<LyricInfo LyricCount="1">\n'
+    '<Lyric_1 LyricType="1" LyricContent="[ti:谁料皇榜中状元]\n'
+    "[ar:]\n"
+    "[al:未知专辑]\n"
+    "[by:]\n"
+    "[offset:0]\n"
+    "[14880,2480]为(14880,640)救(15520,600)李(16120,320)郎(16440,920)\n"
+    "[99040,3060]相(99040,40)连(100680,240)思(101120,980)\n"
+    '"/>\n'
+    "</LyricInfo>\n"
+    "</QrcInfos>"
+)
+_QRC_NAME = "hmx_test_14880_qrc.txt"
+
+
+def _qrc_rows(text: str) -> list:
+    """QRC 文本 -> [(行 start, 行 dur, [(字, start, dur), ...]), ...]（含壳也行）。"""
+    body = lyrics_text.unwrap_qrc(text)
+    rows = []
+    for raw in body.splitlines():
+        m = re.match(r"^\[(\d+),(\d+)\](.*)$", raw)
+        if m is None:
+            continue
+        words = [(ch.strip(), int(ws), int(wd))
+                 for ch, ws, wd in re.findall(r"([^()]*)\((\d+),(-?\d+)\)", m.group(3))]
+        rows.append((int(m.group(1)), int(m.group(2)), words))
+    return rows
+
+
+def test_qrc_import(tmp: str) -> None:
+    case("12. QRC 导入（无预处理 / 原文落盘 / 时间保真 / 交付命名）")
+    raw = _QRC_SHELL.encode("utf-8")
+    client = server.create_app(tmp).test_client()
+
+    resp = _upload(client, lyric=raw, lyric_name=_QRC_NAME, name="QRC样例")
+    body = resp.get_json() or {}
+    check("QRC 上传 200", resp.status_code == 200, f"{resp.status_code} {body}")
+    check("QRC 响应无 preprocess", "preprocess" not in body, str(sorted(body)))
+    stats = body.get("qrc") or {}
+    check("QRC 统计行数 = 2", stats.get("lines") == 2, str(stats))
+    check("QRC 统计字数 = 7", stats.get("words") == 7, str(stats))
+    check("QRC first_ms = 14880", body.get("first_ms") == 14880, str(body.get("first_ms")))
+    check("交付名 = 上游原名", body.get("qrc_name") == _QRC_NAME, str(body.get("qrc_name")))
+
+    proj = os.path.join(tmp, "QRC样例")
+    with open(os.path.join(proj, store.QRC_IN_NAME), "rb") as fh:
+        check("原文落 lyrics_qrc_in.txt 且字节一致", fh.read() == raw)
+    check("不写 lyrics_ocr.txt", not os.path.isfile(os.path.join(proj, store.OCR_NAME)))
+    check("交付 QRC 落盘", os.path.isfile(os.path.join(proj, _QRC_NAME)))
+
+    items = client.get("/api/projects").get_json() or []
+    got = next((it for it in items if it.get("id") == "QRC样例"), None)
+    check("QRC 工程出现在列表", got is not None, json.dumps(items, ensure_ascii=False))
+    if got:
+        check("QRC 工程行数 = 2", got.get("line_count") == 2, str(got.get("line_count")))
+
+    ly = client.get("/api/projects/QRC样例/lyrics").get_json() or {}
+    lines = ly.get("lines") or []
+    check("GET lyrics 200 且 2 行", len(lines) == 2, str(len(lines)))
+    if len(lines) == 2:
+        check("kind = qrc", lines[0].get("kind") == "qrc", str(lines[0].get("kind")))
+        check("ocr_text 为空", lines[0].get("ocr_text") == "", repr(lines[0].get("ocr_text")))
+        check("win_* = QRC 行前缀",
+              (lines[0].get("win_start_ms"), lines[0].get("win_end_ms")) == (14880, 17360),
+              str((lines[0].get("win_start_ms"), lines[0].get("win_end_ms"))))
+        check("字间间隙原样保留",
+              lines[1]["words"][0] == {"char": "相", "start_ms": 99040, "end_ms": 99080},
+              str(lines[1]["words"][0]))
+    check("meta.source = qrc", (ly.get("meta") or {}).get("source") == "qrc",
+          str((ly.get("meta") or {}).get("source")))
+
+    # 导出：逐句逐字时间与字文本必须与输入一致（头行不追求幂等）
+    resp = client.get("/api/projects/QRC样例/lyrics/export")
+    out = resp.data.decode("utf-8")
+    check("export 200", resp.status_code == 200, str(resp.status_code))
+    check("导出文件名 = 上游原名", _disposition_name(resp) == _QRC_NAME,
+          _disposition_name(resp))
+    check("导出逐句逐字与输入一致", _qrc_rows(out) == _qrc_rows(_QRC_SHELL),
+          str(_qrc_rows(out)))
+    check("导出仍固定 [ti:未知]", "[ti:未知]" in out, out[:120])
+
+    # 改首字时间 -> 交付名跟着首字变，旧交付删除，原始输入保留
+    doc = ly
+    doc["lines"][0]["words"][0]["start_ms"] = 20000
+    resp = client.post("/api/projects/QRC样例/lyrics/save", json=doc)
+    saved = resp.get_json() or {}
+    new_name = "hmx_test_20000_qrc.txt"
+    check("save 200", resp.status_code == 200, f"{resp.status_code} {saved}")
+    check("交付名随首字变化", saved.get("qrc_name") == new_name, str(saved.get("qrc_name")))
+    check("新交付存在", os.path.isfile(os.path.join(proj, new_name)))
+    check("旧交付已删除", not os.path.isfile(os.path.join(proj, _QRC_NAME)))
+    check("原始输入不被清理", os.path.isfile(os.path.join(proj, store.QRC_IN_NAME)))
+
+    # 只有 lyrics_qrc_in.txt、没有 lyrics.json：仍算当前架构工程（读取给空 v2）
+    bare = os.path.join(tmp, "QRC无json")
+    os.makedirs(bare)
+    with open(os.path.join(bare, store.QRC_IN_NAME), "w", encoding="utf-8") as fh:
+        fh.write(_QRC_SHELL)
+    doc2 = client.get("/api/projects/QRC无json/lyrics").get_json() or {}
+    check("QRC 工程缺 json 给空 v2", doc2.get("version") == 2 and doc2.get("lines") == [],
+          str(doc2.get("version")))
+    ids = [it["id"] for it in (client.get("/api/projects").get_json() or [])]
+    check("QRC 工程（无 json）进列表", "QRC无json" in ids, str(ids))
+
+    # 按路径导入同一份 QRC
+    src = os.path.join(tmp, ".qrcsrc")
+    os.makedirs(src, exist_ok=True)
+    video = os.path.join(src, "ep02.mp4")
+    with open(video, "wb") as fh:
+        fh.write(_FAKE_MP4)
+    qrc_path = os.path.join(src, _QRC_NAME)
+    with open(qrc_path, "wb") as fh:
+        fh.write(raw)
+    resp = client.post("/api/projects/import",
+                       json={"video": video, "lyric": qrc_path, "name": "路径QRC"})
+    body = resp.get_json() or {}
+    check("路径导入 QRC 200", resp.status_code == 200, f"{resp.status_code} {body}")
+    check("路径导入落 lyrics_qrc_in.txt",
+          os.path.isfile(os.path.join(tmp, "路径QRC", store.QRC_IN_NAME)))
+    check("路径导入交付名 = 上游原名", body.get("qrc_name") == _QRC_NAME, str(body.get("qrc_name")))
+
+    # 只有 [语音] 行的文本：门口不收（走 QRC 适配也筛不出数据行）
+    resp = _upload(client, lyric="[语音] [1000,500]啊(1000,500)\n",
+                   lyric_name="voice_only.txt", name="只有语音样例")
+    body = resp.get_json() or {}
+    check("[语音]-only 文本 -> 400", resp.status_code == 400, f"{resp.status_code} {body}")
+    check("[语音]-only 提示字幕/QRC",
+          "字幕" in (body.get("error") or "") and "QRC" in (body.get("error") or ""),
+          str(body))
 
 
 # ---------------------------------------------------------------- main
@@ -856,6 +994,7 @@ def main() -> int:
         test_preprocessed_save(tmp)
         test_placeholder_filter(tmp)
         test_upload_failures(tmp)
+        test_qrc_import(tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

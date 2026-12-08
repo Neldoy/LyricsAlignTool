@@ -510,6 +510,8 @@ async function main() {
     // ---------- 启动页 ----------
     await waitFor(`document.getElementById('startMask') && !document.getElementById('startMask').classList.contains('hidden')`, 10000, '启动页可见');
     check('启动页可见', await evaluate(`!document.getElementById('startMask').classList.contains('hidden')`));
+    /* 列表由启动时 loadProjects() 的响应异步渲染：先等它落定，否则这里是纯竞态 */
+    await waitFor(`document.getElementById('startList').textContent.includes('暂无项目')`, 10000, '启动页空列表提示');
     check('空数据目录提示暂无项目', await evaluate(`document.getElementById('startList').textContent.includes('暂无项目')`),
       await evaluate(`document.getElementById('startList').textContent`));
 

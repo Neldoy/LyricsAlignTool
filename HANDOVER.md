@@ -1,12 +1,14 @@
 # 交接文档（HANDOVER）
 
-> 最后更新：2026-12-06 · 版本 1.1.0
+> 最后更新：2026-12-08 · 版本 1.2.0
 > 读者：接手的自己人或下一个 AI。先读本文件 + `docs/DESIGN.md`，改功能前看对应模块与测试。
 
 ## 1. 这个工具
 
 把流水线产出的**片段 mp4（1 视频 + 4 音轨：原音/伴奏/人声/左伴右唱）**和 **`[字幕]`+`[语音]` 对比文件**，变成人工校对后的 QRC：
 导入时自动预处理（OCR 分句 + ASR 落位 + 一键匹配），浏览器里以波形为主编辑区打轴、改字、改文本，保存即提交，导出 `_qrc.txt` 交给流水线。
+
+也支持直接导入**已校对的 QRC**（带/不带 `<QrcInfos>` 壳）：不跑预处理，逐字时间与行窗口原样保留，用于复核别人导出的结果或拿回来继续改。
 
 独立工具，不回流 OperaTool-Lab；只跑本机 `127.0.0.1:5002`，不联网、不鉴权。
 
@@ -33,6 +35,7 @@ run.bat                                                          # 浏览器自�
 | `app/storage.py` | 项目目录约定、路径校验、文件查找、项目扫描/删除 |
 | `app/lyrics_doc.py` | v2 normalize、原子写、QRC 生成/命名、`save_preprocessed`、后端 warnings、导出 |
 | `app/lyrics_preprocess.py` | OCR 分句 + ASR token 落位 + `？` 占位/孤儿 + aligned 替换 + 行内一键匹配（纯函数） |
+| `app/lyrics_text.py` | QRC / 已校对文本导入：拆壳、筛数据行、加 `[语音]` 前缀、直接出 v2（无预处理，不改时间） |
 | `app/lyrics_format.py` | QRC 壳与序列化（导出字节口径唯一来源） |
 
 **前端（22 个 ES 模块，入口 `main.js`）**
@@ -68,7 +71,7 @@ run.bat                                                          # 浏览器自�
 
 ## 4. 一次改动/一次保存的链路
 
-**导入**：`POST /api/projects/import` → `_parse_lyric`（`preprocess_text`）→ 建目录/复制视频 → 写 `lyrics_ocr.txt` → `lyrics_doc.save_preprocessed`（json + QRC）。
+**导入**：`POST /api/projects/import` → `_parse_lyric`：含 `[字幕]` 走 `preprocess_text`，否则按 QRC 解析（`lyrics_text.import_qrc`）→ 建目录/复制视频 → 写 `lyrics_ocr.txt` 或 `lyrics_qrc_in.txt` → `lyrics_doc.save_preprocessed`（json + QRC）。
 
 **编辑**：
 
@@ -115,6 +118,7 @@ run.bat                                                          # 浏览器自�
 | 文本脏还能改波形 | 文本脏即锁（`preTextDirty`），所有改模型入口查 `waveLocked` |
 | 保存一半 | json/QRC 写入按工程加锁；`atomic_write` 用唯一临时名；导出按 mtime 判断 QRC 是否新鲜 |
 | 并发同名导入 | `_new_project` 用 `makedirs` 的 `FileExistsError` 占位，不用 `isdir` 预检 |
+| QRC 导入被「预处理」拉平 | `lyrics_preprocess._apply_one_key_matching` 会把每个字 end 拉到下一字 start（样例里 22/26 处字间间隙、最大 1600ms）。QRC 导入必须走 `lyrics_text` 直接解析，不能进 `preprocess_text` |
 | 载入失败永久锁 | `loadLyrics` 失败要 `applyEditorUI()` 解锁，空模型保存仍会被 L0 拦 |
 | 行列表首次空 | 0 行也要渲染“暂无歌词行”，不能只看缓存是否非空 |
 | 抽轨旧缓存 | 源视频替换后按 sidecar（size+mtime_ns）重抽；旧缓存退回 mtime 判断 |
@@ -129,6 +133,7 @@ run.bat                                                          # 浏览器自�
 - 手动切轨失败不自动回退（只有默认人声轨会退回原音）；波形工具条覆盖的顶部约 26px 滚轮不缩放。
 - 窄窗口工具条可能裁切；舞台高度不足时波形行固定 450px 优先；视频在“高而窄”窗口会补黑边。
 - 各音轨时长不一致时标尺仍按工程时长；无鉴权，只绑 127.0.0.1。
+- QRC 导入不追求字节幂等：导出固定 `[ti:未知]`、`SaveTime` 按末行 end 重算、行前缀按首末字重拼（上游行窗口更宽时被收紧，字级时间不变）；头行 `[ar:]/[al:]/[by:]/[offset:]` 不保留。
 
 **长期暂缓**：打点录制、自动粗对、批处理、srt/ass、多选平移、独立音频文件。
 
@@ -139,6 +144,7 @@ run.bat                                                          # 浏览器自�
 | 快捷键 | `keyboard.js` 的 `onKeyDown`（INPUT/TEXTAREA/SELECT 不拦截） |
 | 编辑操作 | `editing.js` 的 `opXxx()` + `commitEdit()`，同步 DESIGN §4.4 |
 | 预处理/落位/一键匹配 | `lyrics_preprocess.py`，契约见 `docs/预处理.md`，先跑 `tests_preprocess.py` |
+| QRC / 已校对文本导入 | `lyrics_text.py`（拆壳/筛行/解析）+ `server._parse_lyric` 分流，先跑 `tests_lyrics_text.py` |
 | 保存/QRC 命名/占位过滤 | `lyrics_doc.py` 的 `save_preprocessed/qrc_text/qrc_filename/first_token_ms/validate_v2_doc` |
 | 提交语义/锁定/草稿 | `editor.commitText/runPrecheck/resetToSaved`、`status.waveLocked`、`playback.saveAll/tryCommitForZone`、`draft.js` |
 | 行时间校验 | `checks.js` 的 `checkLine/checkBetween/checkModel` + `lyrics_doc.validate_v2_doc`，两边一起改 |
@@ -152,7 +158,7 @@ run.bat                                                          # 浏览器自�
 ## 9. 验证与发布
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 5 步：209/14/25/146/177
+workenv\python.exe scripts\run_tests.py        # 6 步：245/14/54/25/146/177
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
@@ -160,6 +166,7 @@ node --test scripts\frontend_unit_tests.mjs
 
 - 冒烟需要 Node 22+、Chrome/Edge、ffmpeg；临时 data/Chrome profile 只写 `%TEMP%`，不碰真实 `data/`。
 - 单测覆盖 `pre_text/text_sync/checks/model/state` 与 `editor.commitText/runPrecheck`（`el.draftEditor` 桩）。
+- QRC 导入单测（`app/tests_lyrics_text.py`）锁两条最容易回归的点：字间间隙不被均摊、导出逐句逐字与输入一致。
 - 调试钩子：`__lyricsState/__waveState/__curState/__preEditorState/__gutterState/__saveAll/__syncPreNav/__preNavFromTime/__draftLint/__precheck/__commitText/__runPrecheck/__lintSummary/__resetToSaved/__ocrCopyState`。
 - 发布：改 `VERSION`（唯一来源）→ 双击 `package.bat`（或 `python scripts\package.py`）→ 根目录生成 `LyricsAlignTool_<版本>.zip`，自检 workenv/ffmpeg/文档齐全；`*.zip` 不提交。
 - 环境：`workenv` 是官方 CPython 3.10.11 embeddable + flask/numpy，不用 venv（`home=` 绝对路径换机器就废）；ffmpeg 7.1.1 essentials 只需 exe，不需要 ffprobe。
@@ -168,4 +175,4 @@ node --test scripts\frontend_unit_tests.mjs
 
 不换栈：Flask + 原生 ES Module + canvas + ffmpeg CLI 对“单机/局域网、零构建、双击即用”仍最合适。React/Vite/CodeMirror/WebAudio/数据库都会增加构建链或运行时不确定性，换不到用户价值。
 
-剩余风险：QRC 属性里的 `"`/`&` 未做 XML 转义（下游口径未确认）；超大文档（2000+ 块）仍是逐次全文解析；抽轨 sidecar 未做内容哈希；多用户/权限明确不做。性能基线：预处理 5000 字幕/50000 token 约 0.12s（旧 12.9s），peaks 二次打开约 1ms（旧 400ms+）。
+剩余风险：QRC 属性里的 `"`/`&` 未做 XML 转义（下游口径未确认；`LyricContent` 内出现未转义 `"` 会截断解析）；超大文档（2000+ 块）仍是逐次全文解析；抽轨 sidecar 未做内容哈希；多用户/权限明确不做。性能基线：预处理 5000 字幕/50000 token 约 0.12s（旧 12.9s），peaks 二次打开约 1ms（旧 400ms+）。

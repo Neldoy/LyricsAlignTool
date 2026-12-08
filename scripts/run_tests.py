@@ -6,11 +6,12 @@
     workenv\\python.exe scripts\\run_tests.py --backend-only # 只跑 Python 测试（跳过前端）
 
 依次运行（cwd = 仓库根目录，输出直通）:
-    1. app/tests_backend.py       后端自测（209 项）
+    1. app/tests_backend.py       后端自测（245 项）
     2. app/tests_preprocess.py    预处理单测（14 项）
-    3. app/tests_audio.py         音频纯函数单测（25 项，不调 ffmpeg）
-    4. node scripts/frontend_smoke.mjs  前端无头冒烟（146 项，需要 Node 22+ / Chrome / ffmpeg）
-    5. node --test scripts/frontend_unit_tests.mjs  前端纯函数单测（177 项，无需浏览器）
+    3. app/tests_lyrics_text.py   已校对文本（QRC）导入单测（54 项）
+    4. app/tests_audio.py         音频纯函数单测（25 项，不调 ffmpeg）
+    5. node scripts/frontend_smoke.mjs  前端无头冒烟（146 项，需要 Node 22+ / Chrome / ffmpeg）
+    6. node --test scripts/frontend_unit_tests.mjs  前端纯函数单测（177 项，无需浏览器）
 
 Python 解释器优先使用仓库内 workenv，缺失时回退到当前解释器。
 前端冒烟必需 node；缺失且未加 --backend-only 时直接报错。
@@ -89,7 +90,9 @@ def main(argv: list[str]) -> int:
     print(f"仓库: {REPO}")
     print(f"Python: {python}")
 
-    missing = [p for p in ("app/tests_backend.py", "app/tests_preprocess.py", "app/tests_audio.py") if not (REPO / p).exists()]
+    missing = [p for p in ("app/tests_backend.py", "app/tests_preprocess.py",
+                           "app/tests_lyrics_text.py", "app/tests_audio.py")
+               if not (REPO / p).exists()]
     if missing:
         print(f"[ERROR] 缺少测试文件: {', '.join(missing)}")
         return 1
@@ -123,6 +126,7 @@ def main(argv: list[str]) -> int:
     steps: list[tuple[str, list[str]]] = [
         ("后端自测 (app/tests_backend.py)", [python, str(REPO / "app" / "tests_backend.py")]),
         ("预处理单测 (app/tests_preprocess.py)", [python, str(REPO / "app" / "tests_preprocess.py")]),
+        ("已校对文本导入单测 (app/tests_lyrics_text.py)", [python, str(REPO / "app" / "tests_lyrics_text.py")]),
         ("音频单测 (app/tests_audio.py)", [python, str(REPO / "app" / "tests_audio.py")]),
     ]
     if not backend_only:

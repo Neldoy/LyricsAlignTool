@@ -278,8 +278,11 @@ export function startImport() {
     return Api.projects().then(function (list) {
       fillProjects(list);
       var pp = res && res.preprocess;
+      var qq = res && res.qrc;
       toast(pp ? ('预处理完成：' + pp.ocr_lines + ' 条字幕 / ' + pp.asr_tokens + ' 个语音 token / ' +
-        pp.replaced + ' 处替换') : '素材已导入');
+        pp.replaced + ' 处替换') :
+        qq ? ('已导入 QRC：' + qq.lines + ' 行 / ' + qq.words + ' 字 / 首字 ' +
+          (res.first_ms || 0) + ' ms（未做预处理）') : '素材已导入');
       return enterProject(res.id);
     });
   }).catch(function (e) {

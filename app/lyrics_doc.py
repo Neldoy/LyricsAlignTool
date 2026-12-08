@@ -239,7 +239,6 @@ def load_lyrics(proj: str, pid: str) -> dict:
 
 # ---------------------------------------------------------------- 预处理工程（v2）
 
-
 def is_placeholder_line(line: dict) -> bool:
     """无语音占位行：words 仍是单个 `？`（不按 kind 判断）。
 
@@ -266,8 +265,13 @@ def first_token_ms(doc: dict) -> int:
     return 0
 
 
-def _qrc_base(ocr_filename) -> str:
-    """输入名 -> 交付文件名 base：去扩展名，再去掉最后一个 `_ocr`。"""
+def _qrc_base(ocr_filename, source="") -> str:
+    """输入名 -> 交付文件名 base。
+
+    对比文件：去扩展名，再去掉最后一个 `_ocr`；QRC（source="qrc"）再去掉尾部
+    的 `(_<数字>)?_qrc`，让交付名回到上游原名（否则 `lyrics_qrc_15000.txt` 会
+    变成 `lyrics_qrc_15000_15000_qrc.txt`）。
+    """
     name = os.path.basename(str(ocr_filename or ""))
     stem = os.path.splitext(name)[0]
     if stem.endswith("_ocr"):
@@ -275,6 +279,12 @@ def _qrc_base(ocr_filename) -> str:
     elif "_ocr" in stem:
         idx = stem.rfind("_ocr")
         stem = stem[:idx] + stem[idx + 4:]
+    if source == "qrc":
+        while True:
+            m = re.search(r"(_\d+)?_qrc$", stem)
+            if m is None:
+                break
+            stem = stem[:m.start()]
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", stem).strip(" .")
     return stem[:120] or "lyrics"
 
@@ -282,7 +292,8 @@ def _qrc_base(ocr_filename) -> str:
 def qrc_filename(doc: dict) -> str:
     """预处理工程交付文件名：`<base>_<首字ms>_qrc.txt`。"""
     meta = doc.get("meta") or {}
-    return f"{_qrc_base(meta.get('ocr_filename'))}_{first_token_ms(doc)}_qrc.txt"
+    base = _qrc_base(meta.get("ocr_filename"), meta.get("source"))
+    return f"{base}_{first_token_ms(doc)}_qrc.txt"
 
 
 def _qrc_copy(doc: dict) -> dict:
@@ -325,7 +336,8 @@ def save_preprocessed(proj: str, doc: dict) -> dict:
     # 先把 QRC 文本算出来再落盘：序列化失败时不要留下“新 json + 旧 QRC”的半截结果
     norm = normalize(doc)
     qrc = qrc_text(norm)
-    base = _qrc_base((norm.get("meta") or {}).get("ocr_filename"))
+    meta = norm.get("meta") or {}
+    base = _qrc_base(meta.get("ocr_filename"), meta.get("source"))
     name = qrc_filename(norm)
     path = storage.safe_join(proj, name)
     with _project_lock(proj):

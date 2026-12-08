@@ -2,8 +2,8 @@
 """项目与路径：目录约定、路径穿越校验、文件查找、项目扫描与删除。
 
 目录约定（docs/DESIGN.md §1.1）：
-    data/<项目名>/<video>.mp4 + lyrics_ocr.txt + lyrics.json
-                  + <输入名>_<首字ms>_qrc.txt + .cache/
+    data/<项目名>/<video>.mp4 + lyrics_ocr.txt（对比文件）或 lyrics_qrc_in.txt（QRC 原文）
+                  + lyrics.json + <输入名>_<首字ms>_qrc.txt + .cache/
 项目 id = 目录名；所有路径都做 realpath 前缀校验，防穿越。
 """
 
@@ -24,7 +24,8 @@ VIDEO_EXTS = (".mp4", ".mkv", ".mov", ".webm", ".m4v", ".ts")
 # 浏览器 <video> 不能直接播的容器：预览时用 ffmpeg 转封装一份 mp4（不重编码）
 REMUX_EXTS = (".ts", ".mkv")
 JSON_NAME = "lyrics.json"
-OCR_NAME = "lyrics_ocr.txt"                           # 预处理工程原始对比文件（只读输入）
+OCR_NAME = "lyrics_ocr.txt"                           # 对比文件原始输入（只读）
+QRC_IN_NAME = "lyrics_qrc_in.txt"                    # QRC 原始输入（只读）
 CACHE_DIR = ".cache"
 
 # Windows 设备名（大小写不敏感，且带扩展名也保留：CON.txt 同样打不开）
@@ -160,18 +161,20 @@ def find_video(proj: str) -> str | None:
 
 
 def is_preprocessed(proj: str) -> bool:
-    """当前架构只支持预处理工程：判定依据是工程内有 lyrics_ocr.txt。"""
-    return os.path.isfile(os.path.join(proj, OCR_NAME))
+    """当前架构只支持带原始输入的工程：`lyrics_ocr.txt`（对比文件）或
+    `lyrics_qrc_in.txt`（QRC）存在其一即可，缺两者的旧格式目录不进列表。"""
+    return (os.path.isfile(os.path.join(proj, OCR_NAME))
+            or os.path.isfile(os.path.join(proj, QRC_IN_NAME)))
 
 
 # ---------------------------------------------------------------- 项目扫描
 
 
 def list_projects(data_dir: str) -> list:
-    """扫描 data_dir 下的预处理工程，按目录 mtime 倒序（最新在最上面）。
+    """扫描 data_dir 下的当前架构工程，按目录 mtime 倒序（最新在最上面）。
 
-    缺少 lyrics_ocr.txt 的旧格式工程直接跳过（数据仍保留在磁盘上）。
-    duration_ms 探测失败给 None，不阻塞列表。
+    缺少原始输入文件（lyrics_ocr.txt / lyrics_qrc_in.txt）的旧格式工程直接跳过
+    （数据仍保留在磁盘上）。duration_ms 探测失败给 None，不阻塞列表。
     """
     root = os.path.realpath(data_dir)
     out = []

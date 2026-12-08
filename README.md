@@ -1,6 +1,6 @@
 # LyricsAlignTool · 歌词校对台
 
-把流水线产出的**片段 mp4（1 视频 + 4 条音轨）**和 **`[字幕]`+`[语音]` 对比文件**，变成校对后的 QRC 歌词。波形是主编辑区，交互照 Aegisub：左键设起、右键设止、拖边界、逐字微调、试听五连。
+把流水线产出的**片段 mp4（1 视频 + 4 条音轨）**和 **`[字幕]`+`[语音]` 对比文件**，变成校对后的 QRC 歌词；也可以直接导入一份**已校对的 QRC**（不再预处理）复核或继续改。波形是主编辑区，交互照 Aegisub：左键设起、右键设止、拖边界、逐字微调、试听五连。
 
 ## 快速开始
 
@@ -14,7 +14,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
 run.bat        # 或 workenv\python.exe launch.py
 ```
 
-浏览器自动打开 <http://127.0.0.1:5002/>。启动页粘贴**视频路径 + 歌词路径**（`*_ocr.txt`）：输入视频路径会按“去最后一个后缀 + `_ocr.txt`”自动带出歌词路径。后端按路径读源文件，自动做 OCR 分句/ASR 落位/一键匹配，进入单文本框校对界面。歌词必须是 `[字幕]`+`[语音]` 对比文件；旧 QRC/纯文本会被拒绝。
+浏览器自动打开 <http://127.0.0.1:5002/>。启动页粘贴**视频路径 + 歌词路径**（`*_ocr.txt`）：输入视频路径会按“去最后一个后缀 + `_ocr.txt`”自动带出歌词路径。后端按路径读源文件：对比文件自动做 OCR 分句/ASR 落位/一键匹配；**QRC 文件**（带或不带 `<QrcInfos>` 壳）直接解析、不做预处理，逐字时间原样保留。两种输入都进单文本框校对界面；纯文本与只有 `[语音]` 行的文本会被拒绝。
 
 ## 目录
 
@@ -22,6 +22,7 @@ run.bat        # 或 workenv\python.exe launch.py
 app\server.py             Flask 路由（项目/音轨/peaks/歌词/导入导出）
 app\audio.py              抽轨、时长、峰值与缓存
 app\lyrics_preprocess.py  OCR 分句 + ASR 落位 + 一键匹配（纯函数）
+app\lyrics_text.py        QRC / 已校对文本导入（拆壳、筛行、直接解析，无预处理）
 app\lyrics_doc.py         lyrics.json v2、交付 QRC、保存/导出
 app\lyrics_format.py      QRC 序列化（字节口径唯一来源）
 app\common.py / storage.py 原子 I/O、路径与项目目录
@@ -45,7 +46,7 @@ data\                     素材（不进 git）
 ## 自检
 
 ```powershell
-workenv\python.exe scripts\run_tests.py               # 209/14/25/146/177
+workenv\python.exe scripts\run_tests.py               # 245/14/54/25/146/177
 workenv\python.exe scripts\run_tests.py --backend-only # 只跑 Python
 node scripts\frontend_smoke.mjs [--keep] [--verbose]   # 需 Node 22+ / Chrome / ffmpeg
 node --test scripts\frontend_unit_tests.mjs             # 纯函数单测
