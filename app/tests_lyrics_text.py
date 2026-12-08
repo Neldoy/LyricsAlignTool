@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -32,6 +33,19 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 def case(title: str) -> None:
     print(f"\n=== {title} ===")
+
+
+def _qrc_row(text: str) -> list:
+    """取第一行数据行的 (行 start, 行 dur, [(字, start, dur)...])。"""
+    body = lyrics_text.unwrap_qrc(text)
+    for raw in body.splitlines():
+        m = re.match(r"^\[(\d+),(\d+)\](.*)$", raw)
+        if m is None:
+            continue
+        words = [(ch, int(ws), int(wd))
+                 for ch, ws, wd in re.findall(r"([^()]*)\((\d+),(-?\d+)\)", m.group(3))]
+        return [int(m.group(1)), int(m.group(2)), words]
+    return []
 
 
 def raises(fn, *args) -> str:
@@ -78,11 +92,15 @@ def test_adapter() -> None:
     check("无壳裸数据行也能适配", voice2 == "[语音] [1000,900]甲(1000,400)乙(1400,500)",
           voice2)
     check("空文本 -> 没有数据行", "没有可识别的 QRC 数据行" in raises(lyrics_text.qrc_to_voice_text, "\n\n"))
-    check("纯文本 -> 没有数据行",
-          "没有可识别的 QRC 数据行" in raises(lyrics_text.qrc_to_voice_text, "第一行\n第二行"))
+    # 白名单外的行不再静默丢弃（丢了 [s,d] 前缀的歌词行必须报错）
+    msg = raises(lyrics_text.qrc_to_voice_text, "副歌部分\n[1000,900]甲(1000,400)\n")
+    check("头行以外的裸文本 -> 报错", "不是 QRC 数据行" in msg, msg)
     check("丢 [s,d] 前缀但带字标注 -> 报错",
           "不是 [开始ms,时长ms]" in raises(lyrics_text.qrc_to_voice_text, "[1000,900]甲(1000,400)\n乙(1400,500)"),
           raises(lyrics_text.qrc_to_voice_text, "[1000,900]甲(1000,400)\n乙(1400,500)"))
+    check("壳标签与头行仍被忽略",
+          lyrics_text.qrc_to_voice_text('<?xml version="1.0"?>\n<Lyric_1 LyricType="1">\n[ti:x]\n[offset:0]\n[1000,500]你(1000,500)\n"/>\n')
+          == "[语音] [1000,500]你(1000,500)")
     check("有壳无 LyricContent -> 报错",
           "LyricContent" in raises(lyrics_text.unwrap_qrc, "<QrcInfos>\n</QrcInfos>"))
 
@@ -159,7 +177,7 @@ def test_errors() -> None:
           raises(lyrics_text.parse_voice_text,
                  "[语音] [1000,500]你(1000,500)\n[语音] [2000,500]好(2000,500)x"))
     check("空标注 -> 报错",
-          "空标注" in raises(lyrics_text.parse_voice_text, "[语音] [1000,500] (1000,500)"))
+          "空标注" in raises(lyrics_text.parse_voice_text, "[语音] [1000,500](1000,500)"))
     check("[语音] 行没有任何字 -> 报错",
           "没有任何字" in raises(lyrics_text.parse_voice_text, "[语音] [1000,500]"))
     check("空文本 -> 报错", "没有 [语音] 行" in raises(lyrics_text.parse_voice_text, ""))
@@ -169,6 +187,24 @@ def test_errors() -> None:
           "超出上限" in raises(lyrics_text.parse_voice_text, f"[语音] [{big + 1},1]你(1,1)"))
     check("字时间超上限 -> 报错",
           "超出上限" in raises(lyrics_text.parse_voice_text, f"[语音] [1,1]你({big + 1},1)"))
+
+    # 空白 token 是合法数据（预处理链路会保留；本工具导出的 QRC 里就是 ` (1400,100)`）
+    space_doc, _ = lyrics_text.import_qrc(
+        "[1000,1000]Hello(1000,400) (1400,100)world(1500,500)\n")
+    space_words = space_doc["lines"][0]["words"]
+    check("空白 token 不被判空标注",
+          [w["char"] for w in space_words] == ["Hello", " ", "world"], str(space_words))
+    check("空白 token 文本 = 原样拼接", space_doc["lines"][0]["text"] == "Hello world",
+          repr(space_doc["lines"][0]["text"]))
+    # 真正空串的 token 仍然报错
+    check("只有 () 才是空标注",
+          "空标注" in raises(lyrics_text.parse_voice_text, "[语音] [1000,500](1000,500)"))
+
+    # 报错行号用文件里的真实行号（带壳时正文不是从第 1 行开始）
+    shell_bad = SHELL_QRC.replace("[99040,3060]相(99040,40)连(100680,240)思(101120,980)",
+                                 "[99040,3060]相(99040,40)连(100680,240)思(101120,980)x")
+    bad_msg = raises(lyrics_text.import_qrc, shell_bad)
+    check("带壳 QRC 报错行号 = 文件行号", "第 10 行有非" in bad_msg, bad_msg)
 
     # 负字时长沿用 token 语法 `(-?\d+)`，按现有口径 clamp 成 end = start
     doc, _ = lyrics_text.import_qrc("[1000,50]你(1000,-50)\n")
@@ -198,6 +234,17 @@ def test_roundtrip() -> None:
     check("导出过滤单字 ？ 行", "？(" not in lyrics_doc.qrc_text(
         lyrics_doc.normalize(lyrics_text.import_qrc("[1000,500]？(1000,500)\n")[0])))
 
+    # 空白 token 也要能"导入 -> 导出 -> 再导入"（P1 回归：曾整份 400）
+    space_raw = "[1000,1000]Hello(1000,400) (1400,100)world(1500,500)\n"
+    space_out = lyrics_doc.qrc_text(lyrics_doc.normalize(
+        lyrics_text.import_qrc(space_raw, "x_qrc.txt")[0]))
+    check("空白 token 导出不变", _qrc_row(space_out) == _qrc_row(space_raw),
+          f"{_qrc_row(space_out)!r} != {_qrc_row(space_raw)!r}")
+    again_space, _ = lyrics_text.import_qrc(space_out, "x_qrc.txt")
+    check("空白 token 可再导入",
+          [w["char"] for w in again_space["lines"][0]["words"]] == ["Hello", " ", "world"],
+          str(again_space["lines"][0]["words"]))
+
     # 已确认的边界（Q5a）：上游行前缀宽于字跨度时，导出按首末字收紧行前缀，
     # 字级时间一律不动；win_* 仍保留原行窗口（显示与 L1 校验用）。
     wide, _ = lyrics_text.import_qrc("[1000,5000]甲(1000,100)\n")
@@ -223,6 +270,8 @@ def test_filename_rule() -> None:
           name("hmx_test_14880_qrc_14880_qrc") == "hmx_test_14880_qrc.txt",
           name("hmx_test_14880_qrc_14880_qrc"))
     check("裸 _qrc 也剥掉", name("lyrics_qrc") == "lyrics_14880_qrc.txt", name("lyrics_qrc"))
+    check("旧初稿 lyrics_qrc_15000 也剥掉",
+          name("lyrics_qrc_15000") == "lyrics_14880_qrc.txt", name("lyrics_qrc_15000"))
     check("对比文件规则不变",
           lyrics_doc.qrc_filename({"meta": {"ocr_filename": "ep01_ocr.txt"},
                                    "lines": [{"words": [{"char": "甲", "start_ms": 1,

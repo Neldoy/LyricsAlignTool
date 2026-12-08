@@ -46,7 +46,7 @@ data\                     素材（不进 git）
 ## 自检
 
 ```powershell
-workenv\python.exe scripts\run_tests.py               # 245/14/54/25/146/177
+workenv\python.exe scripts\run_tests.py               # 248/14/62/25/146/179
 workenv\python.exe scripts\run_tests.py --backend-only # 只跑 Python
 node scripts\frontend_smoke.mjs [--keep] [--verbose]   # 需 Node 22+ / Chrome / ffmpeg
 node --test scripts\frontend_unit_tests.mjs             # 纯函数单测

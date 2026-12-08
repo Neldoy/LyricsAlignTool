@@ -964,6 +964,28 @@ def test_qrc_import(tmp: str) -> None:
           os.path.isfile(os.path.join(tmp, "路径QRC", store.QRC_IN_NAME)))
     check("路径导入交付名 = 上游原名", body.get("qrc_name") == _QRC_NAME, str(body.get("qrc_name")))
 
+    # 空白 token（本工具导出的 QRC 里就是 ` (1400,100)` 形态）：不能整份 400
+    space_qrc = (
+        "<QrcInfos>\n"
+        '<QrcHeadInfo SaveTime="1" Version="100"/>\n'
+        '<LyricInfo LyricCount="1">\n'
+        '<Lyric_1 LyricType="1" LyricContent="[ti:x]\n'
+        "[1000,1000]Hello(1000,400) (1400,100)world(1500,500)\n"
+        '"/>\n'
+        "</LyricInfo>\n"
+        "</QrcInfos>"
+    )
+    resp = _upload(client, lyric=space_qrc, lyric_name="space_1000_qrc.txt", name="空白token样例")
+    body = resp.get_json() or {}
+    check("空白 token QRC 上传 200", resp.status_code == 200, f"{resp.status_code} {body}")
+    space_doc = client.get("/api/projects/空白token样例/lyrics").get_json() or {}
+    space_words = (space_doc.get("lines") or [{}])[0].get("words") or []
+    check("空白 token 落盘为单词字",
+          [w.get("char") for w in space_words] == ["Hello", " ", "world"], str(space_words))
+    space_out = client.get("/api/projects/空白token样例/lyrics/export").data.decode("utf-8")
+    check("空白 token 导出与输入逐字一致",
+          _qrc_rows(space_out) == _qrc_rows(space_qrc), str(_qrc_rows(space_out)))
+
     # 只有 [语音] 行的文本：门口不收（走 QRC 适配也筛不出数据行）
     resp = _upload(client, lyric="[语音] [1000,500]啊(1000,500)\n",
                    lyric_name="voice_only.txt", name="只有语音样例")

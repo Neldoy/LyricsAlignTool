@@ -68,7 +68,7 @@ data/<项目名>/
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/projects` | `{id,name,video,tracks,has_json,line_count,duration_ms}`，按目录 mtime 倒序；只含 `lyrics_ocr.txt` 的工程；探测失败不阻塞 |
+| GET | `/api/projects` | `{id,name,video,tracks,has_json,line_count,duration_ms}`，按目录 mtime 倒序；只含 `lyrics_ocr.txt` 或 `lyrics_qrc_in.txt` 的工程；探测失败不阻塞 |
 | POST | `/api/projects/upload` | multipart `video`/`ocr`/`name`；歌词按内容分流（见下）；解析失败不建目录；返回 `{id,preprocess\|qrc,qrc_name,first_ms}` |
 | POST | `/api/projects/import` | JSON `{video,lyric,name}` 按本机路径复制导入；扩展名限 `mp4/mkv/mov/webm/m4v/ts`；复制失败回滚目录 |
 | DELETE | `/api/projects/<id>` | 删整个项目目录；只允许 data 直接子目录；文件占用 → 500 |
@@ -85,10 +85,10 @@ QRC 口径：`[ti:未知]`、`[ar:]` 空、`[al:未知专辑]`、`[by:]` 空；`
 
 1. 含 `[字幕]` → `[字幕]`+`[语音]` 对比文件，走 `lyrics_preprocess.preprocess_text`（原行为，缺 `[语音]` 时全占位 + warning）；
 2. 含 `[语音]` 但没有 `[字幕]` → 400（只有 `[语音]` 行的文本不收）；
-3. 否则按 QRC 解析：有 `<QrcInfos>` 壳则抽 `LyricContent="…"`，按 `^\[开始ms,时长ms\]` 筛数据行并前置 `[语音] `，再由 `lyrics_text.parse_voice_text` 出 v2；**不跑预处理**，逐字时间与行窗口原样保留；
+3. 否则按 QRC 解析：有 `<QrcInfos>` 壳则抽 `LyricContent="…"`；空行、壳标签、壳尾 `"/>`、`[xx:…]` 头行忽略，其余非空行必须是 `^\[开始ms,时长ms\]` 数据行（否则 400 并给文件行号），命中行前置 `[语音] ` 后由 `lyrics_text.parse_voice_text` 出 v2；**不跑预处理**，逐字时间与行窗口原样保留；
 4. 都不像 → 400。
 
-QRC 输入的已知口径：交付名回剥到上游原名（`(_<数字>)?_qrc` 全部剥掉再拼 `_<首字ms>_qrc.txt`）；不追求字节幂等——头行固定 `[ti:未知]`、`SaveTime` 重算、行前缀按首末字重拼（上游行窗口更宽时会被收紧，字级时间不变）；编码只支持 UTF-8(-BOM)。
+QRC 输入的已知口径：交付名回剥到上游原名（尾部 `(_<数字>)?_qrc(_<数字>)?` 全部剥掉再拼 `_<首字ms>_qrc.txt`）；不追求字节幂等——头行固定 `[ti:未知]`、`SaveTime` 重算、行前缀按首末字重拼（上游行窗口更宽时会被收紧，字级时间不变）；单字 `？` 行沿用占位过滤（QRC 无法区分占位与真问号）；空白 token（` (1400,100)`）是合法数据，前后端同口径保留；编码只支持 UTF-8(-BOM)。
 
 **前端取数护栏**：`peaks`/`lyrics` 响应必须同时校验 project id 与 track 未变；默认人声轨失败自动退回第 0 轨。
 
@@ -186,4 +186,4 @@ main.wave-row  grid 220px + 1fr
 2. 拖边界/改字/添删字 → 保存 → 重开一致；导出 QRC 与 `lyrics_to_qrc` 字节口径一致。
 3. 键盘、撤销/重做、切区自动保存、只读锁定生效。
 4. QRC / 纯文本 / `[语音]`-only 三类输入的拒绝与接受口径见 §2；缺 `lyrics_ocr.txt` 与 `lyrics_qrc_in.txt` 的工程不进列表。
-5. `workenv\python.exe scripts\run_tests.py` 全绿（当前 245/14/54/25/146/177）。
+5. `workenv\python.exe scripts\run_tests.py` 全绿（当前 248/14/62/25/146/179）。

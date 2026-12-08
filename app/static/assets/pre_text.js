@@ -85,9 +85,14 @@ export function parsePreWords(body, blockNo) {
   var m;
   PRE_WORD_RE.lastIndex = 0;
   while ((m = PRE_WORD_RE.exec(body))) {
+    /* 与后端 lyrics_text 同口径：正文两侧空白只是排版（trim 掉），但"整段都是空白"
+     * 是合法的空白 token（预处理会保留），只有 char 组真的是空串才是笔误。 */
     var ch = m[1].trim();
     if (!ch) {
-      throw new Error('第 ' + blockNo + ' 块[语音]行有空标注：' + m[0].slice(0, 20));
+      if (m[1] === '') {
+        throw new Error('第 ' + blockNo + ' 块[语音]行有空标注：' + m[0].slice(0, 20));
+      }
+      ch = m[1];
     }
     var ws = parseInt(m[2], 10);
     var dur = parseInt(m[3], 10);

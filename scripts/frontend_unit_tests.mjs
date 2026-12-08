@@ -299,6 +299,28 @@ describe('parsePreWords', () => {
     ]);
   });
 
+  test('空白 token 合法（与后端 lyrics_text 同口径）', () => {
+    assert.deepEqual(parsePreWords('Hello(1000,400) (1400,100)world(1500,500)', 1), [
+      { char: 'Hello', start_ms: 1000, end_ms: 1400 },
+      { char: ' ', start_ms: 1400, end_ms: 1500 },
+      { char: 'world', start_ms: 1500, end_ms: 2000 }
+    ]);
+  });
+
+  test('preBlockText 的空白 token 能解析回来（导出的 (1400,100) 形态）', () => {
+    const line = {
+      start_ms: 1000, end_ms: 2000, text: 'Hello world', ocr_text: '',
+      win_start_ms: 1000, win_end_ms: 2000,
+      words: [
+        { char: 'Hello', start_ms: 1000, end_ms: 1400 },
+        { char: ' ', start_ms: 1400, end_ms: 1500 },
+        { char: 'world', start_ms: 1500, end_ms: 2000 }
+      ]
+    };
+    const body = preBlockText(line).replace(/^\[语音\] \[\d+,\d+\]/, '');
+    assert.deepEqual(parsePreWords(body, 1), line.words);
+  });
+
   test('空标注 / 超大数字（Infinity / 超 2^31ms）抛错', () => {
     assert.throws(() => parsePreWords('(0,50)', 1), /空标注/);
     assert.throws(() => parsePreWords('甲(0,' + '9'.repeat(400) + ')', 1), /时间超出范围/);

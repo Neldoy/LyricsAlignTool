@@ -280,8 +280,9 @@ def _qrc_base(ocr_filename, source="") -> str:
         idx = stem.rfind("_ocr")
         stem = stem[:idx] + stem[idx + 4:]
     if source == "qrc":
+        # 尾部可能是 `_qrc` / `_15000_qrc` / `_qrc_15000`（旧初稿命名），反复剥到一个不剩
         while True:
-            m = re.search(r"(_\d+)?_qrc$", stem)
+            m = re.search(r"(_\d+)?_qrc(_\d+)?$", stem)
             if m is None:
                 break
             stem = stem[:m.start()]

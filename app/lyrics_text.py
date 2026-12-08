@@ -28,8 +28,11 @@ from lyrics_preprocess import _TOKEN_RE, _VOICE_RE  # noqa: PLC2701 语法唯一
 _QRC_SHELL_RE = re.compile(r"LyricContent\s*=\s*\"(.*?)\"\s*/>", re.S)
 # 数据行：`[开始ms,时长ms]字(开始ms,时长ms)…`
 _DATA_ROW_RE = re.compile(r"^\[(\d+),(\d+)\](.*)$")
-# 形似逐字标注的片段：用来识别"丢了 [s,d] 前缀"的数据行，避免静默丢内容
-_TIMED_PAIR_RE = re.compile(r"\(\s*\d+\s*,\s*-?\d+\s*\)")
+# 允许被忽略的行：壳标签（`<Lyric_1 …>`）、壳尾（`"/>`）、头行（`[ti:…]` / `[offset:…]`）。
+# 其余非空行一律报错：丢掉没带 [s,d] 前缀的歌词行等于静默丢内容。
+_SHELL_TAG_RE = re.compile(r"^<")
+_SHELL_TAIL_RE = re.compile(r'^"\s*/?>$')
+_HEAD_LINE_RE = re.compile(r"^\[[A-Za-z][A-Za-z0-9_]*:.*\]$")
 
 
 def _lines(text: str) -> list:
@@ -40,36 +43,56 @@ def _clamp_end(start: int, dur: int) -> int:
     return start + dur if dur >= 0 else start
 
 
-def unwrap_qrc(text: str) -> str:
-    """剥 `<QrcInfos>` 壳，只留 `LyricContent` 属性值；没有壳时原样返回。"""
+def _split_shell(text: str) -> tuple:
+    """-> `(正文, 正文首行在文件里的行号)`；没有壳时正文就是全文、行号从 1 开始。
+
+    行号用于报错：带壳 QRC 的 `LyricContent` 可能从文件第 4 行开始，直接数正文行
+    会让用户按错误行号去改壳标签。
+    """
     if "<QrcInfos" not in text:
-        return text
+        return text, 1
     m = _QRC_SHELL_RE.search(text)
     if m is None:
         raise ValueError("QRC 文件里找不到 LyricContent 内容")
-    return m.group(1)
+    return m.group(1), text.count("\n", 0, m.start(1)) + 1
 
 
-def qrc_to_voice_text(text: str) -> str:
-    """QRC（带壳或不带壳的裸数据行）-> 只含 `[语音]` 行的工具文本。
+def unwrap_qrc(text: str) -> str:
+    """剥 `<QrcInfos>` 壳，只留 `LyricContent` 属性值；没有壳时原样返回。"""
+    return _split_shell(text)[0]
 
-    头行、壳标签、空行直接忽略；被忽略但形似逐字标注的行说明数据行丢了
-    `[开始ms,时长ms]` 前缀，直接报错（复核场景不许静默丢歌词）。
+
+def qrc_to_voice_lines(text: str) -> tuple:
+    """-> `(只含 [语音] 行的工具文本, 每行对应的文件行号)`。
+
+    空行、壳标签、`[xx:…]` 头行忽略；其余非空行必须是 `[开始ms,时长ms]` 数据行，
+    否则报错（带真实文件行号）——复核场景不许静默丢歌词。
     """
-    rows = []
-    for no, raw in enumerate(_lines(unwrap_qrc(text)), 1):
+    rows: list = []
+    source_lines: list = []
+    body, first = _split_shell(text)
+    for idx, raw in enumerate(_lines(body)):
         s = raw.strip()
         if not s:
             continue
         if _DATA_ROW_RE.match(s):
             rows.append("[语音] " + s)
-        elif _TIMED_PAIR_RE.search(s):
+            source_lines.append(first + idx)
+        elif _SHELL_TAG_RE.match(s) or _SHELL_TAIL_RE.match(s) or _HEAD_LINE_RE.match(s):
+            continue
+        else:
             raise ValueError(
-                f"第 {no} 行像歌词数据行，但开头不是 [开始ms,时长ms]：{s[:40]}"
+                f"第 {first + idx} 行不是 QRC 数据行"
+                f"（既不是头行，也不是 [开始ms,时长ms] 开头）：{s[:40]}"
             )
     if not rows:
         raise ValueError("没有可识别的 QRC 数据行")
-    return "\n".join(rows)
+    return "\n".join(rows), source_lines
+
+
+def qrc_to_voice_text(text: str) -> str:
+    """`(只含 [语音] 行的工具文本)`；行号映射见 `qrc_to_voice_lines`。"""
+    return qrc_to_voice_lines(text)[0]
 
 
 def split_evenly(chars: list, start: int, end: int) -> list:
@@ -88,8 +111,10 @@ def split_evenly(chars: list, start: int, end: int) -> list:
     ]
 
 
-def parse_voice_text(text: str) -> tuple:
+def parse_voice_text(text: str, source_lines=None) -> tuple:
     """工具文本 -> `(v2 lines, 字数)`；行序 = 文件顺序。
+
+    `source_lines` 可选：每行的真实文件行号（QRC 适配层传入），只用于报错定位。
 
     - `win_start_ms/win_end_ms` 取 `[语音]` 括号（导出不读，只服务显示与 L1 校验）；
     - 没有逐字标注的行在窗口内均分（不放字块的话前端加载会整行丢弃）；
@@ -97,10 +122,14 @@ def parse_voice_text(text: str) -> tuple:
     """
     lines = []
     words_total = 0
+    row_index = -1
     for no, raw in enumerate(_lines(text), 1):
         s = raw.strip()
         if not s:
             continue
+        row_index += 1
+        if source_lines is not None and row_index < len(source_lines):
+            no = source_lines[row_index]
         m = _VOICE_RE.match(s)
         if m is None:
             raise ValueError(f"第 {no} 行不是 [语音] 行：{s[:40]}")
@@ -112,12 +141,17 @@ def parse_voice_text(text: str) -> tuple:
             raise ValueError(f"第 {no} 行时间超出上限（{common.MAX_MS}ms）：{s[:40]}")
 
         words = []
-        for ch, ws, wd in _TOKEN_RE.findall(body):
-            ch = ch.strip()
+        for raw_ch, ws, wd in _TOKEN_RE.findall(body):
+            # 与前端 parsePreWords 同口径：正文两侧空白只是排版（trim 掉），
+            # 但"整段都是空白"是合法的空白 token（预处理链路会原样保留），
+            # 只有 char 组真的是空串才是笔误。
+            ch = raw_ch.strip()
+            if not ch:
+                if raw_ch == "":
+                    raise ValueError(f"第 {no} 行有空标注：({ws},{wd})")
+                ch = raw_ch
             ws = int(ws)
             wd = int(wd)
-            if not ch:
-                raise ValueError(f"第 {no} 行有空标注：({ws},{wd})")
             we = _clamp_end(ws, wd)
             if ws > common.MAX_MS or we > common.MAX_MS:
                 raise ValueError(
@@ -178,7 +212,8 @@ def parse_voice_text(text: str) -> tuple:
 
 def import_qrc(text: str, filename: str = "") -> tuple:
     """QRC / 裸数据行文本 -> `(v2 文档, 统计)`。meta.source 标记为 `qrc`。"""
-    lines, words = parse_voice_text(qrc_to_voice_text(text))
+    voice, source_lines = qrc_to_voice_lines(text)
+    lines, words = parse_voice_text(voice, source_lines)
     doc = {
         "version": 2,
         "meta": {
