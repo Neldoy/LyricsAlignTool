@@ -161,7 +161,7 @@ run.bat                                                          # 浏览器自�
 ## 9. 验证与发布
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 6 步：248/14/62/25/155/179
+workenv\python.exe scripts\run_tests.py        # 6 步：248/14/62/25/162/179
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs

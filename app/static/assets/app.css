@@ -43,6 +43,14 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 极矮窗口兜底（12-05 复核 P2）：上下文两行的 min-height 加起来（180+280）
+ * 超过可视区时，overflow:hidden 会把播放条裁在视口外且滚不出来（播放/倍速全点不到）。
+ * 只在"已经放不下"的高度开屏滚动（正常尺寸下永不触发）；
+ * body 本身是 flex 容器，撑高的是 .app-main 里的溢出内容。 */
+@media (max-height: 560px) {
+  body { overflow-y: auto; }
+}
+
 button, input, select, textarea {
   font-family: var(--font);
   font-size: 12.5px;

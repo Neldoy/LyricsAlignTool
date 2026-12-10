@@ -42,6 +42,9 @@ function applyRatio(r) {
   if (!el.appMain) return;
   el.appMain.style.setProperty('--stage-flex', String(r));
   el.appMain.style.setProperty('--wave-flex', String(1 - r));
+  /* 无障碍：分隔条靠方向键改变状态，要让读屏器能把新比例读出来 */
+  var sp = el.splitter;
+  if (sp) sp.setAttribute('aria-valuenow', String(Math.round(r * 100)));
 }
 
 function currentRatio() {
@@ -57,14 +60,16 @@ function setRatio(r, persist) {
 
 /* 指针位置换算比例：分母取"两行合计高度"（不含顶栏/内边距/分隔条），
  * 这样指针始终咬住分隔条，不会越拖越偏。
- * 两行的最小高度在这里换算成比例上下限，所以拖到底也压不坏布局。 */
+ * 两行的最小高度在这里换算成比例上下限，所以拖到底也压不坏布局。
+ * 放不下时返回 null（而不是 0.5）：调用方跳过本次应用，
+ * 否则矮窗口下随便一拖就会把用户存在 localStorage 的比例默默重置成 5:5。 */
 function ratioFromY(clientY) {
   var st = el.stage.getBoundingClientRect();
   var total = st.height + el.waveRow.getBoundingClientRect().height;
-  if (total <= 0) return DEFAULT_RATIO;
+  if (total <= 0) return null;
   var lo = Math.max(MIN_RATIO, MIN_STAGE / total);
   var hi = Math.min(MAX_RATIO, 1 - MIN_WAVE / total);
-  if (lo >= hi) return DEFAULT_RATIO; /* 窗口矮到两行最小高都放不下：保持 5:5 */
+  if (lo >= hi) return null; /* 窗口矮到两行最小高都放不下：保留当前比例不动 */
   return clamp((clientY - st.top) / total, lo, hi);
 }
 
@@ -75,11 +80,20 @@ export function bindSplitter() {
   setRatio(readRatio(), false);
 
   var dragging = false;
+  var moved = false; /* 拖动期间是否真的应用过比例（矮到放不下时一次都不会应用） */
 
   sp.addEventListener('pointerdown', function (e) {
     if (e.button !== 0) return;
     e.preventDefault();
+    /* preventDefault 会抑制默认聚焦，但 tooltip 承诺了"聚焦后 ↑↓ 微调"，
+     * 所以鼠标按下时手动聚焦（preventScroll 避免抢走页面滚动） */
+    try {
+      sp.focus({ preventScroll: true });
+    } catch (err) {
+      /* ignore */
+    }
     dragging = true;
+    moved = false;
     document.body.classList.add('split-dragging');
     try {
       sp.setPointerCapture(e.pointerId);
@@ -91,7 +105,11 @@ export function bindSplitter() {
   sp.addEventListener('pointermove', function (e) {
     if (!dragging) return;
     e.preventDefault();
-    applyRatio(ratioFromY(e.clientY));
+    var next = ratioFromY(e.clientY);
+    if (next !== null) {
+      applyRatio(next); /* null = 两行最小高都放不下，本次忽略 */
+      moved = true;
+    }
   });
 
   var endDrag = function (e) {
@@ -103,7 +121,10 @@ export function bindSplitter() {
     } catch (err) {
       /* ignore */
     }
-    saveRatio(currentRatio());
+    /* 只在真的动过比例时存盘：否则矮到放不下时一次空洞的拖动
+     * 会把用户之前存的比例默默写成当前值（0.85 → 0.5）。 */
+    if (moved) saveRatio(currentRatio());
+    moved = false;
   };
   sp.addEventListener('pointerup', endDrag);
   sp.addEventListener('pointercancel', endDrag);
@@ -124,6 +145,9 @@ export function bindSplitter() {
     else if (e.key === 'Home') next = DEFAULT_RATIO;
     else return;
     e.preventDefault();
+    /* 必须拦断冒泡：keyboard.js 在 document 上监听 ↑↓ 做“上一行/下一行 + seek”，
+     * 且不检查 defaultPrevented；不拦就会出现“拖比例的同时把当前行和播放头也改了”。 */
+    e.stopPropagation();
     setRatio(next, true);
   });
 }

@@ -8,7 +8,7 @@
 //   起一个空数据目录的临时后端和无头 Chrome，通过 CDP 走完整流程：
 //   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 复制块被拦/修对/重载
 //   -> 「字幕→语音」胶囊（显示/写入/Ctrl+Z/窄屏/空行自愈） -> 快捷键 -> 切轨
-//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停 -> 上下比例分隔条，共 155 项断言。
+//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停 -> 上下比例分隔条，共 162 项断言。
 //
 // 选项:
 //   --repo <path>   仓库根目录（默认：本脚本所在目录的上一级）
@@ -1605,6 +1605,59 @@ async function main() {
     const layout2 = await layoutNow();
     check('双击分隔条恢复上下各一半', Math.abs(layout2.stage - layout2.waveRow) <= 1, JSON.stringify(layout2));
     check('双击后默认比例已写回', Math.abs(Number(layout2.saved) - 0.5) < 1e-6, JSON.stringify(layout2));
+
+    // 鼠标点一下就该聚焦（否则 tooltip 里的“聚焦后 ↑↓ 微调”鼠标用户用不到）
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: spBox.x, y: spBox.y, button: 'left', clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: spBox.x, y: spBox.y, button: 'left', clickCount: 1 });
+    await sleep(150);
+    check('点击分隔条后获得焦点', await evaluate(`document.activeElement && document.activeElement.id === 'splitter'`));
+
+    /* 键盘路径：↑↓ 只改比例，不能被 keyboard.js 抢去切行/seek
+     * （keyboard.js 在 document 上监听 ↑↓ 且不查 defaultPrevented，splitter 必须 stopPropagation） */
+    const kbBefore = await evaluate(`(() => { const s = __preEditorState(); return { line: s.curLine, playhead: s.playhead, flex: Number(getComputedStyle(document.querySelector('.app-main')).getPropertyValue('--stage-flex')) }; })()`);
+    await evaluate(`(() => { document.querySelector('#splitter').focus(); document.querySelector('#splitter').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true, cancelable: true })); })()`);
+    await sleep(250);
+    const kbAfter = await evaluate(`(() => { const s = __preEditorState(); return { line: s.curLine, playhead: s.playhead, flex: Number(getComputedStyle(document.querySelector('.app-main')).getPropertyValue('--stage-flex')), saved: Number(localStorage.getItem('lyricsAlign.splitRatio')) }; })()`);
+    check('分隔条上按 ↓ 改比例', kbAfter.flex > kbBefore.flex + 0.01, JSON.stringify({ before: kbBefore, after: kbAfter }));
+    check('分隔条上按 ↓ 不顺带切行/seek', kbAfter.line === kbBefore.line && kbAfter.playhead === kbBefore.playhead && Math.abs(kbAfter.saved - kbAfter.flex) < 1e-6, JSON.stringify({ before: kbBefore, after: kbAfter }));
+
+    /* 极矮窗口：两行 min-height（180+280）加起来放不下时
+     * (a) 拖动不能把已存的比例默默重置成 0.5；(b) 播放条要能滚动到达，不能被裁在视口外。 */
+    await evaluate(`localStorage.setItem('lyricsAlign.splitRatio', '0.85')`);
+    await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 520, deviceScaleFactor: 1, mobile: false });
+    await sleep(400);
+    const tiny0 = await layoutNow();
+    const tinyBox = await evaluate(`(() => {
+      const r = document.querySelector('#splitter').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tinyBox.x, y: tinyBox.y, button: 'none', clickCount: 0 });
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: tinyBox.x, y: tinyBox.y, button: 'left', clickCount: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: tinyBox.x, y: tinyBox.y - 60, button: 'left', buttons: 1 });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: tinyBox.x, y: tinyBox.y - 60, button: 'left', clickCount: 1 });
+    await sleep(250);
+    check('极矮窗口下波形行不破 min-height', tiny0.waveRow >= 280, JSON.stringify(tiny0));
+    check('矮到放不下时拖动不覆盖已存比例', Math.abs(Number(tiny0.saved) - 0.85) < 1e-6, JSON.stringify(tiny0));
+    const reach = await evaluate(`(() => {
+      const btn = document.getElementById('btnPlay');
+      btn.scrollIntoView({ block: 'end' });
+      const r = btn.getBoundingClientRect();
+      const out = { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight, overflowY: getComputedStyle(document.body).overflowY };
+      window.scrollTo(0, 0);
+      return out;
+    })()`);
+    check('极矮窗口下播放按钮可滚动到达', reach.top >= 0 && reach.bottom <= reach.vh, JSON.stringify(reach));
+
+    await send('Emulation.clearDeviceMetricsOverride');
+    await sleep(300);
+    /* ↑↓ 调过的 0.52 还在内存里（localStorage 是下次启动才读），所以先双击回默认再量 */
+    await evaluate(`(() => {
+      document.querySelector('#splitter').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      localStorage.setItem('lyricsAlign.splitRatio', '0.5');
+    })()`);
+    await sleep(250);
+    const restored = await layoutNow();
+    check('清掉视口覆盖后回到上下各一半', Math.abs(restored.stage - restored.waveRow) <= 1, JSON.stringify(restored));
 
     // ---------- 错误 ----------
     check('无页面脚本错误', pageErrors.length === 0, pageErrors.join(' | ').slice(0, 600));

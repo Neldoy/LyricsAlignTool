@@ -177,7 +177,8 @@ main.wave-row  grid 220px + 1fr
 - 波形行 `220px + 1fr` 两列；右列四块由 `--wave-scroll-h/--word-h/--player-h` 定高，波形区（`.wave-wrap`）是弹性块（多出的高度全归它，字块条/播放条不跟着变高）；歌词行 stretch 等高，底边与播放条齐平。
 - 上下两段高度（12-05 改）：不再写死 px，也不再按 vh 算。两行都是 `flex-basis: 0`，按 `.app-main` 上的 `--stage-flex` / `--wave-flex` 份数分剩余空间（默认 1:1）。
   - 分隔条 `#splitter`（`splitter.js`）：占住原来 8px 段间距，拖动只改这两个变量，所以窗口再缩放比例也保持；双击回 5:5；比例存 `localStorage` 键 `lyricsAlign.splitRatio`（全局，不按工程）。
-  - 最小高度：舞台行 180px（`.stage`）、波形行 280px（`splitter.js` 的 `MIN_WAVE` + `.wave-row` min-height），拖动与极矮窗口都被它兜住。
+  - 最小高度：舞台行 180px（`.stage`）、波形行 280px（`.wave-row` min-height + `splitter.js` 的 `MIN_WAVE`，两处必须同步）。
+  - 缺点与兜底（12-05 复核）：① 两行最小高相加 460 + 顶栏/内边距/分隔条 72 = 532，视口矮于 532 时内容溢出 —— `@media (max-height: 560px)` 把 `body` 改成 `overflow-y: auto`，否则播放条会被裁在视口外且滚不出来；② 份额与最小高冲突时（如存 0.85 + 矮窗口）min-height 优先，实际比例会被架空，拖动也不再生效（但**不会**把存的比例覆盖）；③ 分隔条上的 ↑↓ 必须 `stopPropagation`，否则会顺带触发 `keyboard.js` 的切行/seek。
   - 两块 canvas 由 `ResizeObserver` + `fitCanvas` 按容器实测尺寸重画，所以拖分隔条/改 CSS 高度后 JS 无需感知。
   - 历史：`--wave-h: 280px` 死值时代，1080p@125%~150% 的笔记本上下半区占到窗口 60%~72%，把舞台行挤到两百来像素；`clamp(...,30vh,...)` 的过渡方案已废。
 - 视频 `object-fit: contain`，不再折叠。
