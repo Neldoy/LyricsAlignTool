@@ -49,6 +49,7 @@ import {
   syncLineWindow
 } from '../app/static/assets/model.js';
 import { editWordAt, opInsertWord, opInsertWordAfter } from '../app/static/assets/editing.js';
+import { hitWordBoundary } from '../app/static/assets/canvas.js';
 import { commitText, runPrecheck } from '../app/static/assets/editor.js';
 import { S, el } from '../app/static/assets/state.js';
 
@@ -2145,6 +2146,246 @@ describe('editWordAt：左闭右开贴合', () => {
       assert.equal(S.lines[0].words[1].start_ms, 1400); /* 前字 end，相接合法 */
       assert.equal(S.lines[0].words[1].end_ms, 1500);   /* 旧 start 变新 end */
     });
+  });
+});
+
+// ---------------------------------------------------------------- 联动拖动（D18）
+
+/* 联动口径（DESIGN §4.1 / D18）："推得动邻居才联动，退让只动自己"。
+ * 可移动范围以被推邻居缩到只剩 1ms 为界，中间毫秒值原样生效（不是吸附到 1ms）。 */
+describe('editWordAt：联动拖动（推不拉）', () => {
+  function withLine(words, curWord, fn) {
+    const saved = {
+      lines: S.lines, curLine: S.curLine, curWord: S.curWord, duration: S.durationMs,
+      baseline: S.preBaseline, undo: S.undo, redo: S.redo, rev: S.rev, dirty: S.dirty
+    };
+    const raf = globalThis.requestAnimationFrame;
+    try {
+      S.durationMs = 0;
+      S.preBaseline = null;
+      S.undo = [];
+      S.redo = [];
+      globalThis.requestAnimationFrame = function () { return 0; };
+      S.lines = [{
+        start_ms: words[0].start_ms,
+        end_ms: words[words.length - 1].end_ms,
+        text: words.map((w) => w.char).join(''),
+        words,
+        win_start_ms: words[0].start_ms,
+        win_end_ms: words[words.length - 1].end_ms
+      }];
+      S.curLine = 0;
+      S.curWord = curWord;
+      return fn();
+    } finally {
+      S.lines = saved.lines;
+      S.curLine = saved.curLine;
+      S.curWord = saved.curWord;
+      S.durationMs = saved.duration;
+      S.preBaseline = saved.baseline;
+      S.undo = saved.undo;
+      S.redo = saved.redo;
+      S.rev = saved.rev;
+      S.dirty = saved.dirty;
+      if (raf === undefined) delete globalThis.requestAnimationFrame;
+      else globalThis.requestAnimationFrame = raf;
+    }
+  }
+
+  const touching = () => [
+    { char: '甲', start_ms: 1000, end_ms: 1400 },
+    { char: '乙', start_ms: 1400, end_ms: 2000 }
+  ];
+
+  test('拖 start 向左：前字 end 跟着走', () => {
+    withLine(touching(), 1, () => {
+      editWordAt(1, 'start', 1100, { link: true });
+      assert.equal(S.lines[0].words[0].end_ms, 1100);
+      assert.equal(S.lines[0].words[1].start_ms, 1100);
+    });
+  });
+
+  test('拖 end 向右：后字 start 跟着走', () => {
+    withLine(touching(), 0, () => {
+      editWordAt(0, 'end', 1600, { link: true });
+      assert.equal(S.lines[0].words[0].end_ms, 1600);
+      assert.equal(S.lines[0].words[1].start_ms, 1600);
+    });
+  });
+
+  test('拖 start 向右：不联动，只造缺口', () => {
+    withLine(touching(), 1, () => {
+      editWordAt(1, 'start', 1600, { link: true });
+      assert.equal(S.lines[0].words[0].end_ms, 1400);   /* 前字不动 */
+      assert.equal(S.lines[0].words[1].start_ms, 1600);
+    });
+  });
+
+  test('拖 end 向左：不联动，只造缺口', () => {
+    withLine(touching(), 0, () => {
+      editWordAt(0, 'end', 1200, { link: true });
+      assert.equal(S.lines[0].words[0].end_ms, 1200);
+      assert.equal(S.lines[0].words[1].start_ms, 1400);  /* 后字不动 */
+    });
+  });
+
+  test('start 侧地板：邻居缩到 1ms 就停，中间值不吸附', () => {
+    withLine(touching(), 1, () => {
+      editWordAt(1, 'start', 1100, { link: true });
+      assert.equal(S.lines[0].words[0].end_ms, 1100);   /* 拖到哪就是哪 */
+      editWordAt(1, 'start', 0, { link: true });        /* 推过头 */
+      assert.equal(S.lines[0].words[0].end_ms, 1001);   /* 甲正好剩 1ms */
+      assert.equal(S.lines[0].words[1].start_ms, 1001);
+    });
+  });
+
+  test('end 侧地板：后字缩到 1ms 就停', () => {
+    withLine([
+      { char: '甲', start_ms: 1000, end_ms: 1400 },
+      { char: '乙', start_ms: 1400, end_ms: 1500 }
+    ], 0, () => {
+      editWordAt(0, 'end', 3000, { link: true });
+      assert.equal(S.lines[0].words[0].end_ms, 1499);   /* 乙正好剩 1ms */
+      assert.equal(S.lines[0].words[1].start_ms, 1499);
+    });
+  });
+
+  test('缺口贴住后继续推：先只动自己，再联动', () => {
+    const gapped = () => [
+      { char: '甲', start_ms: 1000, end_ms: 1300 },
+      { char: '乙', start_ms: 1400, end_ms: 2000 }
+    ];
+    withLine(gapped(), 1, () => {
+      editWordAt(1, 'start', 1300, { link: true });   /* 刚好贴住前字 end */
+      assert.equal(S.lines[0].words[0].end_ms, 1300);
+      assert.equal(S.lines[0].words[1].start_ms, 1300);
+      editWordAt(1, 'start', 1200, { link: true });   /* 继续往左 = 推前字 */
+      assert.equal(S.lines[0].words[0].end_ms, 1200);
+      assert.equal(S.lines[0].words[1].start_ms, 1200);
+    });
+  });
+
+  test('不传 link（键盘 / I/O）：行为与今天一致，只夹取不联动', () => {
+    withLine(touching(), 1, () => {
+      editWordAt(1, 'start', 1100);
+      assert.equal(S.lines[0].words[0].end_ms, 1400);   /* 前字不动 */
+      assert.equal(S.lines[0].words[1].start_ms, 1400); /* 被前字 end 夹住 */
+    });
+  });
+
+  test('零时长邻居：联动顺手把它补到 1ms', () => {
+    withLine([
+      { char: '甲', start_ms: 1000, end_ms: 1000 },
+      { char: '乙', start_ms: 1000, end_ms: 2000 }
+    ], 1, () => {
+      editWordAt(1, 'start', 900, { link: true });
+      assert.equal(S.lines[0].words[0].end_ms, 1001);   /* 甲补到 1ms */
+      assert.equal(S.lines[0].words[1].start_ms, 1001);
+    });
+  });
+
+  test('重叠坏数据不联动：向右拖 start 不会把前字往回拉', () => {
+    withLine([
+      { char: '甲', start_ms: 1000, end_ms: 1500 },
+      { char: '乙', start_ms: 1200, end_ms: 2000 }
+    ], 1, () => {
+      editWordAt(1, 'start', 1300, { link: true });
+      assert.equal(S.lines[0].words[0].end_ms, 1500);   /* 甲一动不动 */
+      assert.equal(S.lines[0].words[1].start_ms, 1500); /* 走旧单侧夹取 */
+      /* 数据已被夹成共线，再往左拖就该联动——证明是「共线前提」挡的，不是 link 没接线 */
+      editWordAt(1, 'start', 1400, { link: true });
+      assert.equal(S.lines[0].words[0].end_ms, 1400);
+      assert.equal(S.lines[0].words[1].start_ms, 1400);
+    });
+  });
+
+  test('重叠坏数据不联动：向左拖 end 不会把后字往前推', () => {
+    withLine([
+      { char: '甲', start_ms: 1000, end_ms: 2000 },
+      { char: '乙', start_ms: 1500, end_ms: 3000 }
+    ], 0, () => {
+      editWordAt(0, 'end', 1600, { link: true });
+      assert.equal(S.lines[0].words[1].start_ms, 1500);  /* 乙一动不动 */
+      assert.equal(S.lines[0].words[0].end_ms, 1500);   /* 走旧单侧夹取 */
+      /* 已夹成共线：再往右拖就必须联动 */
+      editWordAt(0, 'end', 1700, { link: true });
+      assert.equal(S.lines[0].words[0].end_ms, 1700);
+      assert.equal(S.lines[0].words[1].start_ms, 1700);
+    });
+  });
+
+  test('生产组合：noUndo + link（视图已压栈）不再自己压栈', () => {
+    withLine(touching(), 1, () => {
+      editWordAt(1, 'start', 1100, { link: true, noUndo: true });
+      assert.equal(S.undo.length, 0);
+      assert.equal(S.lines[0].words[0].end_ms, 1100);
+      assert.equal(S.lines[0].words[1].start_ms, 1100);
+    });
+  });
+
+  test('联动一次移动只压一步撤销，快照是编辑前', () => {
+    withLine(touching(), 1, () => {
+      editWordAt(1, 'start', 1100, { link: true });
+      assert.equal(S.undo.length, 1);
+      assert.equal(S.undo[0].lines[0].words[0].end_ms, 1400);
+      assert.equal(S.undo[0].lines[0].words[1].start_ms, 1400);
+    });
+  });
+});
+
+describe('hitWordBoundary：紧贴邻居（联动预告）', () => {
+  const t2x = (ms) => ms * 0.1;
+
+  test('命中 start 时带出前字 end', () => {
+    const lines = [{
+      start_ms: 1000, end_ms: 2000, text: '甲乙',
+      words: [
+        { char: '甲', start_ms: 1000, end_ms: 1400 },
+        { char: '乙', start_ms: 1400, end_ms: 2000 }
+      ]
+    }];
+    const hit = hitWordBoundary(140, t2x, lines, 0, 1);
+    assert.equal(hit.kind, 'start');
+    assert.deepEqual(hit.link, { word: 0, kind: 'end' });
+  });
+
+  test('命中 end 时带出后字 start', () => {
+    const lines = [{
+      start_ms: 1000, end_ms: 2000, text: '甲乙',
+      words: [
+        { char: '甲', start_ms: 1000, end_ms: 1400 },
+        { char: '乙', start_ms: 1400, end_ms: 2000 }
+      ]
+    }];
+    const hit = hitWordBoundary(140, t2x, lines, 0, 0);
+    assert.equal(hit.kind, 'end');
+    assert.deepEqual(hit.link, { word: 1, kind: 'start' });
+  });
+
+  test('有缺口时不预告', () => {
+    const lines = [{
+      start_ms: 1000, end_ms: 2000, text: '甲乙',
+      words: [
+        { char: '甲', start_ms: 1000, end_ms: 1300 },
+        { char: '乙', start_ms: 1400, end_ms: 2000 }
+      ]
+    }];
+    const hit = hitWordBoundary(140, t2x, lines, 0, 1);
+    assert.equal(hit.kind, 'start');
+    assert.equal(hit.link, null);
+  });
+
+  test('重叠坏数据不预告（共线判据与编辑层同一把尺子）', () => {
+    const lines = [{
+      start_ms: 1000, end_ms: 2000, text: '甲乙',
+      words: [
+        { char: '甲', start_ms: 1000, end_ms: 1500 },
+        { char: '乙', start_ms: 1200, end_ms: 2000 }
+      ]
+    }];
+    const hit = hitWordBoundary(120, t2x, lines, 0, 1);
+    assert.equal(hit.kind, 'start');
+    assert.equal(hit.link, null);
   });
 });
 

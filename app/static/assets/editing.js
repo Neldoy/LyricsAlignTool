@@ -57,7 +57,17 @@ export function redo() {
  * 区间为左闭右开 [start, end)：start 不得早于前字 end，end 不得晚于后字 start，
  * 相邻字首尾相接（prev.end == cur.start）合法；
  * 交换：start 滑过自己的 end（或 end 滑过 start）时两根光标互换身份，永远保持 start ≤ end。
- * 返回编辑后被拖光标的新身份（'start'/'end'），拖拽手势据此在跨越后继续控制同一根光标。 */
+ * 返回编辑后被拖光标的新身份（'start'/'end'），拖拽手势据此在跨越后继续控制同一根光标。
+ *
+ * opts.link（DESIGN §4.1 联动拖动 / D18）：只有鼠标拖动边界才传，键盘 / I/O 不传。
+ * 规则是"推得动邻居才联动，退让只动自己"：
+ *   拖 start 向左且 v < prev.end  → prev.end = cur.start = v（前字被推着走）
+ *   拖 start 向右                 → 单侧（造出缺口）
+ *   拖 end   向右且 v > next.start → next.start = cur.end = v（后字被推着走）
+ *   拖 end   向左                 → 单侧（造出缺口）
+ * 可移动范围以"被推邻居缩到只剩 1ms"为界（prev.start+1 / next.end-1）：中间毫秒值原样生效，
+ * 只有推过头才被截住——不是吸附到 1ms。联动方向因此永远到不了"交换"，交换只留在单侧方向。
+ */
 export function editWordAt(idx, kind, ms, opts) {
   if (waveLocked(true)) return kind;
   /* opts.line：字块条上点到别的行时由调用方指定目标行，缺省仍是当前行 */
@@ -71,6 +81,37 @@ export function editWordAt(idx, kind, ms, opts) {
   var w = l.words[idx];
   var prev = idx > 0 ? l.words[idx - 1] : null;
   var next = idx < l.words.length - 1 ? l.words[idx + 1] : null;
+  /* 联动：先按方向决定要不要带邻居，再落值。判据与 canvas.linkNeighbor 同一把尺子：
+   * 只有**严格共线**（prev.end === cur.start / cur.end === next.start）才联动，
+   * 重叠/倒挂的坏数据一律退化为单侧（否则“向右拖 start”会反而把前字往回拉）。
+   * 邻居地板：推过头的值夹到“邻居还剩 1ms”（lo / hi），中间的毫秒值原样生效、不吸附；
+   * 夹完当前字自己也放不下（倒挂或总长 ≤1ms 的字）就退化为单侧，让人能修数据。
+   */
+  if (opts && opts.link) {
+    if (kind === 'start' && prev && prev.end_ms === w.start_ms && v < prev.end_ms) {
+      var lo = Math.max(v, prev.start_ms + 1);
+      if (lo <= w.end_ms - 1) {
+        prev.end_ms = lo;
+        w.start_ms = lo;
+        recomputeLine(l);
+        if (l.start_ms !== oldLineStart || l.end_ms !== oldLineEnd) syncLineWindow(l);
+        markDirty();
+        scheduleRefresh(false);
+        return kind;
+      }
+    } else if (kind === 'end' && next && w.end_ms === next.start_ms && v > next.start_ms) {
+      var hi = Math.min(v, next.end_ms - 1);
+      if (hi >= w.start_ms + 1) {
+        next.start_ms = hi;
+        w.end_ms = hi;
+        recomputeLine(l);
+        if (l.start_ms !== oldLineStart || l.end_ms !== oldLineEnd) syncLineWindow(l);
+        markDirty();
+        scheduleRefresh(false);
+        return kind;
+      }
+    }
+  }
   if (kind === 'start') {
     if (prev && v < prev.end_ms) v = prev.end_ms;
     if (v > w.end_ms) {

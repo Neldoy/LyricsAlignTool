@@ -1,6 +1,6 @@
 # 交接文档（HANDOVER）
 
-> 最后更新：2026-12-08 · 版本 1.2.1
+> 最后更新：2026-12-10 · 版本 1.2.3
 > 读者：接手的自己人或下一个 AI。先读本文件 + `docs/DESIGN.md`，改功能前看对应模块与测试。
 
 ## 1. 这个工具
@@ -65,7 +65,7 @@ run.bat                                                          # 浏览器自�
 | `keyboard.js` | 全局快捷键 |
 | `debug.js` | `window.__*` 调试钩子（`__saveAll` 会保存） |
 
-**静态与脚本**：`index.html`（单入口）、`app.css`、`scripts/frontend_smoke.mjs`（CDP 冒烟 146 项）、`scripts/frontend_unit_tests.mjs`（纯函数单测 179 项）、`scripts/run_tests.py`（统一入口）、`scripts/setup_env.ps1`、`package.bat`/`scripts/package.py`。
+**静态与脚本**：`index.html`（单入口）、`app.css`、`scripts/frontend_smoke.mjs`（CDP 冒烟 146 项）、`scripts/frontend_unit_tests.mjs`（纯函数单测 196 项）、`scripts/run_tests.py`（统一入口）、`scripts/setup_env.ps1`、`package.bat`/`scripts/package.py`。
 
 入口只有 `<script type="module" src="/static/assets/main.js">`，无普通 script、无全局业务函数。允许的函数级循环：`editor↔lines`、`lines↔playback`、`playback→editing→lines`；共享视图只经 `rt.view/rt.bar`。
 
@@ -137,6 +137,7 @@ run.bat                                                          # 浏览器自�
 - QRC 导入不追求字节幂等：导出固定 `[ti:未知]`、`SaveTime` 按末行 end 重算、行前缀按首末字重拼（上游行窗口更宽时被收紧，字级时间不变）；头行 `[ar:]/[al:]/[by:]/[offset:]` 不保留。
 - QRC 里恰好是单字 `？` 的行导入保留、导出按占位过滤（与预处理链路同一条规则，无法区分占位与真问号）。
 - 空白 token（` (1400,100)`）是合法数据：前后端解析同口径保留，不做均摊或丢弃。
+- 边界联动拖动（D18）的语义在 `frontend_unit_tests.mjs` 按四象限锁住，但**视图层（hover 虚线 / `syncDragLink` / `linkWord` 失效校验）无自动化覆盖**，回归靠人工：改动 `wave-view.js`/`word-bar.js` 的预告逻辑后手动验证「紧贴时悬停出虚线 → 拖动带走邻居 → 造缺口时虚线消失」。
 
 **长期暂缓**：打点录制、自动粗对、批处理、srt/ass、多选平移、独立音频文件。
 
@@ -154,6 +155,7 @@ run.bat                                                          # 浏览器自�
 | 结构合并（增删行） | `text_sync.mergeLines/lcsPairs/mapCurrent`、`pre_text.parsePreText` |
 | 三向联动/本行波形 | `editor.syncDraftHl`、`lines.highlightPreBlock/zoomToLineIndex/followPlayhead/selectLine` |
 | 波形/字块画法 | `wave-view.js`/`word-bar.js` 的 `draw()`，颜色在 `canvas.js C` 与 `word-bar.js WB` |
+| 边界联动拖动 | `editing.editWordAt` 的 `opts.link`（方向判定 + 邻居 1ms 地板）+ `canvas.linkNeighbor`（紧贴判定，同时服务 hover 预告）+ 两视图的 `linkHover` 虚线，契约见 DESIGN §4.1 / D18 |
 | 行号槽/分隔线 | `app.css --gutter-w`（两处 padding 一起改）+ `editor.syncDraftGutter` |
 | 布局高度/上下比例 | `.stage`/`.wave-row` 的 `--stage-flex`/`--wave-flex`（`.app-main` 内联变量）+ `splitter.js`（拖动、双击复位、localStorage）；波形行内部高度靠 `app.css :root` 的 `--wave-scroll-h/--word-h/--player-h`，波形区是弹性块。工具条/播放条/视频上限别改回百分比 |
 | 新接口 | `server.py` + DESIGN §2 |
@@ -161,7 +163,7 @@ run.bat                                                          # 浏览器自�
 ## 9. 验证与发布
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 6 步：248/14/62/25/162/179
+workenv\python.exe scripts\run_tests.py        # 6 步：248/14/62/25/162/196
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs

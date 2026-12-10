@@ -63,9 +63,26 @@ export function observeResize(cv, cb) {
   return ro;
 }
 
+/* 紧贴邻居（DESIGN §4.1 联动拖动 / D18）：返回边界"推"过去会带走的那一侧邻居。
+ * 判据是严格相等（prev.end === wd.start / wd.end === next.start），微缺口不联动。
+ * 联动只在"推进邻居"的方向生效，由 editing.editWordAt 按拖动方向判定；
+ * 这里只回答"这条边界有没有紧贴的邻居"，供视图做 hover / 拖动预告。
+ * 返回 { word, kind } 或 null。 */
+export function linkNeighbor(line, idx, kind) {
+  if (!line || !line.words || !line.words[idx]) return null;
+  var wd = line.words[idx];
+  if (kind === 'start') {
+    var prev = idx > 0 ? line.words[idx - 1] : null;
+    return prev && prev.end_ms === wd.start_ms ? { word: idx - 1, kind: 'end' } : null;
+  }
+  var next = idx < line.words.length - 1 ? line.words[idx + 1] : null;
+  return next && next.start_ms === wd.end_ms ? { word: idx + 1, kind: 'start' } : null;
+}
+
 /* 边界命中只查当前选中字（只有选中字的边界可拖）。
  * 紧贴字共享同一毫秒时（前字 end == 后字 start），归属当前选中字，避免被邻居抢走。
- * 命中返回 { kind, word, dist }；WordBar 需要的话再自行补 line。 */
+ * 命中返回 { kind, word, dist, link }；link = 紧贴邻居（见 linkNeighbor），没有则 null。
+ * WordBar 需要的话再自行补 line。 */
 export function hitWordBoundary(x, timeToX, lines, curLine, curWord) {
   var line = lines[curLine];
   if (!line || !line.words) return null;
@@ -79,5 +96,6 @@ export function hitWordBoundary(x, timeToX, lines, curLine, curWord) {
       best = { kind: pairs[p][1], word: curWord, dist: d };
     }
   }
+  if (best) best.link = linkNeighbor(line, curWord, best.kind);
   return best;
 }

@@ -36,8 +36,8 @@ var barHost = {
   getPlayhead: function () { return S.playhead; },
   isLocked: locked,
   beginEdit: function () { pushUndo(); },
-  onEditWord: function (line, word, kind, ms) {
-    return editWordAt(word, kind, ms, { noUndo: true, line: line });
+  onEditWord: function (line, word, kind, ms, opts) {
+    return editWordAt(word, kind, ms, { noUndo: true, line: line, link: !!(opts && opts.link) });
   },
   /* 点击字块 = 选中/再点取消（toggle）；边界拖动只对选中字开放 */
   onClickWord: function (line, word) {

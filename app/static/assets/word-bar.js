@@ -7,7 +7,7 @@
  * 当前行白底+边框，其它行灰一档，当前字再加强调色。 */
 'use strict';
 
-import { C, cssNum, fitCanvas, localX, observeResize, hitWordBoundary } from './canvas.js';
+import { C, cssNum, fitCanvas, localX, observeResize, hitWordBoundary, linkNeighbor } from './canvas.js';
 
 var WB = {
   otherFill: '#dfe3ea',
@@ -44,6 +44,10 @@ function WordBar(canvas, host, view) {
   this.h = 0;
   this.drag = null;
   this.pendingClick = null;
+  /* 联动预告（D18）：hover / 拖动中的边界会把哪个紧贴邻居一起带走；
+   * { line, word, ref, owner }（ref = 字对象引用，owner = 当时的选中字），
+   * 交由 linkWord() 在画前验真，模型/选中变了就自动失效。 */
+  this.linkHover = null;
   this.attach();
 }
 
@@ -64,11 +68,14 @@ WordBar.prototype.attach = function () {
   this.cv.addEventListener('mousemove', function (e) {
     if (self.drag) return;
     var hit = self.hitBoundary(self.localX(e));
+    self.setLinkHover(hit && hit.link ? self.makeLink(hit.line, hit.link.word) : null);
     if (hit) { self.cv.style.cursor = 'ew-resize'; return; }
     self.cv.style.cursor = self.wordAt(self.localX(e)) ? 'pointer' : 'default';
   });
   this.cv.addEventListener('mouseleave', function () {
-    if (!self.drag) self.cv.style.cursor = 'default';
+    if (self.drag) return;
+    self.cv.style.cursor = 'default';
+    self.setLinkHover(null);
   });
   this.cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   this.cv.addEventListener('dblclick', function (e) { self.onDblClick(e); });
@@ -86,6 +93,43 @@ WordBar.prototype.resize = function () {
 
 WordBar.prototype.localX = function (e) {
   return localX(this.cv, e);
+};
+
+/* 联动预告只在目标变化时重画（mousemove 很密，字块条重画很便宜，但仍不白白重画） */
+WordBar.prototype.setLinkHover = function (lk) {
+  var a = this.linkHover;
+  var same = (!a && !lk) || (a && lk && a.line === lk.line && a.word === lk.word && a.ref === lk.ref);
+  if (same) return;
+  this.linkHover = lk;
+  this.draw();
+};
+
+/* 预告目标带上字对象引用与选中字，供 linkWord() 在模型/选中变动后验真 */
+WordBar.prototype.makeLink = function (line, word) {
+  var ln = (this.host.getLines() || [])[line];
+  var wd = ln && ln.words ? ln.words[word] : null;
+  var cur = this.host.getCurrent();
+  return wd ? { line: line, word: word, ref: wd, owner: cur.word } : null;
+};
+
+/* 联动预告指向的字块：锁定、换行、改选中字、删/插字（字对象没了）后自动失效 */
+WordBar.prototype.linkWord = function () {
+  var lk = this.linkHover;
+  if (!lk) return null;
+  if (this.host.isLocked && this.host.isLocked()) return null;
+  var cur = this.host.getCurrent();
+  if (lk.line !== cur.line || lk.owner !== cur.word) return null;
+  var ln = (this.host.getLines() || [])[lk.line];
+  var wd = ln && ln.words ? ln.words[lk.word] : null;
+  return wd && wd === lk.ref ? wd : null;
+};
+
+/* 拖动中按当前模型重新判定真实联动对象：紧贴才提示，造出缺口就自动撤掉 */
+WordBar.prototype.syncDragLink = function (d) {
+  var line = (this.host.getLines() || [])[d.line];
+  var nxt = (line && line.words) ? linkNeighbor(line, d.word, d.kind) : null;
+  var cur = this.host.getCurrent();
+  this.linkHover = nxt ? { line: d.line, word: nxt.word, ref: line.words[nxt.word], owner: cur.word } : null;
 };
 
 /* 字块条的横带几何（CSS px）：标题下方一整条，底部留一点白 */
@@ -186,6 +230,23 @@ WordBar.prototype.draw = function () {
   /* 先画其它行，再画当前行：时间上真的撞在一起时当前行压在上面 */
   for (i = 0; i < lines.length; i++) if (i !== cur.line) paintLine(i, false);
   if (cur.line >= 0 && cur.line < lines.length) paintLine(cur.line, true);
+
+  /* 联动预告（D18）：紧贴的邻居字块描虚线，表示"拖这条边界会把它一起带走"。
+   * 目标字块经 linkWord() 校验（当前行 / 同一个字对象 / 未锁），模型变了就自动失效。 */
+  var nw2 = this.linkWord();
+  if (nw2) {
+    var n0 = self.timeToX(nw2.start_ms);
+    var n1 = self.timeToX(nw2.end_ms);
+    if (n1 > 0 && n0 < self.w) {
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = C.accent;
+      ctx.lineWidth = 1;
+      roundRect(ctx, n0, top, Math.max(2, n1 - n0), bh, 3);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
 
   /* 播放头 */
   var px = this.timeToX(this.host.getPlayhead());
@@ -291,8 +352,11 @@ WordBar.prototype.dragMove = function (e) {
   if (t === d.lastT) return;
   if (d.pendingUndo) { this.host.beginEdit(); d.pendingUndo = false; }
   d.lastT = t;
-  /* 跨越自己的另一端时光标交换，拖拽继续控制同一根光标 */
-  d.kind = this.host.onEditWord(d.line, d.word, d.kind, t) || d.kind;
+  /* 跨越自己的另一端时光标交换，拖拽继续控制同一根光标；
+   * link = 联动拖动（D18）：只有方向在"侵犯紧贴邻居"时才会带走邻居，其余仍单侧。 */
+  d.kind = this.host.onEditWord(d.line, d.word, d.kind, t, { link: true }) || d.kind;
+  this.syncDragLink(d);
+  this.draw();
 };
 
 WordBar.prototype.endDrag = function () {
@@ -300,6 +364,7 @@ WordBar.prototype.endDrag = function () {
   this.drag = null;
   this.cv.style.cursor = 'pointer';
   if (d && !d.armed) this.host.onClickWord(d.line, d.word); /* 没拖 = 点击（toggle 选中） */
+  if (this.linkHover) { this.linkHover = null; this.draw(); }
 };
 
 export { WordBar };

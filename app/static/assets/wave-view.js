@@ -4,7 +4,7 @@
  * 所有命中测试都走 timeToX / xToTime，不散落硬编码。 */
 'use strict';
 
-import { C, clamp, cssNum, fitCanvas, localX, observeResize, hitWordBoundary } from './canvas.js';
+import { C, clamp, cssNum, fitCanvas, localX, observeResize, hitWordBoundary, linkNeighbor } from './canvas.js';
 
 var RULER_H = 18;
 /* 缩放上限对应的最小可见区间：再放大就看不见上下文了（DESIGN §4.6） */
@@ -42,6 +42,10 @@ function WaveView(canvas, host) {
   this.playheadMs = 0;
   this.drag = null;
   this.previewSel = null;
+  /* 联动预告（D18）：当前 hover / 拖动中的边界会把哪个紧贴邻居一起带走。
+   * 存 { line, word, ref, owner }（ref = 字对象引用，owner = 当时的选中字），
+   * 交由 linkWord() 在画前验真：锁定 / 切行 / 改字对象 / 换选中都会让它自动失效。 */
+  this.linkHover = null;
   this._raf = 0;
   /* 视图（viewStart / pxPerMs）变化时通知外部刷新滚动条，由 main.js 注入 */
   this.onViewChange = null;
@@ -64,7 +68,9 @@ WaveView.prototype.attach = function () {
   this.cv.addEventListener('contextmenu', this._ctxMenu);
   this.cv.addEventListener('mousemove', this._hover);
   this.cv.addEventListener('mouseleave', function () {
-    if (!self.drag) { self.cv.style.cursor = 'default'; }
+    if (self.drag) return;
+    self.cv.style.cursor = 'default';
+    self.setLinkHover(null);
   });
   window.addEventListener('mousemove', this._winMove);
   window.addEventListener('mouseup', this._winUp);
@@ -346,6 +352,23 @@ WaveView.prototype.drawLineWords = function () {
     ctx.stroke();
   }
   ctx.lineWidth = 1;
+
+  /* 联动预告（D18）：给紧贴的那个邻居字块描一圈虚线，表示"拖这条边界会把它一起带走"。
+   * 被牵动的边界和当前边界在同一个 x 上，画竖线看不出区别，所以只能靠字块描边表达。
+   * 目标字块经 linkWord() 校验（当前行 / 同一个字对象 / 未锁），模型变了就自动失效。 */
+  var nw = this.linkWord();
+  if (nw) {
+    var nx0 = this.timeToX(nw.start_ms);
+    var nx1 = this.timeToX(nw.end_ms);
+    if (nx1 > 0 && nx0 < this.w) {
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = C.accent;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(nx0) + 0.5, top + 0.5, Math.max(1, Math.round(nx1 - nx0) - 1), bottom - top - 1);
+      ctx.restore();
+    }
+  }
 };
 
 WaveView.prototype.drawSelection = function () {
@@ -425,6 +448,9 @@ WaveView.prototype.snapTime = function (t, hit) {
   var cur = this.host.getCurrent();
   var line = this.host.getLines()[cur.line];
   if (!line) return t;
+  /* 联动边界（D18）：被带走的那侧邻居边界不参与吸附——它就压在光标的起始位置上，
+   * 吸附上去等于把联动钉死。 */
+  var lk = linkNeighbor(line, hit.word, hit.kind);
   var th = 8 / this.pxPerMs;
   var best = t;
   var bestD = th;
@@ -433,6 +459,7 @@ WaveView.prototype.snapTime = function (t, hit) {
     var vals = [wd.start_ms, wd.end_ms];
     for (var p = 0; p < 2; p++) {
       if (k === hit.word && ((p === 0 && hit.kind === 'start') || (p === 1 && hit.kind === 'end'))) continue;
+      if (lk && k === lk.word && ((p === 1 && lk.kind === 'end') || (p === 0 && lk.kind === 'start'))) continue;
       var d = Math.abs(vals[p] - t);
       if (d < bestD) { bestD = d; best = vals[p]; }
     }
@@ -443,6 +470,41 @@ WaveView.prototype.snapTime = function (t, hit) {
 WaveView.prototype.updateHover = function (e) {
   var hit = this.hitBoundary(this.localX(e));
   this.cv.style.cursor = hit ? 'ew-resize' : 'crosshair';
+  var cur = this.host.getCurrent();
+  var line = this.host.getLines()[cur.line];
+  var link = hit && hit.link && line && line.words ? line.words[hit.link.word] : null;
+  this.setLinkHover(link ? { line: cur.line, word: hit.link.word, ref: link, owner: cur.word } : null);
+};
+
+/* 联动预告只在目标变化时重画（mousemove 很密，不能每次重画整张波形） */
+WaveView.prototype.setLinkHover = function (lk) {
+  var a = this.linkHover;
+  var same = (!a && !lk) ||
+    (a && lk && a.line === lk.line && a.word === lk.word && a.ref === lk.ref && a.owner === lk.owner);
+  if (same) return;
+  this.linkHover = lk;
+  this.draw();
+};
+
+/* 联动预告指向的字块：锁定、换行、改选中字、删/插字（字对象没了）后自动失效，
+ * 不会把虚线留在错字或非当前行上（不用到处手写清理）。 */
+WaveView.prototype.linkWord = function () {
+  var lk = this.linkHover;
+  if (!lk) return null;
+  if (this.host.isLocked && this.host.isLocked()) return null;
+  var cur = this.host.getCurrent();
+  if (lk.line !== cur.line || lk.owner !== cur.word) return null;
+  var line = this.host.getLines()[lk.line];
+  var wd = line && line.words ? line.words[lk.word] : null;
+  return wd && wd === lk.ref ? wd : null;
+};
+
+/* 拖动中按当前模型重新判定真实联动对象：紧贴才提示，造出缺口就自动撤掉 */
+WaveView.prototype.syncDragLink = function (d) {
+  var cur = this.host.getCurrent();
+  var line = this.host.getLines()[cur.line];
+  var nxt = (line && line.words) ? linkNeighbor(line, d.hit.word, d.hit.kind) : null;
+  this.linkHover = nxt ? { line: cur.line, word: nxt.word, ref: line.words[nxt.word], owner: cur.word } : null;
 };
 
 WaveView.prototype.onDown = function (e) {
@@ -521,8 +583,10 @@ WaveView.prototype.dragMove = function (e) {
     t = Math.round(t);
     if (t !== d.lastT) {
       if (d.pendingUndo) { this.host.beginEdit(); d.pendingUndo = false; }
-      /* 跨越自己的另一端时光标交换，拖拽继续控制同一根光标 */
-      d.hit.kind = this.host.onSetWordBoundary(d.hit.kind, t, { noUndo: true }) || d.hit.kind;
+      /* 跨越自己的另一端时光标交换，拖拽继续控制同一根光标。
+       * link = 联动拖动（D18）：只有方向在"侵犯紧贴邻居"时才会带走邻居，其余仍单侧。 */
+      d.hit.kind = this.host.onSetWordBoundary(d.hit.kind, t, { noUndo: true, link: true }) || d.hit.kind;
+      this.syncDragLink(d);
       d.lastT = t;
       this.draw();
     }
@@ -536,6 +600,7 @@ WaveView.prototype.endDrag = function (e) {
   if (d.mode === 'boundary') {
     if (d.armed) {
       this.host.endEdit();
+      if (this.linkHover) { this.linkHover = null; this.draw(); }
     } else {
       /* 在边界线上单击（没拖）：只移动播放轴，不切换选中、不改字 */
       this.host.onSeek(Math.round(d.lastT), true);
