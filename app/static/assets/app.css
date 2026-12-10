@@ -14,9 +14,13 @@
   --font: -apple-system, "Microsoft YaHei", "PingFang SC", sans-serif;
   /* 编辑器左侧歌词行号槽宽度（12-02 批 6）；改它会同时改编辑器/镜像层的左内边距 */
   --gutter-w: 38px;
-  /* 波形块三块 + 播放条的高度（12-02 批 7）：下半区行高 = 这四块加起来，见 .wave-row；
-   * 左侧歌词行与这四块之和等高（含间距）。 */
-  --wave-h: 280px;
+  /* 上下两段高度的分配方式（12-05 改版）：不再是死 px，也不再按 vh 算，而是
+   * 两行都 flex-basis:0，用 --stage-flex / --wave-flex 两个“份数”分剩余空间。
+   * 份数由分隔条拖动决定（splitter.js 写到 .app-main 的内联 style），默认 1:1。
+   * 丢掉了原来的 --wave-h：波形区改成弹性块，多出来的高度全给波形。
+   * 下面三个是波形行内部三块的固定高度（改它们只影响下半区内部比例）。 */
+  --stage-flex: 1;
+  --wave-flex: 1;
   --wave-scroll-h: 14px;
   --word-h: 88px;
   --player-h: 48px;
@@ -139,15 +143,16 @@ button, input, select, textarea {
 
 /* 12-02 批 7（按需求方参考图定稿）：主区上下两段。
  * 上段 = 舞台行（视频 左 + 编辑器 右），通栏、两块等高；
- * 下段 = 波形行（左 歌词行 + 右 波形块），左右等高——波形块是"波形/滚动条/字块条/播放条"
- * 四块竖排，歌词行高度 = 这四块之和（450px），所以左下角刚好被歌词行铺满。
- * .wave-row 的 height 必须写死 calc：栅格 auto 行会被歌词行的 max-content 撑高（批 5 踩过）。 */
+ * 下段 = 波形行（左 歌词行 + 右 波形块），左右等高——波形块是“波形/滚动条/字块条/播放条”
+ * 四块竖排，所以左下角刚好被歌词行铺满。
+ * 12-05 改版：两段的高度不再写死，由 .splitter 拖动决定的比例分（默认各一半）；
+ * 段间距也不再用 gap，而是让 .splitter 自己占那 8px（拖动条就落在原来那道缝里）。 */
 .app-main {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   padding: 8px;
 }
 
@@ -223,10 +228,11 @@ button, input, select, textarea {
 /* --------------------------- 舞台行 / 波形行 --------------------------- */
 
 /* 舞台行（通栏）：视频小窗（左）与编辑器（右）stretch 等高，
- * 视频宽度跟舞台高度按 16:9 自适应，编辑器吃掉剩余宽度。 */
+ * 视频宽度跟舞台高度按 16:9 自适应，编辑器吃掉剩余宽度。
+ * 高度按 --stage-flex 份数分配（见 .splitter），min-height 防止被拖成一条缝。 */
 .stage {
-  flex: 1 1 auto;
-  min-height: 0; /* 窗口过矮时舞台行可压缩，不把字块条挤出视口 */
+  flex: var(--stage-flex) 1 0;
+  min-height: 180px;
   display: flex;
   align-items: stretch;
   gap: 8px;
@@ -259,18 +265,57 @@ button, input, select, textarea {
 }
 
 /* 波形行（12-02 批 7）：左歌词行 + 右波形块（四块竖排：波形/滚动条/字块条/播放条）。
- * 行高 = --wave-h + 4 + --wave-scroll-h + 8 + --word-h + 8 + --player-h = 450px，
+ * 12-05：不再写死 calc 高度，改为按 --wave-flex 份数分配（见 .splitter），
  * 左列 stretch 到同高——歌词行底边与播放条底边齐平，左下角刚好铺满。
- * 高度必须写死 calc：栅格 auto 行会被歌词行的 max-content 撑高（批 5 踩过）。
- * 改四块高度只改 :root 变量 + 这条 calc 里的间距（4/8/8 是三处 margin-top 之和）。 */
+ * min-height 顶住“波形 110 + 滚动条 14 + 字块 88 + 播放条 48 + 三处间距 20”，
+ * 与 splitter.js 的 MIN_WAVE 必须一致（两处分别兑底拖动和极矮窗口）。 */
 .wave-row {
-  flex: 0 0 auto;
+  flex: var(--wave-flex) 1 0;
+  min-height: 280px;
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
   gap: 8px;
-  min-height: 0;
-  height: calc(var(--wave-h) + var(--wave-scroll-h) + var(--word-h) + var(--player-h) + 20px);
+  min-width: 0;
 }
+
+/* ---------------------- 上下比例分隔条（12-05） ---------------------- */
+
+/* 落位：代替 .app-main 原来那道 8px 段间距，中间画 2px 的分隔线。
+ * 命中区用 ::before 上下各撑 4px——2px 的线太细，鼠标很难按准。 */
+.splitter {
+  position: relative;
+  flex: 0 0 8px;
+  height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+  background: linear-gradient(to bottom, transparent 0 3px, var(--border) 3px 5px, transparent 5px);
+}
+.splitter::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+  bottom: -4px;
+}
+/* 中间的抓手：给一个明确的“能拖”暗示 */
+.splitter::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 4px;
+  margin: -2px 0 0 -24px;
+  border-radius: 2px;
+  background: #c9cdd4;
+}
+.splitter:hover::after,
+.splitter:focus-visible::after { background: var(--primary); }
+.splitter:focus-visible { outline: none; }
+/* 拖动中：全页锁定光标并禁选，避免选中文本/编辑器被拖出蓝色选区 */
+body.split-dragging { cursor: row-resize; user-select: none; }
+body.split-dragging * { cursor: row-resize !important; }
 
 .wave-col {
   display: flex;
@@ -627,9 +672,10 @@ button, input, select, textarea {
 
 .wave-wrap {
   position: relative;
-  /* 定高 --wave-h（= 改版前约 50%），腾出的高度归 .stage；窗口更高时差值也归编辑器 */
-  flex: 0 0 var(--wave-h);
-  min-height: 0;
+  /* 弹性块（12-05）：拖大下半区 / 窗口变高时，多出来的高度全给波形，
+   * 字块条与播放条保持原高；min-height 保住标尺 + 工具条（~48px）不重叠。 */
+  flex: 1 1 auto;
+  min-height: 80px;
   /* 12-02 批 7：在 .wave-col 顶部，与左侧歌词行顶端对齐 */
   margin-top: 0;
   background: var(--panel);

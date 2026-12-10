@@ -43,7 +43,7 @@
   <button id="btnExport" class="btn primary" title="导出 QRC 格式歌词，有未保存修改会先保存"><svg class="btn-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2.5v7m0 0 3-3m-3 3-3-3M3.5 12.5h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>导出歌词</button>
 </header>
 
-<main class="app-main">
+<main class="app-main" id="appMain">
   <!-- 上段：舞台行（视频小窗 左 + 字幕/语音文本框 右），通栏、两块等高 -->
   <div class="stage" id="stage">
     <div class="video-box">
@@ -78,8 +78,12 @@
     </div>
   </div>
 
+  <!-- 上下比例分隔条：拖动决定舞台行/波形行各占多少（默认各一半，双击恢复，比例记在 localStorage） -->
+  <div class="splitter" id="splitter" role="separator" aria-orientation="horizontal" tabindex="0"
+       title="拖动调整上下比例（双击恢复各占一半；聚焦后 ↑↓ 微调、Shift 大步）"></div>
+
   <!-- 下段：左歌词行 + 右波形块（波形/滚动条/字块条/播放条），两列等高 -->
-  <div class="wave-row">
+  <div class="wave-row" id="waveRow">
     <aside class="side">
       <div class="side-head">
         <span>歌词行</span>

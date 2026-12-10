@@ -174,7 +174,12 @@ main.wave-row  grid 220px + 1fr
 浅色主题：背景 `#f7f8fa`，面板 `#fff`，边框 `#e5e6eb`，主色 `#185fa5`，当前字 `#e24b4a`，警告 `#d4380d`，成功 `#3b6d11`；字体 `-apple-system, "Microsoft YaHei", sans-serif`，基准 13px；波形 `#3d4553`。
 
 - 舞台行通栏：视频按高度 16:9，宽度上限 = 舞台宽 − 280px（给编辑器保底）；撞上限时补黑边。
-- 波形行 `220px + 1fr` 两列；右列四块高度由 `:root` 的 `--wave-h/--wave-scroll-h/--word-h/--player-h` 和 calc 间距决定，歌词行 stretch 等高；改高度只改变量。
+- 波形行 `220px + 1fr` 两列；右列四块由 `--wave-scroll-h/--word-h/--player-h` 定高，波形区（`.wave-wrap`）是弹性块（多出的高度全归它，字块条/播放条不跟着变高）；歌词行 stretch 等高，底边与播放条齐平。
+- 上下两段高度（12-05 改）：不再写死 px，也不再按 vh 算。两行都是 `flex-basis: 0`，按 `.app-main` 上的 `--stage-flex` / `--wave-flex` 份数分剩余空间（默认 1:1）。
+  - 分隔条 `#splitter`（`splitter.js`）：占住原来 8px 段间距，拖动只改这两个变量，所以窗口再缩放比例也保持；双击回 5:5；比例存 `localStorage` 键 `lyricsAlign.splitRatio`（全局，不按工程）。
+  - 最小高度：舞台行 180px（`.stage`）、波形行 280px（`splitter.js` 的 `MIN_WAVE` + `.wave-row` min-height），拖动与极矮窗口都被它兜住。
+  - 两块 canvas 由 `ResizeObserver` + `fitCanvas` 按容器实测尺寸重画，所以拖分隔条/改 CSS 高度后 JS 无需感知。
+  - 历史：`--wave-h: 280px` 死值时代，1080p@125%~150% 的笔记本上下半区占到窗口 60%~72%，把舞台行挤到两百来像素；`clamp(...,30vh,...)` 的过渡方案已废。
 - 视频 `object-fit: contain`，不再折叠。
 - 编辑器等宽 `Consolas` 15px/行高 1.9；字体声明必须在 `.draft-editor, .draft-mirror` 同一条规则；光标行高亮用 `#draftHl` + `translateY(-scrollTop)`。
 - 行号槽宽 `--gutter-w: 38px`，同时改 `.draft-editor` 与 `.draft-mirror` 的 padding；宽度 <380px 隐藏号列保留分隔线。

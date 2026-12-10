@@ -8,7 +8,7 @@
 //   起一个空数据目录的临时后端和无头 Chrome，通过 CDP 走完整流程：
 //   启动页导入 -> 进入工程 -> 三向联动 -> 文本编辑/保存/导出 QRC -> 复制块被拦/修对/重载
 //   -> 「字幕→语音」胶囊（显示/写入/Ctrl+Z/窄屏/空行自愈） -> 快捷键 -> 切轨
-//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停，共 146 项断言。
+//   -> 返回首页/重进 -> 刷新 #/p/<id> -> 播放/暂停 -> 上下比例分隔条，共 155 项断言。
 //
 // 选项:
 //   --repo <path>   仓库根目录（默认：本脚本所在目录的上一级）
@@ -1561,6 +1561,50 @@ async function main() {
     const queuedAfter = await checkAudioAligned('元数据未就绪的用户 seek 到达后生效');
     check('用户 seek 目标未被清零', Math.abs(queuedAfter.ctMs - queuedSeek.target) <= 250,
       JSON.stringify({ queuedSeek, queuedAfter }));
+
+    // ---------- 上下比例分隔条（12-05） ----------
+    /* 舞台行/波形行不再写死高度，改由 #splitter 拖动分配（默认 5:5）。
+     * 这里只验证四件事：默认各一半、拖动真的把舞台行拉高且不压破波形行下限、
+     * 比例落进 localStorage、双击能回默认。窗口尺寸用 --window-size=1600,900，够跑满 min-height。 */
+    const layoutNow = () => evaluate(`(() => {
+      const h = (s) => Math.round(document.querySelector(s).getBoundingClientRect().height);
+      return {
+        stage: h('.stage'), waveRow: h('.wave-row'), wave: h('.wave-wrap'),
+        canvas: h('#waveCanvas'),
+        sideBottom: Math.round(document.querySelector('.side').getBoundingClientRect().bottom),
+        playerBottom: Math.round(document.querySelector('.player-bar').getBoundingClientRect().bottom),
+        flex: (getComputedStyle(document.querySelector('.app-main')).getPropertyValue('--stage-flex') || '').trim(),
+        saved: window.localStorage.getItem('lyricsAlign.splitRatio')
+      };
+    })()`);
+    const layout0 = await layoutNow();
+    check('分隔条默认上下各占一半', Math.abs(layout0.stage - layout0.waveRow) <= 1, JSON.stringify(layout0));
+    check('波形画布高度跟随波形区', Math.abs(layout0.canvas - (layout0.wave - 2)) <= 2, JSON.stringify(layout0));
+    check('歌词行面板底与播放条底齐平', layout0.sideBottom === layout0.playerBottom, JSON.stringify(layout0));
+
+    /* 真鼠标往下拖 140px（Input.dispatchMouseEvent 才有 user activation；指针事件靠 pointerdown 接） */
+    const spBox = await evaluate(`(() => {
+      const r = document.querySelector('#splitter').getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spBox.x, y: spBox.y, button: 'none', clickCount: 0 });
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: spBox.x, y: spBox.y, button: 'left', clickCount: 1 });
+    for (let dy = 20; dy <= 140; dy += 20) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spBox.x, y: spBox.y + dy, button: 'left', buttons: 1 });
+    }
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: spBox.x, y: spBox.y + 140, button: 'left', clickCount: 1 });
+    await sleep(300);
+    const layout1 = await layoutNow();
+    check('拖分隔条下移后舞台行变高', layout1.stage > layout0.stage + 40, JSON.stringify({ before: layout0, after: layout1 }));
+    check('拖动不会把波形行压到下限之下', layout1.waveRow >= 280, JSON.stringify(layout1));
+    check('拖动结果写入 localStorage', Number(layout1.saved) > Number(layout0.flex), JSON.stringify(layout1));
+    check('拖动后窄波形画布同步变矮', layout1.canvas < layout0.canvas, JSON.stringify({ before: layout0, after: layout1 }));
+
+    await evaluate(`document.querySelector('#splitter').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+    await sleep(300);
+    const layout2 = await layoutNow();
+    check('双击分隔条恢复上下各一半', Math.abs(layout2.stage - layout2.waveRow) <= 1, JSON.stringify(layout2));
+    check('双击后默认比例已写回', Math.abs(Number(layout2.saved) - 0.5) < 1e-6, JSON.stringify(layout2));
 
     // ---------- 错误 ----------
     check('无页面脚本错误', pageErrors.length === 0, pageErrors.join(' | ').slice(0, 600));

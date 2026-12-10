@@ -15,6 +15,7 @@
  *   word-bar.js 字块条视图（WordBar）
  *   hosts.js    WaveView / WordBar host 适配器
  *   keyboard.js 全局快捷键
+ *   splitter.js 舞台行/波形行的上下比例拖动条
  *   debug.js    只读调试钩子（window.__*）
  * 依赖：以上全部（ES 模块入口，由 index.html 以 type="module" 加载）。 */
 'use strict';
@@ -33,6 +34,7 @@ import { applyRoute, goHome, cleanLocalPath, onStartVideoInput, startImport, loa
 import { updateScroll, bindScroll } from './viewport.js';
 import { waveHost, barHost } from './hosts.js';
 import { onKeyDown } from './keyboard.js';
+import { bindSplitter } from './splitter.js';
 import './debug.js';
 
 /* ------------------------------ 绑定 ------------------------------ */
@@ -42,6 +44,7 @@ function cacheEls() {
     'btnHome', 'topTitle', 'btnExport',
     'trackSel', 'zoomFit', 'video', 'player',
     'waveWrap', 'waveCanvas', 'wordWrap', 'wordCanvas',
+    'appMain', 'stage', 'waveRow', 'splitter',
     'lineList', 'lineCount',
     'waveScroll', 'waveScrollThumb',
     'btnSync', 'btnAddWordPrev', 'btnAddWordNext', 'btnDelWord',
@@ -173,6 +176,7 @@ function init() {
   };
   bindToolbar();
   bindScroll();
+  bindSplitter(); /* 上下比例拖动条：默认 5:5，比例存 localStorage */
   bindLineList();
   bindWordEditor();
   bindWaveTools();

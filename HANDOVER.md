@@ -155,13 +155,13 @@ run.bat                                                          # 浏览器自�
 | 三向联动/本行波形 | `editor.syncDraftHl`、`lines.highlightPreBlock/zoomToLineIndex/followPlayhead/selectLine` |
 | 波形/字块画法 | `wave-view.js`/`word-bar.js` 的 `draw()`，颜色在 `canvas.js C` 与 `word-bar.js WB` |
 | 行号槽/分隔线 | `app.css --gutter-w`（两处 padding 一起改）+ `editor.syncDraftGutter` |
-| 布局高度 | `app.css :root` 的四个变量 + calc；工具条/播放条/视频上限别改回百分比 |
+| 布局高度/上下比例 | `.stage`/`.wave-row` 的 `--stage-flex`/`--wave-flex`（`.app-main` 内联变量）+ `splitter.js`（拖动、双击复位、localStorage）；波形行内部高度靠 `app.css :root` 的 `--wave-scroll-h/--word-h/--player-h`，波形区是弹性块。工具条/播放条/视频上限别改回百分比 |
 | 新接口 | `server.py` + DESIGN §2 |
 
 ## 9. 验证与发布
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 6 步：248/14/62/25/146/179
+workenv\python.exe scripts\run_tests.py        # 6 步：248/14/62/25/155/179
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
