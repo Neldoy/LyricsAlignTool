@@ -46,7 +46,7 @@ data/<项目名>/
 - `ocr_*`/`asr_raw_text`/`kind`/`aligned`/`flags` 是扩展字段，加载→编辑→保存全程保留；`kind` 取值：`ocr` / `placeholder` / `orphan`（预处理链路）、`qrc`（QRC 导入，`ocr_text` 为空、`aligned=true`）。
 - `meta.source`：`ocr+asr`（对比文件）或 `qrc`（QRC 导入）；QRC 工程的 `meta.ocr_filename` 存 QRC 输入文件名，交付名靠它推导。
 - `win_start_ms/win_end_ms` 是**派生显示字段**（D14 已废，D19）：恒等于首末字，保存时无条件重算；文本框里的 `[语音]` 括号只是展示，**不参与任何判据、导出不读**。
-- 文本框提交时窗口跟随（`text_sync.boundaryWindow`）：与旧行配对且首/末字的「字 + 时间」变化时，越界才扩、回缩收紧；边界字没动时采信文本框括号；新增/粘贴块不跟随。
+- 文本框里的 `[语音]` 括号是**只读展示**：`preBlockText` 生成时按首末字算，保存时（`repairLines` ③ 与 `buildDoc`）无条件按首末字重写，用户手改的值会被覆盖且**不产生 chip 明细**（窗口不参与任何判据，所以不算"校正"）。
 - 占位符：单个 `？` = 无语音占位行（导出过滤）；`※` = 编辑器插字占位符（导出前必须拦）。
 
 ### 1.3 决策索引
@@ -169,7 +169,8 @@ main.wave-row  grid 220px + 1fr
 - 行号槽/分隔线用 `#draftMirror` 逐逻辑行量 `offsetTop`（软折行不能按 `\n` 数）；编辑器 <380px 隐藏号列；`buildPreText` 前置一个空行给块 1 胶囊槽位。
 - 保存 = 提交：`commitText()` 依次 L0 → `mergeLines` → **`repairLines` 自动校正（D19）** → L1/L2，全过才改 `S.lines` 并 `saveAll()`；任一步失败模型与文本都不动（自动校正的结果也一并丢弃）。
 - 波形路径（文本不脏）候选行 = 当前模型，同样过 `repairLines` + L1/L2；波形编辑在改动当下按行 `syncLineWindow`，保存不整表重算。
-- `[语音]` 括号永远由首末字生成（`preBlockText`），用户在框里改括号保存后会被重算回真实值，chip 里会记一条「括号按首末字重算」的明细。
+- `[语音]` 括号永远由首末字生成（`preBlockText` / `repairLines` / `buildDoc` 三处派生），用户在框里改括号保存后会被重算回真实值——不提示、不进 chip（窗口对导出与判据都无影响）。
+- 没有配对旧行的**新块**（粘贴/新增）：行内相邻字一律视为「新接缝」，≤50ms 的缝隙会被补上（它没有"既有接缝"可言）。
 - 文本脏 ⇒ 波形区锁定（D2）：拖边界/添删字/改字/改时间快捷键/模型撤销全部无效；播放、切轨、缩放、走字、换行、点列表/波形仍可用。切区先跑提交检测，失败则整次点击作废（D16）；通过后 `flushZones()`，闸门结果复用给 `saveAll`。
 - 切行预检：光标跨块时只读跑 L0+L1+L2，更新红点/角标/摘要，不阻断不落盘；只有 `[字幕]`/空行时与提交同口径报 L0。
 - 草稿：`localStorage` 按工程 id、输入防抖 1s；进入工程时询问恢复；提交/放弃/删工程清除；`#draftLint` 可「还原到已保存版本」。
@@ -202,4 +203,4 @@ main.wave-row  grid 220px + 1fr
 2. 拖边界/改字/添删字 → 保存 → 重开一致；导出 QRC 与 `lyrics_to_qrc` 字节口径一致。
 3. 键盘、撤销/重做、切区自动保存、只读锁定生效。
 4. QRC / 纯文本 / `[语音]`-only 三类输入的拒绝与接受口径见 §2；缺 `lyrics_ocr.txt` 与 `lyrics_qrc_in.txt` 的工程不进列表。
-5. `workenv\python.exe scripts\run_tests.py` 全绿（当前 248/14/62/25/166/202）。
+5. `workenv\python.exe scripts\run_tests.py` 全绿（当前 248/14/62/25/166/207）。

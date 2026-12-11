@@ -109,8 +109,8 @@ export function lcsPairs(a, b) {
 function buildLine(b, src) {
   var words = copyWords(b.words);
   var line = {
-    start_ms: words[0].start_ms,
-    end_ms: words[words.length - 1].end_ms,
+    start_ms: words.length ? words[0].start_ms : b.winStart,
+    end_ms: words.length ? words[words.length - 1].end_ms : b.winEnd,
     text: b.text,
     words: words,
     win_start_ms: words.length ? words[0].start_ms : b.winStart,

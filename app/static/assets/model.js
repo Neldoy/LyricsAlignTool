@@ -14,7 +14,7 @@ function ms(v) {
 /* ---------------------------- 模型工具 ---------------------------- */
 
 /* v2 行扩展字段（方案 §3.2）：加载 / 编辑 / 保存全程保留。
- * win_start_ms / win_end_ms（DESIGN D14）：[语音] 括号的权威窗口，只服务编辑器显示与 L1 校验，导出不读。 */
+ * win_start_ms / win_end_ms：**派生显示字段**（D14 已废，D19），恒等于首末字；不参与判据、导出不读。 */
 var LINE_EXTRA_KEYS = ['ocr_text', 'asr_raw_text', 'ocr_start_ms', 'ocr_end_ms', 'kind', 'aligned', 'flags', 'win_start_ms', 'win_end_ms'];
 export function copyLineExtras(dst, raw) {
   if (!raw) return dst;
@@ -50,8 +50,7 @@ export function normLine(raw) {
     text = buf;
   }
   /* v2 行：行 start 取首字 start、行 end 取末字 end（导出/落盘 QRC 的不变量）。
-   * [语音] 括号不是展示值：D14 起它是权威窗口 win_start_ms/win_end_ms，
-   * 只有纯波形路径（文本不脏）保存时才按首末字重算。 */
+   * [语音] 括号只是展示：win_* 是首末字的派生字段（D19），保存时无条件重算。 */
   var start = words.length ? words[0].start_ms : ms(raw && raw.start_ms);
   var end = words.length ? words[words.length - 1].end_ms : ms(raw && raw.end_ms);
   /* 只有行文本、没有逐字数据、且行起止有效时，按行起止均分出字块，保证可编辑。
@@ -200,7 +199,16 @@ export function buildDoc() {
   /* v2 文档。行字段（words/text/start/end + ocr/asr 扩展字段）原样带上；
    * text 由 words 拼接、行 start = 首字 start、行 end = 末字 end（不变量，
    * 覆盖波形拖拽等所有编辑路径）。 */
-  for (i = 0; i < S.lines.length; i++) reflowLine(S.lines[i]);
+  /* win_* 是派生显示字段（D19）：落盘前一律按首末字重算——纯波形路径的候选行不会整体回写，
+   * 不在这里派生就会把旧窗口写盘，UI 与 json 互相矛盾。 */
+  for (i = 0; i < S.lines.length; i++) {
+    var ln = S.lines[i];
+    reflowLine(ln);
+    if (ln.words && ln.words.length) {
+      ln.win_start_ms = ln.words[0].start_ms;
+      ln.win_end_ms = ln.words[ln.words.length - 1].end_ms;
+    }
+  }
   var meta = Object.assign({}, S.meta);
   meta.title = S.meta.title || '';
   meta.artist = S.meta.artist || '';

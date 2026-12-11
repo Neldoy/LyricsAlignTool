@@ -116,7 +116,7 @@ def parse_voice_text(text: str, source_lines=None) -> tuple:
 
     `source_lines` 可选：每行的真实文件行号（QRC 适配层传入），只用于报错定位。
 
-    - `win_start_ms/win_end_ms` 取 `[语音]` 括号（导出不读，只服务显示与 L1 校验）；
+    - `win_start_ms/win_end_ms` 取 `[语音]` 括号（派生显示字段，导出不读、不参与判据；前端保存时会按首末字重算）；
     - 没有逐字标注的行在窗口内均分（不放字块的话前端加载会整行丢弃）；
     - 任何语法问题都带行号抛 ValueError，不静默丢字、不改写时间。
     """

@@ -1573,7 +1573,7 @@ describe('checks：L1 行内', () => {
   test('字时长为 0 -> 报，带 token 与建议值', () => {
     const issues = checkLine(0, checkLineOf([['甲', 100, 100], ['乙', 200, 300]]));
     assert.equal(issues.length, 1);
-    assert.match(issues[0].message, /时长为 0ms：甲\(100,0\) → 建议 甲\(100,50\)/);
+    assert.match(issues[0].message, /时长为 0ms：甲\(100,0\) → 建议 甲\(100,100\)/);
   });
 
   test('相邻字交叉 -> 报，建议缩短前字 dur', () => {
@@ -1663,7 +1663,7 @@ describe('checks：问题分类 / 位置（右上角摘要用）', () => {
     assert.equal(issueLabel({ code: 'DOT', message: '插字占位符' }), '插字占位符');
     assert.equal(issueLabel({ code: 'L2', message: '第 2 块与第 1 块时间交叉或倒挂' }), '行时间重叠/倒挂');
     assert.equal(issueLabel({ code: 'L1', message: '第 2 字与第 1 字交叉（重叠 50ms）' }), '字块重叠');
-    assert.equal(issueLabel({ code: 'L1', message: '第 1 字「甲」时长为 0ms：甲(100,0) → 建议 甲(100,50)' }), '字时长为 0');
+    assert.equal(issueLabel({ code: 'L1', message: '第 1 字「甲」时长为 0ms：甲(100,0) → 建议 甲(100,100)' }), '字时长为 0');
     assert.equal(issueLabel({ code: 'L1', message: '第 2 字「乙」start 100 不晚于第 1 字「甲」start 100，持续时间吸收不了' }), '字时间倒挂');
     assert.equal(issueLabel({ code: 'L1', message: '第 1 块没有任何字' }), '空行没有字');
     assert.equal(issueLabel({ code: 'BE', message: '后端' }), '后端体检');
@@ -1802,6 +1802,63 @@ describe('repair：行内交叉 / 新接缝 / 行间', () => {
     const r = repairLines(cand, cand, null);
     assert.equal(r.lines[0].win_start_ms, 0);
     assert.equal(r.lines[0].win_end_ms, 200);
+  });
+
+  test('幂等：对修过的结果再跑一遍 0 处改动', () => {
+    const cand = [rline([['甲', 0, 283], ['乙', 280, 840]]), rline([['丙', 900, 1000]])];
+    const once = repairLines(cand, cand, null);
+    assert.equal(once.fixes.length, 1);
+    const twice = repairLines(once.lines, once.lines, null);
+    assert.equal(twice.fixes.length, 0);
+    assert.deepEqual(twice.lines, once.lines);
+  });
+
+  test('新块（无配对旧行）：行内缝隙按新接缝处理', () => {
+    const r = repairLines([rline([['甲', 0, 200], ['乙', 230, 400]])], [], []);
+    assert.equal(r.lines[0].words[0].end_ms, 230);
+    assert.equal(r.fixes[0].kind, 'seamGap');
+  });
+
+  test('同一字的连锁修正合并成一条明细（不出现中间值）', () => {
+    const cand = [
+      rline([['甲', 0, 1000], ['乙', 1000, 1000]]),
+      rline([['丙', 1020, 1120]])
+    ];
+    const r = repairLines(cand, cand, null);
+    assert.equal(r.fixes.length, 1);
+    assert.equal(r.fixes[0].text,
+      '第 1 块 第 2 字 乙(1000,0) → 乙(1000,20) ｜ 行末字补 50ms＋让开 30ms 行间重叠');
+    assert.equal(r.lines[0].words[1].end_ms, 1020);
+    assert.equal(r.lines[1].words[0].start_ms, 1020);
+  });
+
+  test('自动校正不会把「能存」变成「不能存」（阻断数不增加）', () => {
+    const cases = [
+      [rline([['甲', 0, 283], ['乙', 280, 840]])],
+      [rline([['甲', 0, 200], ['乙', 230, 400]])],
+      [rline([['甲', 100, 200], ['乙', 100, 200]])],
+      [rline([['甲', 300, 400], ['乙', 100, 200]])],
+      [rline([['甲', 0, 200], ['乙', 200, 600]]), rline([['丙', 500, 900]])],
+      [rline([['甲', 200, 400]]), rline([['乙', 150, 300]])],
+      [rline([['甲', 100, 100]]), rline([['乙', 50, 60]])]
+    ];
+    for (let i = 0; i < cases.length; i++) {
+      const before = checkLines(cases[i]).length;
+      const after = checkLines(repairLines(cases[i], cases[i], null).lines).length;
+      assert.ok(after <= before, 'case ' + i + '：' + before + ' -> ' + after);
+    }
+  });
+
+  test('buildDoc 也派生 win_*（纯波形路径不再把旧窗口写盘）', () => {
+    const saved = S.lines;
+    try {
+      S.lines = [rline([['甲', 0, 200]], { win_start_ms: -50, win_end_ms: 900 })];
+      const doc = buildDoc();
+      assert.equal(doc.lines[0].win_start_ms, 0);
+      assert.equal(doc.lines[0].win_end_ms, 200);
+    } finally {
+      S.lines = saved;
+    }
   });
 
   test('拆行（把下一行开头搬到上一行尾）：3ms 交叉被吸收，直接能存', () => {

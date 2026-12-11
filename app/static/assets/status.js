@@ -60,6 +60,7 @@ export function markDirty(opts) {
   }
   S.dirty = true;
   S.rev++;
+  S.autoFixes = []; /* 「已自动校正」只代表上一次保存；模型一动就不成立了 */
   updateDirtyUI();
 }
 

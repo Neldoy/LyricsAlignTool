@@ -514,6 +514,7 @@ export function resetToSaved() {
   S.preGenRev = S.rev;
   S.commitIssues = null;
   S.lastBlockSig = undefined;
+  S.autoFixes = [];
   setPrecheck(null);
   hideLint();
   clearStatus();

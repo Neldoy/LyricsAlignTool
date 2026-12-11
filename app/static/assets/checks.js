@@ -10,8 +10,16 @@
 
 var PLACEHOLDER_MARK = '※';          /* 插字占位符（任何位置都拦；「？」是无语音占位行/普通字） */
 
+/* token 语法 = QRC 语法：dur 原样输出（脏值也不夹 0，否则文案自相矛盾） */
 function tok(w, s, e) {
-  return String(w.char) + '(' + s + ',' + Math.max(0, e - s) + ')';
+  return String(w.char) + '(' + s + ',' + (e - s) + ')';
+}
+
+/* 建议的结束时刻：至少 1ms，且不越过下一个字的 start（否则会造出新的无解类） */
+function suggestEnd(start, dur, nextStart) {
+  var end = start + Math.max(1, dur);
+  if (nextStart != null && nextStart > start) end = Math.min(end, nextStart);
+  return Math.max(start + 1, end);
 }
 
 function wordTok(w) {
@@ -34,10 +42,13 @@ export function checkLine(idx, l) {
   for (var i = 0; i < m; i++) {
     if (!(w[i].end_ms > w[i].start_ms)) {
       var dur = w[i].end_ms - w[i].start_ms;
+      var nextW = w[i + 1] || null;
       out.push({
         code: 'L1', block: n, blocks: [n],
         message: '第 ' + n + ' 块第 ' + (i + 1) + ' 字「' + w[i].char + '」时长为 ' + dur + 'ms：' +
-          wordTok(w[i]) + ' → 建议 ' + tok(w[i], w[i].start_ms, w[i].start_ms + 50)
+          wordTok(w[i]) + ' → 建议 ' +
+          tok(w[i], w[i].start_ms,
+            suggestEnd(w[i].start_ms, (nextW ? nextW.start_ms - w[i].start_ms : 50), nextW && nextW.start_ms))
       });
     }
     if (i > 0 && w[i - 1].end_ms > w[i].start_ms) {
@@ -49,7 +60,7 @@ export function checkLine(idx, l) {
           message: '第 ' + n + ' 块第 ' + (i + 1) + ' 字「' + cur.char + '」start ' + cur.start_ms +
             ' 不晚于第 ' + i + ' 字「' + prev.char + '」start ' + prev.start_ms +
             '，持续时间吸收不了：' + wordTok(prev) + ' 与 ' + wordTok(cur) +
-            ' → 建议 ' + tok(cur, prev.end_ms, prev.end_ms + (cur.end_ms - cur.start_ms))
+            ' → 建议 ' + tok(cur, prev.end_ms, suggestEnd(prev.end_ms, cur.end_ms - cur.start_ms, null))
         });
       } else {
         out.push({

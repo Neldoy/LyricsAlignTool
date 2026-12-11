@@ -5,7 +5,7 @@
  *   [字幕] [ocr_start_ms, ocr_dur_ms]OCR 文本     ← 可选；括号读不出就不带括号
  *   [语音] [start_ms, dur_ms]字(start_ms,dur_ms)字(start_ms,dur_ms)...
  * 空行只是排版。块号 = 第几条 [语音] 行（方案 D11）。
- * [语音] 括号是权威窗口（D14）：解析成 winStart/winDur 持久化到模型 win_*。
+ * [语音] 括号是**派生显示项**（D14 废、D19）：生成时按首末字算，解析时照旧接受但保存会被覆盖。
  */
 'use strict';
 

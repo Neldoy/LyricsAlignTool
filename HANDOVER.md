@@ -1,6 +1,6 @@
 # 交接文档（HANDOVER）
 
-> 最后更新：2026-12-11 · 版本 1.3.0
+> 最后更新：2026-12-11 · 版本 1.3.1
 > 读者：接手的自己人或下一个 AI。先读本文件 + `docs/DESIGN.md`，改功能前看对应模块与测试。
 
 ## 1. 这个工具
@@ -127,7 +127,7 @@ run.bat                                                          # 浏览器自�
 | 行列表首次空 | 0 行也要渲染“暂无歌词行”，不能只看缓存是否非空 |
 | 抽轨旧缓存 | 源视频替换后按 sidecar（size+mtime_ns）重抽；旧缓存退回 mtime 判断 |
 | 缝隙吸收跨行会把两句焊成一行 | 行间真实存在 30/40ms 换气（`谁料皇榜-复测` 53530→53560）。吸收必须严格限制在**同一行内 + 本次新形成的相邻对**，行间缝隙一律不碰 |
-| 纯波形路径「修了又丢」 | `commitText` 只返回候选数组，`saveAll` 原本只在文本脏时回写 `S.lines`。自动校正对波形路径也必须回写，否则磁盘还是旧值、chip 却报「已自动校正」 |
+| 纯波形路径「修了又丢」 | `commitText` 只返回候选数组，`saveAll` 原本只在文本脏时回写 `S.lines`。自动校正对波形路径也必须回写（`r.fixes` 非空才回写），否则磁盘还是旧值、chip 却报「已自动校正」。**`win_*` 的派生不留 fix**，所以另在 `buildDoc()` 里再派生一次——否则「文本干净、只需重算窗口」的工程会把旧窗口原样写盘 |
 | `repairLines` 就地改会污染模型 | 纯波形路径传进来的是 `S.lines.slice()`（浅拷贝，words 是同一批对象）。repair 必须先深拷贝 word，单测锁「不改输入对象」 |
 
 ## 7. 已知限制
@@ -171,7 +171,7 @@ run.bat                                                          # 浏览器自�
 ## 9. 验证与发布
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 6 步：248/14/62/25/166/202
+workenv\python.exe scripts\run_tests.py        # 6 步：248/14/62/25/166/207
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs

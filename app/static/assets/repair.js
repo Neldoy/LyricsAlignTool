@@ -32,7 +32,9 @@ function copyLine(l) {
   }
   var out = {};
   for (var k in l) {
-    if (Object.prototype.hasOwnProperty.call(l, k)) out[k] = l[k];
+    if (!Object.prototype.hasOwnProperty.call(l, k)) continue;
+    var v = l[k];
+    out[k] = Array.isArray(v) ? v.slice() : v; /* flags 等行级数组不能与模型共享同一个对象 */
   }
   out.words = words;
   return out;
@@ -49,11 +51,12 @@ function pairCounts(line) {
   return out;
 }
 
-function fix(block, idx, kind, fromText, w, note) {
-  var label = '第 ' + (idx + 1) + ' 字';
+/* 生成一条明细；同一个字被连锁改两次（0 时长补齐 → 行间让位）时合并成一条：
+ * from 保留最早的用户原值，to 取最终值，绝不让 chip 出现用户从未输入过的中间值。 */
+function makeFix(block, idx, kind, fromText, w, note) {
   return {
-    block: block, word: idx + 1, kind: kind, from: fromText, to: wordTok(w),
-    text: '第 ' + block + ' 块 ' + label + ' ' + fromText + ' → ' + wordTok(w) + ' ｜ ' + note
+    block: block, word: idx + 1, kind: kind, from: fromText, to: wordTok(w), note: note,
+    text: '第 ' + block + ' 块 第 ' + (idx + 1) + ' 字 ' + fromText + ' → ' + wordTok(w) + ' ｜ ' + note
   };
 }
 
@@ -62,6 +65,20 @@ function fix(block, idx, kind, fromText, w, note) {
  * 返回 { lines（新数组，可安全写盘）, fixes（[fix]） }。 */
 export function repairLines(candLines, oldLines, map) {
   var fixes = [];
+  var fixAt = {}; /* block:word → fixes 下标（连锁修正合并用） */
+  function note(block, idx, kind, fromText, w, noteText) {
+    var key = block + ':' + idx;
+    var hit = fixAt[key];
+    if (hit != null) {
+      var f = fixes[hit];
+      f.to = wordTok(w);
+      f.note = f.note + '＋' + noteText;
+      f.text = '第 ' + block + ' 块 第 ' + (idx + 1) + ' 字 ' + f.from + ' → ' + f.to + ' ｜ ' + f.note;
+      return;
+    }
+    fixAt[key] = fixes.length;
+    fixes.push(makeFix(block, idx, kind, fromText, w, noteText));
+  }
   var lines = [];
   var i, k;
   var src = candLines || [];
@@ -90,7 +107,7 @@ export function repairLines(candLines, oldLines, map) {
       var add = Math.min(limit, SEAM_GAP_MS);
       var from0 = wordTok(w);
       w.end_ms = w.start_ms + add;
-      fixes.push(fix(no, k, 'zeroDur', from0, w, '按后字补齐 ' + add + 'ms'));
+      note(no, k, 'zeroDur', from0, w, (nextW ? '按后字补齐 ' : '行末字补 ') + add + 'ms');
     }
     var pairs = pairCounts(olds[oldOf[i]]);
     for (k = 1; k < ws.length; k++) {
@@ -105,7 +122,7 @@ export function repairLines(candLines, oldLines, map) {
           var fromO = wordTok(prev);
           var overlap = prev.end_ms - cur.start_ms;
           prev.end_ms = cur.start_ms;
-          fixes.push(fix(no, k - 1, 'overlap', fromO, prev, '吸收 ' + overlap + 'ms 行内重叠'));
+          note(no, k - 1, 'overlap', fromO, prev, '吸收 ' + overlap + 'ms 行内重叠');
         }
         continue;
       }
@@ -114,7 +131,7 @@ export function repairLines(candLines, oldLines, map) {
       if (!(gap > 0 && gap <= SEAM_GAP_MS)) continue;
       var fromG = wordTok(prev);
       prev.end_ms = cur.start_ms;
-      fixes.push(fix(no, k - 1, 'seamGap', fromG, prev, '补上 ' + gap + 'ms 行内缝隙'));
+      note(no, k - 1, 'seamGap', fromG, prev, '补上 ' + gap + 'ms 行内缝隙');
     }
   }
 
@@ -130,7 +147,7 @@ export function repairLines(candLines, oldLines, map) {
     var fromL = wordTok(lastA);
     var cut = lastA.end_ms - firstB.start_ms;
     lastA.end_ms = firstB.start_ms;
-    fixes.push(fix(i + 1, a.length - 1, 'l2', fromL, lastA, '让开 ' + cut + 'ms 行间重叠'));
+    note(i + 1, a.length - 1, 'l2', fromL, lastA, '让开 ' + cut + 'ms 行间重叠');
   }
 
   /* ③ 行 start/end/text 与 win_* 一律派生自首末字（D14 已废） */
