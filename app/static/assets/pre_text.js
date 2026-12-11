@@ -42,9 +42,12 @@ export function lineWindow(l) {
 
 export function preBlockText(l) {
   l = l || {};
-  var win = lineWindow(l);
-  var tokens = '';
   var words = l.words || [];
+  /* [语音] 括号是派生显示项（D14 已废）：永远按首末字生成，框里手改的括号保存后会被重算 */
+  var win = words.length
+    ? { s: r0(words[0].start_ms), e: r0(words[words.length - 1].end_ms) }
+    : lineWindow(l);
+  var tokens = '';
   for (var i = 0; i < words.length; i++) {
     var w = words[i];
     var ws = r0(w.start_ms);

@@ -128,23 +128,12 @@ def normalize(doc: dict) -> dict:
     return {"version": 2, "meta": meta, "lines": out_lines}
 
 
-def _line_window(ln: dict) -> tuple:
-    """校验用窗口：优先 win_*，缺字段时退回首末字 / 行起止（与前端一致）。"""
-    words = [w for w in (ln.get("words") or []) if isinstance(w, dict)]
-    ws = ln.get("win_start_ms")
-    we = ln.get("win_end_ms")
-    if ws is not None and we is not None:
-        return _ms(ws), _ms(we)
-    if words:
-        return _ms(words[0].get("start_ms")), _ms(words[-1].get("end_ms"))
-    return _ms(ln.get("start_ms")), _ms(ln.get("end_ms"))
-
-
 def validate_v2_doc(doc: dict) -> list:
     """后端镜像体检：返回 warnings（只报警、不阻断，方案 §3）。
 
-    判据与前端 checks.js 的 L1/L2 一致：行窗口正时长、首末字在窗口内、
-    每字正时长、相邻字不交叉、相邻行不倒挂（文本顺序，不排序）。
+    判据与前端 checks.js 的 L1/L2 一致：每字正时长、相邻字不交叉、相邻行不倒挂
+    （文本顺序，不排序）。窗口判据已删（D14 废）：win_* 是首末字的派生显示字段，
+    由前端 repair.js 在保存时无条件重算，后端不再当判据用。
     后端不做第二道闸门：前端过了、后端拒会造成双真相，历史脏数据也会永远存不回去。
     """
     warnings: list = []
@@ -165,39 +154,24 @@ def validate_v2_doc(doc: dict) -> list:
             if str(w.get("char") or "") == INSERT_PLACEHOLDER:
                 warnings.append(f"第 {no} 块第 {k + 1} 字还是插字占位符「※」，先改成真正的字")
 
-        win_s, win_e = _line_window(ln)
         first, last = words[0], words[-1]
         start = common.as_int(first.get("start_ms"))
         end = common.as_int(last.get("end_ms"))
-        if not (win_e > win_s):
-            warnings.append(f"第 {no} 块行时长为 {win_e - win_s}ms（窗口 {win_s}–{win_e}）")
-        else:
-            if start < win_s:
-                warnings.append(
-                    f"第 {no} 块首字「{first.get('char') or ''}」{start}"
-                    f" 早于本行窗口起点 {win_s}"
-                )
-            if end > win_e:
-                warnings.append(
-                    f"第 {no} 块末字「{last.get('char') or ''}」结束于 {end}，"
-                    f"超出本行窗口终点 {win_e}"
-                )
-            for k, w in enumerate(words):
-                ws = common.as_int(w.get("start_ms"))
-                we = common.as_int(w.get("end_ms"))
-                if not (we > ws):
-                    warnings.append(f"第 {no} 块第 {k + 1} 字「{w.get('char') or ''}」时长为 {we - ws}ms（{ws}）")
-                if k > 0:
-                    p = words[k - 1]
-                    pe = common.as_int(p.get("end_ms"))
-                    if pe > ws:
-                        warnings.append(
-                            f"第 {no} 块第 {k + 1} 字「{w.get('char') or ''}」{ws}–{we} 与第 {k} 字"
-                            f"「{p.get('char') or ''}」{common.as_int(p.get('start_ms'))}–{pe}"
-                            f" 交叉（重叠 {pe - ws}ms）"
-                        )
-        # L2 用行区间（首字 start / 末字 end）判断，与前端 checkBetween 一致；
-        # 窗口为 0 的行只跳过它自己的 L1，不阻断与相邻行的 L2。
+        for k, w in enumerate(words):
+            ws = common.as_int(w.get("start_ms"))
+            we = common.as_int(w.get("end_ms"))
+            if not (we > ws):
+                warnings.append(f"第 {no} 块第 {k + 1} 字「{w.get('char') or ''}」时长为 {we - ws}ms（{ws}）")
+            if k > 0:
+                p = words[k - 1]
+                pe = common.as_int(p.get("end_ms"))
+                if pe > ws:
+                    warnings.append(
+                        f"第 {no} 块第 {k + 1} 字「{w.get('char') or ''}」{ws}–{we} 与第 {k} 字"
+                        f"「{p.get('char') or ''}」{common.as_int(p.get('start_ms'))}–{pe}"
+                        f" 交叉（重叠 {pe - ws}ms）"
+                    )
+        # L2 用行区间（首字 start / 末字 end）判断，与前端 checkBetween 一致。
         if prev is not None:
             p_start, p_end = prev
             if p_end > p_start and end > start and p_end > start:

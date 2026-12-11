@@ -1,49 +1,64 @@
 /* checks.js — 职责：行时间校验（L1 行内 / L2 行间 / 导出体检），纯函数、无 DOM。
- * 依赖：pre_text.js（lineWindow）。
+ * 依赖：无。
  *
- * L1 与 L2 用同一套算法：首尾边界 + 相邻不重叠，不排序（方案 D13）。
- * 判据是单向的 a.end > b.start，同时抓重叠与倒挂。
+ * L1 与 L2 用同一套算法：按文本顺序判、不排序（D13），判据是单向的 a.end > b.start。
+ * 窗口判据已删（D14 废）：win_* 是首末字的派生显示字段，repair.js 保存时无条件重算。
+ * 能自动校正的（交叉 / 新接缝缝隙 / 0 时长字 / 行间重叠）在 repair.js 处理，这里只报修不掉的。
+ * 文案统一用 QRC token 语法「字(开始,持续)」，并尽量给出算好的建议值，用户不必自己做减法。
  * 每条问题 { code, block, blocks, message }：block = 定位用的块号（1 起），blocks = 涉及的块号。 */
 'use strict';
 
-import { lineWindow } from './pre_text.js';
-
 var PLACEHOLDER_MARK = '※';          /* 插字占位符（任何位置都拦；「？」是无语音占位行/普通字） */
 
-/* L1：只看这一行自己。行区间取 start_ms/end_ms，窗口取 lineWindow。 */
+function tok(w, s, e) {
+  return String(w.char) + '(' + s + ',' + Math.max(0, e - s) + ')';
+}
+
+function wordTok(w) {
+  return tok(w, w.start_ms, w.end_ms);
+}
+
+/* L1：只看这一行自己。 */
 export function checkLine(idx, l) {
   var n = idx + 1;
   var w = (l && l.words) || [];
   if (!w.length) {
-    return [{ code: 'L1', block: n, blocks: [n], message: '第 ' + n + ' 块没有任何字——想留空位请写 ？(start,dur)' }];
+    return [{
+      code: 'L1', block: n, blocks: [n],
+      message: '第 ' + n + ' 块[语音]行没有任何字：把字搬回来，或删掉这条 [语音] 行（想留空位请写 ？(start,dur)）'
+    }];
   }
   var out = [];
-  var win = lineWindow(l);
   var m = w.length;
-  /* 判据 1：行必须有正时长 */
-  if (!(win.e > win.s)) {
-    out.push({ code: 'L1', block: n, blocks: [n], message: '第 ' + n + ' 块行时长为 ' + (win.e - win.s) + 'ms（窗口 ' + win.s + '–' + win.e + '）——给它一个长度，或整行删掉' });
-    return out;
-  }
-  /* 判据 2 / 3：首字不早于窗口起点、末字不晚于窗口终点 */
-  if (w[0].start_ms < win.s) {
-    out.push({ code: 'L1', block: n, blocks: [n], message: '第 ' + n + ' 块首字「' + w[0].char + '」' + w[0].start_ms + ' 早于本行窗口起点 ' + win.s });
-  }
-  if (w[m - 1].end_ms > win.e) {
-    out.push({ code: 'L1', block: n, blocks: [n], message: '第 ' + n + ' 块末字「' + w[m - 1].char + '」结束于 ' + w[m - 1].end_ms + '，超出本行窗口终点 ' + win.e });
-  }
-  /* 判据 4 / 5：每字正时长；相邻字不交叉、不倒挂 */
+  /* 判据：每字正时长；相邻字不交叉、不倒挂（后者 dur 数学上无解，得人来修） */
   for (var i = 0; i < m; i++) {
     if (!(w[i].end_ms > w[i].start_ms)) {
-      out.push({ code: 'L1', block: n, blocks: [n], message: '第 ' + n + ' 块第 ' + (i + 1) + ' 字「' + w[i].char + '」时长为 0ms（' + w[i].start_ms + '）' });
-    }
-    if (i > 0 && w[i - 1].end_ms > w[i].start_ms) {
+      var dur = w[i].end_ms - w[i].start_ms;
       out.push({
         code: 'L1', block: n, blocks: [n],
-        message: '第 ' + n + ' 块第 ' + (i + 1) + ' 字「' + w[i].char + '」' + w[i].start_ms + '–' + w[i].end_ms +
-          ' 与第 ' + i + ' 字「' + w[i - 1].char + '」' + w[i - 1].start_ms + '–' + w[i - 1].end_ms +
-          ' 交叉（重叠 ' + (w[i - 1].end_ms - w[i].start_ms) + 'ms）'
+        message: '第 ' + n + ' 块第 ' + (i + 1) + ' 字「' + w[i].char + '」时长为 ' + dur + 'ms：' +
+          wordTok(w[i]) + ' → 建议 ' + tok(w[i], w[i].start_ms, w[i].start_ms + 50)
       });
+    }
+    if (i > 0 && w[i - 1].end_ms > w[i].start_ms) {
+      var prev = w[i - 1];
+      var cur = w[i];
+      if (cur.start_ms <= prev.start_ms) {
+        out.push({
+          code: 'L1', block: n, blocks: [n],
+          message: '第 ' + n + ' 块第 ' + (i + 1) + ' 字「' + cur.char + '」start ' + cur.start_ms +
+            ' 不晚于第 ' + i + ' 字「' + prev.char + '」start ' + prev.start_ms +
+            '，持续时间吸收不了：' + wordTok(prev) + ' 与 ' + wordTok(cur) +
+            ' → 建议 ' + tok(cur, prev.end_ms, prev.end_ms + (cur.end_ms - cur.start_ms))
+        });
+      } else {
+        out.push({
+          code: 'L1', block: n, blocks: [n],
+          message: '第 ' + n + ' 块第 ' + (i + 1) + ' 字「' + cur.char + '」与第 ' + i + ' 字「' + prev.char +
+            '」交叉（重叠 ' + (prev.end_ms - cur.start_ms) + 'ms）：' + wordTok(prev) + ' 与 ' + wordTok(cur) +
+            ' → 建议 ' + tok(prev, prev.start_ms, cur.start_ms)
+        });
+      }
     }
   }
   return out;
@@ -58,9 +73,15 @@ export function checkBetween(lines) {
     if (!a.words || !a.words.length || !b.words || !b.words.length) continue;
     if (a.end_ms <= a.start_ms || b.end_ms <= b.start_ms) continue;
     if (a.end_ms > b.start_ms) {
+      var lastA = a.words[a.words.length - 1];
+      var firstB = b.words[0];
       out.push({
         code: 'L2', block: i + 2, blocks: [i + 1, i + 2],
-        message: '第 ' + (i + 2) + ' 块与第 ' + (i + 1) + ' 块时间交叉或倒挂（第 ' + (i + 1) + ' 块结束 ' + a.end_ms + ' > 第 ' + (i + 2) + ' 块开始 ' + b.start_ms + '）'
+        message: '第 ' + (i + 2) + ' 块与第 ' + (i + 1) + ' 块时间交叉或倒挂：第 ' + (i + 1) + ' 块末字 ' +
+          wordTok(lastA) + ' 与第 ' + (i + 2) + ' 块首字 ' + wordTok(firstB) +
+          (firstB.start_ms > lastA.start_ms
+            ? ' → 建议 ' + tok(lastA, lastA.start_ms, firstB.start_ms)
+            : '，持续时间吸收不了，请挪一侧 start')
       });
     }
   }
@@ -85,11 +106,10 @@ export function issueLabel(issue) {
   if (code === 'BE') return '后端体检';
   if (code === 'L2') return '行时间重叠/倒挂';
   if (code === 'L1') {
-    if (/行时长为 0ms/.test(msg)) return '行时长为 0';
-    if (/交叉|重叠/.test(msg)) return '字块重叠';
-    if (/时长为 0ms/.test(msg)) return '字时长为 0';
-    if (/窗口起点|窗口终点/.test(msg)) return '字超出本行窗口';
     if (/没有任何字/.test(msg)) return '空行没有字';
+    if (/吸收不了/.test(msg)) return '字时间倒挂';
+    if (/交叉|重叠/.test(msg)) return '字块重叠';
+    if (/时长/.test(msg)) return '字时长为 0';
     return '行内时间问题';
   }
   return '时间问题';

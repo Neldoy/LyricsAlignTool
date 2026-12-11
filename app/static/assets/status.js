@@ -199,4 +199,38 @@ export function syncEditorBadge() {
   el.editorState.classList.toggle('err', cls === 'err');
   el.editorState.title = title;
   syncLintSummary();
+  syncAutoFixChip();
+}
+
+/* 「已自动校正 N 处」小标签 + 明细浮层（DESIGN D19）：只报上次保存时被 repair.js 改过的地方，
+ * 下一次编辑就清掉（editor.js 的 input 处理）。点开逐条看「改前 → 改后」，数字可对账。 */
+var autoFixSig = null;
+
+export function syncAutoFixChip() {
+  var chip = el.autoFixChip;
+  if (!chip) return;
+  var fixes = S.autoFixes || [];
+  var sig = fixes.map(function (f) { return f.text; }).join('\n');
+  if (sig === autoFixSig) return;
+  autoFixSig = sig;
+  var pop = el.autoFixPop;
+  var list = el.autoFixList;
+  if (!fixes.length) {
+    chip.hidden = true;
+    if (pop) pop.hidden = true;
+    if (list) list.replaceChildren();
+    return;
+  }
+  chip.textContent = '已自动校正 ' + fixes.length + ' 处';
+  chip.title = fixes.map(function (f) { return f.text; }).join('\n');
+  chip.hidden = false;
+  if (!list) return;
+  var frag = document.createDocumentFragment();
+  for (var i = 0; i < fixes.length; i++) {
+    var item = document.createElement('div');
+    item.className = 'lint-item';
+    item.textContent = fixes[i].text;
+    frag.appendChild(item);
+  }
+  list.replaceChildren(frag);
 }

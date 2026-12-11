@@ -45,7 +45,7 @@ data/<项目名>/
 - `words[].char` 是 ASR token 文本：通常一个汉字，也允许英文词/多字 token（`Feel`、`你好`）；编辑器格式 `token(start,dur)` 由括号定界。
 - `ocr_*`/`asr_raw_text`/`kind`/`aligned`/`flags` 是扩展字段，加载→编辑→保存全程保留；`kind` 取值：`ocr` / `placeholder` / `orphan`（预处理链路）、`qrc`（QRC 导入，`ocr_text` 为空、`aligned=true`）。
 - `meta.source`：`ocr+asr`（对比文件）或 `qrc`（QRC 导入）；QRC 工程的 `meta.ocr_filename` 存 QRC 输入文件名，交付名靠它推导。
-- `win_start_ms/win_end_ms` 是 `[语音]` 括号的权威窗口，只服务编辑器显示与 L1 校验，**导出不读**；缺字段时前端按首末字兜底。
+- `win_start_ms/win_end_ms` 是**派生显示字段**（D14 已废，D19）：恒等于首末字，保存时无条件重算；文本框里的 `[语音]` 括号只是展示，**不参与任何判据、导出不读**。
 - 文本框提交时窗口跟随（`text_sync.boundaryWindow`）：与旧行配对且首/末字的「字 + 时间」变化时，越界才扩、回缩收紧；边界字没动时采信文本框括号；新增/粘贴块不跟随。
 - 占位符：单个 `？` = 无语音占位行（导出过滤）；`※` = 编辑器插字占位符（导出前必须拦）。
 
@@ -58,10 +58,11 @@ data/<项目名>/
 | D6 | 文本区 ↔ 波形区双向自动保存；切区失败整次点击作废 |
 | D11 | 一条 `[语音]` 行 = 一行歌词；块号 = 第几条 `[语音]` 行 |
 | D13 | L1/L2 按文本顺序判，不排序；首尾相接放行 |
-| D14 | `[语音]` 括号是权威窗口 `win_*`，行首末字变化才跟随 |
+| D14 | ~~`[语音]` 括号是权威窗口 `win_*`，行首末字变化才跟随~~ → 被 **D19** 废止：`win_*` 改为首末字的派生显示字段 |
 | D16 | 切区闸门通过后才更新 `activeZone`；失败保留原区 |
 | D17 | 加载时丢弃「有文本、无字」的行，模型不存在真空行 |
 | D18 | 联动拖动「推不拉」：只有把边界推进紧贴邻居的方向才带走邻居（拖 start 向左改前字 end、拖 end 向右改后字 start），反方向＝单侧造缺口；只带紧邻一个、不跨行；可移动范围以邻居缩到 1ms 为界，中间毫秒值原样生效 |
+| D19 | 保存前自动校正（`repair.js`）：**start 是准的、dur 是不准的，只改 dur 不动 start**。行内交叉＝缩短前字；行间交叉＝缩短前一末字；0 时长字＝按后字补齐（≤50ms）；**新接缝**（本次提交才变相邻的两字）≤50ms 的缝隙＝拉长前字。既有接缝的缝隙一律不动（真实数据，用户可能有意留），行间缝隙从不吸收。`win_*` 无条件重算成首末字。dur 数学无解的三类（同 start / 倒挂 / 行间压到 ≤0）原样不动，交给 L1/L2 报错并给算好的建议值 |
 
 ## 2. HTTP API
 
@@ -77,7 +78,7 @@ data/<项目名>/
 | GET | `/api/projects/<id>/audio?track=n` | 抽第 n 轨到 `.cache/aN.m4a`；源 size+mtime_ns 变了才重抽（sidecar） |
 | GET | `/api/projects/<id>/peaks?track=n` | `{duration_ms,points≤8000}`；按源 size+mtime_ns 缓存 `.cache/*.peaks*.json` |
 | GET | `/api/projects/<id>/lyrics` | 返回 lyrics.json；无文件返回空 v2 文档（不落盘） |
-| POST | `/api/projects/<id>/lyrics/save` | 唯一保存入口：normalize → 写 json → 重写 QRC；返回 `{doc,qrc_name,first_ms,warnings}`；warnings 只报警 |
+| POST | `/api/projects/<id>/lyrics/save` | 唯一保存入口：normalize → 写 json → 重写 QRC；返回 `{doc,qrc_name,first_ms,warnings}`；warnings 只报警（窗口类判据已随 D19 删除） |
 | GET | `/api/projects/<id>/lyrics/export` | 返回当前 QRC；缺失或 json 更新时现场重生成；下载名同文件名 |
 
 QRC 口径：`[ti:未知]`、`[ar:]` 空、`[al:未知专辑]`、`[by:]` 空；`SaveTime` 按末行 end 向上取整；无语音占位行过滤；文件由 `lyrics_format.lyrics_to_qrc` 统一序列化。
@@ -105,9 +106,9 @@ main.wave-row  grid 220px + 1fr
   左 .line-list（行列表） | 右 #waveWrap/#waveCanvas + #waveScroll + #wordCanvas + .player-bar
 ```
 
-**DOM id**（B 端固定）：`#btnHome #topTitle #btnExport #trackSel #zoomFit #btnZoomLine #video #stage #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWordPrev #btnAddWordNext #btnDelWord #wordWrap #wordCanvas #wordEdit #lineList #lineCount #editorPanel #editorState #btnEditorSync #lintSummary #lintPop #lintPopList #draftLint #draftWrap #draftHl #draftMirror #draftCaret #draftEditor #draftGutter #draftGutterInner #draftGrid #draftGridInner #ocrCopy #btnPlay #player #timeCur #timeTotal #speedSel #loopChip #btnLoopClear #toast #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
+**DOM id**（B 端固定）：`#btnHome #topTitle #btnExport #trackSel #zoomFit #btnZoomLine #video #stage #waveWrap #waveCanvas #waveScroll #waveScrollThumb #waveTools #btnSync #btnAddWordPrev #btnAddWordNext #btnDelWord #wordWrap #wordCanvas #wordEdit #lineList #lineCount #editorPanel #editorState #btnEditorSync #lintSummary #lintPop #lintPopList #draftLint #draftWrap #draftHl #draftMirror #draftCaret #draftEditor #draftGutter #draftGutterInner #draftGrid #draftGridInner #autoFixChip #autoFixPop #autoFixList #ocrCopy #btnPlay #player #timeCur #timeTotal #speedSel #loopChip #btnLoopClear #toast #startMask #startVideo #startLyric #startName #btnStartUpload #startStatus #startList`
 
-入口只有 `index.html → assets/main.js`（`type="module"`）；无普通 script、无全局业务函数。22 个模块：`state/util/status/model/viewport/editor/pre_text/text_sync/checks/draft/lines/editing/playback/project/api/canvas/wave-view/word-bar/hosts/keyboard/debug/main`。允许的函数级循环：`editor↔lines`、`lines↔playback`、`playback→editing→lines`；共享视图只经 `state.js` 的 `rt.view/rt.bar`。
+入口只有 `index.html → assets/main.js`（`type="module"`）；无普通 script、无全局业务函数。23 个模块：`state/util/status/model/viewport/editor/pre_text/text_sync/checks/repair/draft/lines/editing/playback/project/api/canvas/wave-view/word-bar/hosts/keyboard/debug/main`。允许的函数级循环：`editor↔lines`、`lines↔playback`、`playback→editing→lines`；共享视图只经 `state.js` 的 `rt.view/rt.bar`。
 
 ## 4. 交互规格
 
@@ -125,16 +126,22 @@ main.wave-row  grid 220px + 1fr
 
 ### 4.3 校验分级
 
-- **L0 语法**：按 `[语音]` 行配对解析，一次收集（最多显示 5 条 + 还有 N 条）；空文本/无 `[语音]` 行拒绝提交。
-- **L1 行内**：窗口正时长；首字 ≥ 窗口起点、末字 ≤ 窗口终点；每字正时长；相邻字 `prev.end ≤ cur.start`。
-- **L2 行间**：文本顺序相邻行 `a.end > b.start` 阻断；首尾相接放行；不排序。
+**顺序**：L0 语法 → `mergeLines` 结构合并 → **`repair.js` 自动校正（D19）** → L1/L2 → 全过才改模型。
+
+- **先自动校正，再判**：能修的一律不报、不留痕地修好，只在 `#autoFixChip` 里列明细（`第 7 块 第 5 字 罩(66720,283) → (66720,280) ｜ 吸收 3ms 行内重叠`）。预检与提交共用同一个 `repairLines()`，所以打字时不会因为 3ms 噪声变红。
+- **L0 语法**：按 `[语音]` 行配对解析，一次收集（最多显示 5 条 + 还有 N 条）；空文本/无 `[语音]` 行 / `[语音]` 行没有任何字 拒绝提交。
+- **L1 行内**（窗口判据已删，D19）：每字正时长；相邻字 `prev.end ≤ cur.start`。交叉会被自动修掉，能走到 L1 的只剩 dur 数学无解的两类：**同 start / 倒挂**。
+- **L2 行间**：文本顺序相邻行 `a.end > b.start`；交叉会被自动修掉（缩短前一末字），走不到的只剩压到 ≤0 的一类。
+- **文案规格**：统一用 QRC token 语法 `字(开始,持续)`，不再出现 `66720–67003` 这种区间（用户不必自己做减法），并尽量给出**算好的建议值**：`…甲(100,100) 与 乙(150,100) → 建议 甲(100,50)`；无解三类给后字让位的建议 `→ 建议 乙(200,100)`。
+- **导出前体检**（`checkModel`）：干净工程里若存在能自动校正的历史脏值，导出会先走一次保存把修正落盘，再体检下载。
 - **只警告不阻断**：行时长 <500ms、时间越出 `[0,duration_ms]`（左列表 title）。
 - `※` 在文本路径由 L0 拦；纯波形路径保存时后端 warnings 提示，导出前无条件体检拦截。
-- 问题展示：`#draftLint` 常驻第一条 + 还有 N 条；`#lintSummary` 显示「第 N 块 · 类型」，点开 `#lintPop` 定位；行号槽红点。
-- **已知盲区**：① 一行 8 个字全挤在行首 100ms 内，只要各自正时长/有序/在窗口内，L1/L2 都会放行（只提示行时长 <500ms）；判据只约束首末边界，不约束密度。② `[字幕]` 括号读不出时 `ocr_*` 置空、不猜不报错（D3 装饰行）。③ 不引入“变更集”：历史数据本身带重叠时，改任何行都会被那两行挡住，先修数据。
+- 问题展示：`#draftLint` 常驻第一条 + 还有 N 条；`#lintSummary` 显示「第 N 块 · 类型」，点开 `#lintPop` 定位；行号槽红点；已自动校正的在 `#autoFixChip`（绿标签，点开 `#autoFixPop`），下一次编辑即消失。
+- **已知盲区**：① 一行 8 个字全挤在行首 100ms 内，只要各自正时长/有序，L1/L2 都会放行（只提示行时长 <500ms）；判据只约束单调性，不约束密度。② `[字幕]` 括号读不出时 `ocr_*` 置空、不猜不报错（D3 装饰行）。③ 不引入“变更集”：**既有接缝**上的缝隙永远不吸收（可能是用户有意留的），只有本次提交才变相邻的两字（搬字/插字/删中间字造出的接缝）≤50ms 的缝隙才会补上。
 
 ### 4.4 文本/字编辑
 
+- 跨行搬字（拆行/并行）：**不提供命令**，做法就是在文本框里把 `字(start,dur)` 从一个 `[语音]` 行剪切到相邻行——被搬的字 `start/dur` 原样保留，接缝上的交叉/小缝隙由 `repair.js` 兜住；`[字幕]`/`ocr_*` 原样挂在原行上（D3 装饰行，不影响导出）。
 - 改字：双击字块或 `Enter`；1 字替换，N>1 字在 `[start,end)` 内均分拆字；字里禁止英文括号。
 - 前/后添字：`※` 占位；空隙 ≥50ms 填满空隙，<50ms 或行首/行末分走当前字 40%；每字至少 1ms，放不下不动。
 - 删字：只剩一个字时连行一起删。
@@ -160,12 +167,13 @@ main.wave-row  grid 220px + 1fr
 
 - 块号 = 第几条 `[语音]` 行，与左列表序号一致；`[字幕]` 标在语音行上方；空行只排版。
 - 行号槽/分隔线用 `#draftMirror` 逐逻辑行量 `offsetTop`（软折行不能按 `\n` 数）；编辑器 <380px 隐藏号列；`buildPreText` 前置一个空行给块 1 胶囊槽位。
-- 保存 = 提交：`commitText()` 依次 L0 → `mergeLines` → L1/L2，全过才改 `S.lines` 并 `saveAll()`；任一步失败模型与文本都不动。
-- 波形路径（文本不脏）候选行 = 当前模型，仍跑 L1/L2；波形编辑在改动当下按行 `syncLineWindow`，保存不整表重算。
+- 保存 = 提交：`commitText()` 依次 L0 → `mergeLines` → **`repairLines` 自动校正（D19）** → L1/L2，全过才改 `S.lines` 并 `saveAll()`；任一步失败模型与文本都不动（自动校正的结果也一并丢弃）。
+- 波形路径（文本不脏）候选行 = 当前模型，同样过 `repairLines` + L1/L2；波形编辑在改动当下按行 `syncLineWindow`，保存不整表重算。
+- `[语音]` 括号永远由首末字生成（`preBlockText`），用户在框里改括号保存后会被重算回真实值，chip 里会记一条「括号按首末字重算」的明细。
 - 文本脏 ⇒ 波形区锁定（D2）：拖边界/添删字/改字/改时间快捷键/模型撤销全部无效；播放、切轨、缩放、走字、换行、点列表/波形仍可用。切区先跑提交检测，失败则整次点击作废（D16）；通过后 `flushZones()`，闸门结果复用给 `saveAll`。
 - 切行预检：光标跨块时只读跑 L0+L1+L2，更新红点/角标/摘要，不阻断不落盘；只有 `[字幕]`/空行时与提交同口径报 L0。
 - 草稿：`localStorage` 按工程 id、输入防抖 1s；进入工程时询问恢复；提交/放弃/删工程清除；`#draftLint` 可「还原到已保存版本」。
-- 状态角标 `#editorState`：未载入 / 未提交·波形区已锁定 / N 个问题 / 有修改 / 已保存 / 保存中 / 保存失败。载入失败要解锁编辑器（空模型保存仍会被 L0 拦）。
+- 状态角标 `#editorState`：未载入 / 未提交·波形区已锁定 / N 个问题 / 有修改 / 已保存 / 保存中 / 保存失败；同一行右侧的 `#autoFixChip` 只报「本次保存自动校正了哪几处」。载入失败要解锁编辑器（空模型保存仍会被 L0 拦）。
 - 三向联动：唯一 `S.curLine`；光标跨块/点列表/点字块/方向键都选择该行并 seek；播放推进跨行时列表/波形/高亮一起换；编辑即暂停；文本框聚焦时不抢光标。
 - 脏期块数 ≠ 模型行数时禁用索引型联动，只滚列表/给波形展开。
 - 字幕→语音胶囊 `#ocrCopy`：当前块 OCR 汉字数 = 单字 token 数且内容不同时浮出；只改当前块文本、时间不动、不自动保存；`execCommand('insertText')` 保原生撤销。
@@ -194,4 +202,4 @@ main.wave-row  grid 220px + 1fr
 2. 拖边界/改字/添删字 → 保存 → 重开一致；导出 QRC 与 `lyrics_to_qrc` 字节口径一致。
 3. 键盘、撤销/重做、切区自动保存、只读锁定生效。
 4. QRC / 纯文本 / `[语音]`-only 三类输入的拒绝与接受口径见 §2；缺 `lyrics_ocr.txt` 与 `lyrics_qrc_in.txt` 的工程不进列表。
-5. `workenv\python.exe scripts\run_tests.py` 全绿（当前 248/14/62/25/146/179）。
+5. `workenv\python.exe scripts\run_tests.py` 全绿（当前 248/14/62/25/166/202）。

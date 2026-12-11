@@ -402,6 +402,14 @@ body.split-dragging * { cursor: row-resize !important; }
 .lint-summary[hidden] { display: none; }
 .lint-summary:hover { background: #ffefd1; }
 
+/* 「已自动校正 N 处」：与问题摘要同一形制，绿系（不是问题、是已处理） */
+.autofix-chip {
+  border-color: #9ed0a0;
+  background: #f0f9f1;
+  color: #2d6b33;
+}
+.autofix-chip:hover { background: #e2f3e4; }
+
 /* 问题浮层：右上角摘要下方，列出全部问题；每条可点、定位到块 */
 .lint-pop {
   position: absolute;

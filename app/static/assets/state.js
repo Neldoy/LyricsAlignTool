@@ -32,6 +32,7 @@ export const S = {
   /* ---- 提交语义（12-03）：行时间校验 + 草稿/回收站 ---- */
   precheck: null,          // 切行预检结果（问题数组；null = 未跑/已清），只显示不阻断
   commitIssues: null,      // 最近一次提交被拦的问题（锁定提示文案用）
+  autoFixes: [],           // 最近一次成功保存时被自动校正的地方（repair.js 的 fixes）
   lastBlockSig: undefined, // 上次已提示过的问题集合签名（同集合不重复弹）
   lineBin: {}              // 本次会话被删行的扩展字段回收站（按签名）
 };

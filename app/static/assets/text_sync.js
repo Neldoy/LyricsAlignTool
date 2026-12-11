@@ -4,8 +4,8 @@
  * 方案 §5：语音行数可与模型行数不等；按"逐字文本"签名做 LCS 锚定，
  * 锚点之间的剩余旧行与新块按顺序一对一配对（视为同一行改了内容，保留 kind /
  * asr_raw_text / flags / aligned）；多出的旧行进回收站（bin），多出的新块 kind='manual'。
- * ocr_* 永远以文本块为准；win_* 采信文本块括号，仅当配对的旧行首/末字变化时
- * 由 boundaryWindow 跟随（D3 / D14）。行数与顺序严格跟随文本。 */
+ * ocr_* 永远以文本块为准；win_* 是派生显示字段（D14 已废）= 首末字。
+ * 行数与顺序严格跟随文本。 */
 'use strict';
 
 import { copyWords } from './model.js';
@@ -103,42 +103,18 @@ export function lcsPairs(a, b) {
   return out;
 }
 
-/* 边界字增删时让窗口跟随（方案 §3.2/§3.3）：只比首/末字的「字 + 时间」，
- * 变化时越界才扩、回缩就收紧；边界字没动时原样采信文本框括号。
- * 不做「窗口必须包住字」的兜底，字本身的问题留给 L1 逐字判据。 */
-export function boundaryWindow(oldWords, newWords, typedS, typedE) {
-  var s = typedS;
-  var e = typedE;
-  if (!oldWords || !oldWords.length || !newWords || !newWords.length) return { s: s, e: e };
-
-  var o0 = oldWords[0];
-  var n0 = newWords[0];
-  if (n0.char !== o0.char || n0.start_ms !== o0.start_ms) {
-    if (n0.start_ms < o0.start_ms) s = Math.min(typedS, n0.start_ms);
-    else if (n0.start_ms > o0.start_ms) s = n0.start_ms;
-  }
-
-  var oL = oldWords[oldWords.length - 1];
-  var nL = newWords[newWords.length - 1];
-  if (nL.char !== oL.char || nL.end_ms !== oL.end_ms) {
-    if (nL.end_ms > oL.end_ms) e = Math.max(typedE, nL.end_ms);
-    else if (nL.end_ms < oL.end_ms) e = nL.end_ms;
-  }
-  return { s: s, e: e };
-}
-
-/* 一个文本块 → 一行模型；src = 配对的旧模型行（继承扩展字段 + 边界窗口基线），
- * 新增块 / 从回收站恢复时只传扩展字段对象或 null。 */
+/* 一个文本块 → 一行模型；src = 配对的旧模型行（继承扩展字段），
+ * 新增块 / 从回收站恢复时只传扩展字段对象或 null。
+ * 窗口（D14 已废）：恒等于首末字，文本框里的括号只是展示用。 */
 function buildLine(b, src) {
   var words = copyWords(b.words);
-  var win = boundaryWindow(src && src.words, words, b.winStart, b.winEnd);
   var line = {
     start_ms: words[0].start_ms,
     end_ms: words[words.length - 1].end_ms,
     text: b.text,
     words: words,
-    win_start_ms: win.s,
-    win_end_ms: win.e,
+    win_start_ms: words.length ? words[0].start_ms : b.winStart,
+    win_end_ms: words.length ? words[words.length - 1].end_ms : b.winEnd,
     ocr_text: b.ocrText,
     ocr_start_ms: b.hasOcr ? b.ocrStart : null,
     ocr_end_ms: b.hasOcr ? b.ocrStart + Math.max(0, b.ocrDur) : null,

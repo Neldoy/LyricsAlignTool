@@ -12,6 +12,7 @@ import { renderPreText, applyEditorUI, editorValue, commitText, cancelStash, may
 import { refresh, followPlayhead, syncLineCount } from './lines.js';
 import { closeWordEditor } from './editing.js';
 import { checkModel } from './checks.js';
+import { repairLines } from './repair.js';
 import { mapCurrent } from './text_sync.js';
 import { clearDraft } from './draft.js';
 
@@ -294,7 +295,8 @@ function normalizeLines(list) {
 
 /* 导入 / 载入后的只读体检（§8.4）：不阻断，但让人知道"这份数据一保存就会被拦" */
 function reportHealth(lines) {
-  var issues = checkModel(lines);
+  /* 自动校正能吸收的问题不算「一保存就会被拦」（map=null：既有接缝，不会改任何既有缝隙） */
+  var issues = checkModel(repairLines(lines, lines, null).lines);
   if (!issues.length) return;
   setStatus('数据体检：' + issues[0].message + (issues.length > 1 ? '（还有 ' + (issues.length - 1) + ' 条）' : ''), true,
     issues.map(function (i) { return i.message; }).join('\n'));
@@ -385,6 +387,7 @@ function applySavedDoc(doc, hadWin) {
 function reportCommitFailure(r) {
   S.commitIssues = r.issues;
   S.precheck = r.issues.length ? r.issues : null;
+  S.autoFixes = [];
   showLint(r.issues, r.total || r.issues.length);
   invalidateGutter();
   updateDirtyUI();
@@ -434,7 +437,16 @@ export function saveAll(precommit) {
   /* 纯波形路径：文本框是模型的派生视图，可能还没跟上（模型刚改完，rAF 重生成还没跑）。
    * 先同步再记 submitted，否则响应回来时会把这次重生成误判成"保存期间有新修改"、
    * 让已经落盘的保存停在脏状态（切区自动保存紧跟一次波形微调时必现）。 */
-  if (!r.textDirty) renderPreText(false);
+  if (!r.textDirty) {
+    /* 纯波形路径的自动校正要落进模型：commitText 给的是候选数组，不回写就等于修了又丢，
+     * 磁盘上仍是旧值、chip 却报「已自动校正」。 */
+    if (r.fixes && r.fixes.length) {
+      S.lines = r.lines;
+      markDirty({ noPause: true });
+      refresh(true);
+    }
+    renderPreText(false);
+  }
   var rev = S.rev;               /* 本次请求对应的模型版本 */
   var submitted = editorValue(); /* 本次请求对应的文本框内容（防在途输入被覆盖） */
   var hadWin = S.lines.some(function (l) { return l.win_start_ms != null; });
@@ -451,6 +463,7 @@ export function saveAll(precommit) {
     }
     var doc = (res && res.doc) ? res.doc : res;
     clearStatus(); /* 先清掉“保存中…”；applySavedDoc 若发现后端没重启还会再写错误状态 */
+    S.autoFixes = (r && r.fixes) || []; /* 本次被自动校正的地方（角标 chip 明细） */
     applySavedDoc(doc, hadWin);
     var warns = (res && Array.isArray(res.warnings)) ? res.warnings : [];
     if (warns.length) {
@@ -469,6 +482,7 @@ export function saveAll(precommit) {
       return false;
     }
     /* 模型已是合并结果：先把文本重生成到与模型一致（解锁），再报失败 */
+    S.autoFixes = (r && r.fixes) || [];
     renderPreText(true);
     syncLineCount();
     updateDirtyUI();

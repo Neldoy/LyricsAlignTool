@@ -15,6 +15,7 @@ import { adoptCaretLine, selectLine, focusLineSoft, linkageMismatch, syncLineCou
 import { buildPreText, parsePreText, preBlockMeta, preBlockAtCaret, ocrCopyPlan } from './pre_text.js';
 import { mergeLines } from './text_sync.js';
 import { checkLines } from './checks.js';
+import { repairLines } from './repair.js';
 import { loadDraft, saveDraft, clearDraft } from './draft.js';
 
 /* ==================== 预处理 v2：单文本框 raw 编辑器 ====================
@@ -85,8 +86,14 @@ export function commitText() {
       issues: [{ code: 'L0', block: 0, blocks: [], message: '当前没有任何歌词行：要清空请删除工程，不要靠保存' }]
     };
   }
+  /* 自动校正（DESIGN D19）：只改 dur、不动 start，数学上无解的三类原样留给 checkLines 报。 */
+  var repaired = repairLines(lines, S.lines, map);
+  lines = repaired.lines;
   var issues = checkLines(lines);
-  return { ok: !issues.length, issues: issues, total: issues.length, lines: lines, textDirty: dirty, added: added, removed: removed, map: map, bin: bin };
+  return {
+    ok: !issues.length, issues: issues, total: issues.length, lines: lines, textDirty: dirty,
+    added: added, removed: removed, map: map, bin: bin, fixes: repaired.fixes
+  };
 }
 
 /* 切行预检（§4.6）：对整篇文本跑 L0 + L1 + L2，只显示不阻断、不落盘。
@@ -100,9 +107,9 @@ export function runPrecheck() {
       /* 与 commitText 同口径：只有 [字幕]/空行时保存会被拦，预检也要提前显示 */
       issues.push({ code: 'L0', block: 0, blocks: [], message: '文本里没有任何 [语音] 行：要清空请删除工程，不要靠保存' });
     } else {
-      /* 预检用独立回收站副本：不读也不改会话 lineBin */
+      /* 预检用独立回收站副本：不读也不改会话 lineBin；自动校正后再判（只显示修不掉的） */
       var merged = mergeLines(S.lines, parsed.blocks, {});
-      issues = issues.concat(checkLines(merged.lines));
+      issues = issues.concat(checkLines(repairLines(merged.lines, S.lines, merged.map).lines));
     }
   }
   setPrecheck(issues);
@@ -563,6 +570,7 @@ export function resetEditor() {
   S.commitIssues = null;
   S.lastBlockSig = undefined;
   S.lineBin = {};
+  S.autoFixes = [];
   S.savingAll = null; /* 切工程后旧工程的在途保存不得挡住新工程的第一次保存 */
   draftHlCache = { val: null, pos: -1, cw: -1, lh: 0, topA: 0, h: 0 };
   setPrecheck(null);
@@ -588,6 +596,7 @@ export function bindEditor() {
     clearStatus();
     resetBlockHint();
     S.commitIssues = null;
+    S.autoFixes = [];
     hideLint();
     setPrecheck(null);
     syncLineCount();
@@ -622,6 +631,18 @@ export function bindEditor() {
       var n = parseInt(item.getAttribute('data-block'), 10);
       if (el.lintPop) el.lintPop.hidden = true;
       if (n > 0) locateBlock(n);
+    });
+  }
+  /* 「已自动校正 N 处」标签：点开/收起明细浮层；点外部收起 */
+  if (el.autoFixChip) {
+    el.autoFixChip.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (el.autoFixPop) el.autoFixPop.hidden = !el.autoFixPop.hidden;
+    });
+    document.addEventListener('click', function (e) {
+      if (!el.autoFixPop || el.autoFixPop.hidden) return;
+      if (el.autoFixPop.contains(e.target) || el.autoFixChip.contains(e.target)) return;
+      el.autoFixPop.hidden = true;
     });
   }
   /* #draftLint：点整条 → 定位到第一条问题的块；右侧按钮 → 还原到已保存版本 */

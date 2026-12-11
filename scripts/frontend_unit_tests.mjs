@@ -23,7 +23,6 @@ import {
   preBlockText
 } from '../app/static/assets/pre_text.js';
 import {
-  boundaryWindow,
   isPlaceholderText,
   lcsPairs,
   lineSig,
@@ -38,6 +37,10 @@ import {
   issueLabel,
   issueWhere
 } from '../app/static/assets/checks.js';
+import {
+  repairLines,
+  SEAM_GAP_MS
+} from '../app/static/assets/repair.js';
 import {
   buildDoc,
   copyWords,
@@ -55,8 +58,8 @@ import { S, el } from '../app/static/assets/state.js';
 
 // ---------------------------------------------------------------- 固定构造
 
-/* 模型行 fixtures。D14：win_* 是 [语音] 括号的权威窗口，故意设得比首末字宽，
- * 用来证明 preBlockText 读 win_* 而不是首末字。 */
+/* 模型行 fixtures。D14 已废：win_* 是派生显示字段，故意把它设得比首末字宽，
+ * 用来证明 preBlockText / 校验都只认首末字。 */
 const LINE_A = {
   ocr_start_ms: 1000,
   ocr_end_ms: 2500,
@@ -172,10 +175,10 @@ function restoreS(snap) {
 // ---------------------------------------------------------------- preBlockText
 
 describe('preBlockText', () => {
-  test('普通行：[语音] 括号读 win_*（D14），[字幕] 括号读 ocr_*', () => {
+  test('普通行：[语音] 括号由首末字生成（D14 废），[字幕] 括号读 ocr_*', () => {
     assert.equal(
       preBlockText(LINE_A),
-      '[字幕] [1000,1500]甲乙\n[语音] [1150,900]甲(1200,300)乙(1500,500)'
+      '[字幕] [1000,1500]甲乙\n[语音] [1200,800]甲(1200,300)乙(1500,500)'
     );
   });
 
@@ -225,7 +228,7 @@ describe('preBlockText', () => {
         win_end_ms: 50,
         words: [{ char: '甲', start_ms: 99.6, end_ms: 50 }]
       }),
-      '[字幕] [100,0]甲\n[语音] [50,0]甲(100,0)'
+      '[字幕] [100,0]甲\n[语音] [100,0]甲(100,0)'
     );
   });
 
@@ -343,9 +346,9 @@ describe('parsePreText', () => {
         ocrDur: 1500,
         ocrText: '甲乙',
         hasOcr: true,
-        winStart: 1150,
-        winDur: 900,
-        winEnd: 2050,
+        winStart: 1200,
+        winDur: 800,
+        winEnd: 2000,
         words: [
           { char: '甲', start_ms: 1200, end_ms: 1500 },
           { char: '乙', start_ms: 1500, end_ms: 2000 }
@@ -359,9 +362,9 @@ describe('parsePreText', () => {
         ocrDur: 1000,
         ocrText: '丙丁',
         hasOcr: true,
-        winStart: 1050,
-        winDur: 1000,
-        winEnd: 2050,
+        winStart: 1100,
+        winDur: 900,
+        winEnd: 2000,
         words: [
           { char: '丙', start_ms: 1100, end_ms: 1500 },
           { char: '丁', start_ms: 1500, end_ms: 2000 }
@@ -1297,7 +1300,7 @@ describe('text_sync：mergeLines', () => {
   });
 });
 
-// ---------------------------------------------------------------- 边界字增删 → 窗口跟随
+// ---------------------------------------------------------------- win_* 派生自首末字（D14 废）
 
 /* 逐字构造旧模型行：pairs = [[字, start, end], ...]，win = [start, end] */
 function lineOf(pairs, win, extra) {
@@ -1319,7 +1322,7 @@ function mergeWin(oldLines, text) {
   return mergeLines(oldLines, parsed.blocks, {}).lines;
 }
 
-describe('text_sync：边界字增删 → 窗口跟随', () => {
+describe('text_sync：win_* = 首末字（D14 废）', () => {
   test('行首添 1 字、起点早于旧窗口：win_start 扩到新首字', () => {
     const old = mkModel('甲乙', 1000, 2000);
     const lines = mergeWin([old], '[语音] [1000,1000]丙(500,500)甲(1000,500)乙(1500,500)');
@@ -1365,11 +1368,11 @@ describe('text_sync：边界字增删 → 窗口跟随', () => {
     assert.equal(del[0].win_end_ms, 2000);
   });
 
-  test('行首添字但落在窗口内：窗口不变（min 分支）', () => {
+  test('行首添字：win_start 跟着新首字（不再保留宽窗口）', () => {
     const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 800, win_end_ms: 2500 });
     const lines = mergeWin([wide], '[语音] [800,1700]丙(900,100)甲(1000,500)乙(1500,500)');
-    assert.equal(lines[0].win_start_ms, 800);
-    assert.equal(lines[0].win_end_ms, 2500);
+    assert.equal(lines[0].win_start_ms, 900);
+    assert.equal(lines[0].win_end_ms, 2000);
   });
 
   test('只改中间字：窗口不变', () => {
@@ -1386,34 +1389,34 @@ describe('text_sync：边界字增删 → 窗口跟随', () => {
     assert.equal(lines[0].win_end_ms, 2000);
   });
 
-  test('首字时间挪早：仍在窗口内不变，挪出窗口才扩', () => {
+  test('首字时间挪早/挪晚：win_start 恒等于首字 start', () => {
     const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 800, win_end_ms: 2500 });
     const inside = mergeWin([wide], '[语音] [800,1700]甲(900,600)乙(1500,500)');
-    assert.equal(inside[0].win_start_ms, 800);
-    assert.equal(inside[0].win_end_ms, 2500);
+    assert.equal(inside[0].win_start_ms, 900);
+    assert.equal(inside[0].win_end_ms, 2000);
 
     const outside = mergeWin([wide], '[语音] [800,1700]甲(700,800)乙(1500,500)');
     assert.equal(outside[0].win_start_ms, 700);
-    assert.equal(outside[0].win_end_ms, 2500);
+    assert.equal(outside[0].win_end_ms, 2000);
   });
 
-  test('宽窗口的行没动边界字：只改别的行后提交，该行 win_* 不变', () => {
+  test('宽窗口的行没动：提交后 win_* 也被收成首末字', () => {
     const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 800, win_end_ms: 2500 });
     const other = mkModel('丙丁', 3000, 4000);
     const text = buildPreText([wide, other]).replace('丙(3000', '戊(3000');
     const r = commitWith(text, [wide, other]);
     assert.equal(r.ok, true, JSON.stringify(r.issues));
     assert.equal(r.lines[0].text, '甲乙');
-    assert.equal(r.lines[0].win_start_ms, 800);
-    assert.equal(r.lines[0].win_end_ms, 2500);
+    assert.equal(r.lines[0].win_start_ms, 1000);
+    assert.equal(r.lines[0].win_end_ms, 2000);
     assert.equal(r.lines[1].text, '戊丁');
   });
 
-  test('粘贴新块（无配对旧行）括号与字不符：L1 仍拦', () => {
+  test('粘贴新块（无配对旧行）括号与字不符：按字重算后通过', () => {
     const r = commitWith('[语音] [5000,1000]甲(100,500)乙(600,400)', []);
-    assert.equal(r.ok, false);
-    assert.ok(r.issues.some((i) => i.code === 'L1' && /早于本行窗口起点/.test(i.message)),
-      JSON.stringify(r.issues));
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.lines[0].win_start_ms, 100);
+    assert.equal(r.lines[0].win_end_ms, 1000);
   });
 
   test('连续同字：前面添一个同字扩、删掉最早的同字收', () => {
@@ -1493,28 +1496,28 @@ describe('text_sync：边界字增删 → 窗口跟随', () => {
     }
   });
 
-  test('只改括号、不动字：手改值原样保留', () => {
+  test('只改括号、不动字：括号被首末字覆盖', () => {
     const old = mkModel('甲乙', 1000, 2000);
     const lines = mergeWin([old], '[语音] [600,2000]甲(1000,500)乙(1500,500)');
-    assert.equal(lines[0].win_start_ms, 600);
-    assert.equal(lines[0].win_end_ms, 2600);
+    assert.equal(lines[0].win_start_ms, 1000);
+    assert.equal(lines[0].win_end_ms, 2000);
   });
 
-  test('行尾字变晚但仍在 typed 窗口内：max 分支不扩', () => {
+  test('行尾字变晚：win_end 跟着末字走（不再保留宽窗口）', () => {
     const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 1000, win_end_ms: 3000 });
     const lines = mergeWin([wide], '[语音] [1000,2000]甲(1000,500)丙(1500,1000)');
     assert.equal(lines[0].win_start_ms, 1000);
-    assert.equal(lines[0].win_end_ms, 3000);
+    assert.equal(lines[0].win_end_ms, 2500);
   });
 
-  test('行尾字变、时间相同：保留 typedE（不缩也不扩）', () => {
+  test('行尾字变、时间不变：win_end 仍等于末字', () => {
     const old = mkModel('甲乙', 1000, 2000, { win_start_ms: 1000, win_end_ms: 2600 });
     const lines = mergeWin([old], '[语音] [1000,1600]甲(1000,500)丙(1500,500)');
     assert.equal(lines[0].win_start_ms, 1000);
-    assert.equal(lines[0].win_end_ms, 2600);
+    assert.equal(lines[0].win_end_ms, 2000);
   });
 
-  test('回收站恢复的扩展字段没有 words：窗口仍按文本框括号，L1 照拦', () => {
+  test('回收站恢复的扩展字段没有 words：win_* 按字重算，不再拦 L1', () => {
     const old = mkModel('甲乙', 1000, 2000);
     const bin = {};
     mergeLines([old], [], bin); /* old -> 回收站（只存扩展字段，无 words / 时间） */
@@ -1523,20 +1526,11 @@ describe('text_sync：边界字增删 → 窗口跟随', () => {
     const r = mergeLines([], parsed.blocks, bin);
     assert.equal(r.added, 1);
     assert.equal(r.lines[0].kind, 'ocr'); /* 扩展字段确实从回收站恢复 */
-    assert.equal(r.lines[0].win_start_ms, 5000);
-    assert.equal(r.lines[0].win_end_ms, 6000);
-    assert.ok(checkLines(r.lines).some((i) => i.code === 'L1' && /早于本行窗口起点/.test(i.message)),
-      JSON.stringify(checkLines(r.lines)));
+    assert.equal(r.lines[0].win_start_ms, 100);
+    assert.equal(r.lines[0].win_end_ms, 1000);
+    assert.deepEqual(checkLines(r.lines), []);
   });
 
-  test('boundaryWindow：旧行 words 为空数组时原样返回 typed', () => {
-    assert.deepEqual(boundaryWindow([], [{ char: '甲', start_ms: 0, end_ms: 10 }], 10, 20), { s: 10, e: 20 });
-  });
-
-  test('boundaryWindow：无配对旧行 / 无字时原样采信 typed', () => {
-    assert.deepEqual(boundaryWindow(null, [{ char: '甲', start_ms: 0, end_ms: 1 }], 10, 20), { s: 10, e: 20 });
-    assert.deepEqual(boundaryWindow([{ char: '甲', start_ms: 0, end_ms: 1 }], [], 10, 20), { s: 10, e: 20 });
-  });
 });
 
 // ---------------------------------------------------------------- checks
@@ -1570,61 +1564,46 @@ describe('checks：blocksToLines', () => {
 });
 
 describe('checks：L1 行内', () => {
-  test('首字早于窗口起点 -> 报', () => {
-    const issues = checkLine(0, checkLineOf([['甲', 100, 200]], [300, 1000]));
+  test('窗口不再参与判据（D14 废）：括号与字不符也不报', () => {
+    assert.deepEqual(checkLine(0, checkLineOf([['甲', 100, 200]], [300, 1000])), []);
+    assert.deepEqual(checkLine(0, checkLineOf([['甲', 100, 200]], [0, 150])), []);
+    assert.deepEqual(checkLine(0, checkLineOf([['甲', 50000, 50500]], [50000, 50000])), []);
+  });
+
+  test('字时长为 0 -> 报，带 token 与建议值', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 100, 100], ['乙', 200, 300]]));
     assert.equal(issues.length, 1);
-    assert.equal(issues[0].code, 'L1');
-    assert.match(issues[0].message, /早于本行窗口起点/);
+    assert.match(issues[0].message, /时长为 0ms：甲\(100,0\) → 建议 甲\(100,50\)/);
   });
 
-  test('末字晚于窗口终点 -> 报', () => {
-    const issues = checkLine(0, checkLineOf([['甲', 100, 200]], [0, 150]));
+  test('相邻字交叉 -> 报，建议缩短前字 dur', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 150, 250]]));
     assert.equal(issues.length, 1);
-    assert.match(issues[0].message, /超出本行窗口终点/);
+    assert.match(issues[0].message, /交叉（重叠 50ms）：甲\(100,100\) 与 乙\(150,100\) → 建议 甲\(100,50\)/);
   });
 
-  test('行窗口为 0 -> 只报「行时长为 0」，不再看字', () => {
-    const issues = checkLine(0, checkLineOf([['甲', 50000, 50000]], [50000, 50000]));
+  test('两字 start 相同 -> 报「吸收不了」并建议后字让位', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 100, 200]]));
     assert.equal(issues.length, 1);
-    assert.match(issues[0].message, /行时长为 0ms/);
+    assert.match(issues[0].message, /吸收不了：甲\(100,100\) 与 乙\(100,100\) → 建议 乙\(200,100\)/);
   });
 
-  test('窗口为 0、字有长度：判据 1 先报，不等到末字越界', () => {
-    const issues = checkLine(0, checkLineOf([['甲', 50000, 50500]], [50000, 50000]));
+  test('倒挂 -> 报「吸收不了」', () => {
+    const issues = checkLine(0, checkLineOf([['甲', 300, 400], ['乙', 100, 200]]));
     assert.equal(issues.length, 1);
-    assert.match(issues[0].message, /行时长为 0ms/);
+    assert.match(issues[0].message, /吸收不了/);
   });
 
-  test('字时长为 0 -> 报', () => {
-    const issues = checkLine(0, checkLineOf([['甲', 100, 100], ['乙', 200, 300]], [0, 1000]));
-    assert.equal(issues.length, 1);
-    assert.match(issues[0].message, /时长为 0ms/);
+  test('首尾相接 / 正常有序 / 行内缝隙 -> 放行', () => {
+    assert.deepEqual(checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 200, 300]])), []);
+    assert.deepEqual(checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 250, 400]])), []);
   });
 
-  test('相邻字交叉 -> 报', () => {
-    const issues = checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 150, 250]], [0, 1000]));
-    assert.equal(issues.length, 1);
-    assert.match(issues[0].message, /交叉/);
-  });
-
-  test('两字时间完全相同 -> 报（相邻交叉）', () => {
-    const issues = checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 100, 200]], [0, 1000]));
-    assert.equal(issues.length, 1);
-    assert.match(issues[0].message, /交叉/);
-  });
-
-  test('首尾相接（prev.end == cur.start）-> 放行', () => {
-    assert.deepEqual(checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 200, 300]], [0, 1000])), []);
-  });
-
-  test('正常有序 -> 放行', () => {
-    assert.deepEqual(checkLine(0, checkLineOf([['甲', 100, 200], ['乙', 250, 400]], [0, 1000])), []);
-  });
-
-  test('没有字 -> L1 报（正常数据由 L0 先拦）', () => {
+  test('没有字 -> L1 报，并给两个出口', () => {
     const issues = checkLine(0, { words: [], win_start_ms: 0, win_end_ms: 1000 });
     assert.equal(issues.length, 1);
     assert.match(issues[0].message, /没有任何字/);
+    assert.match(issues[0].message, /删掉这条/);
   });
 });
 
@@ -1684,9 +1663,8 @@ describe('checks：问题分类 / 位置（右上角摘要用）', () => {
     assert.equal(issueLabel({ code: 'DOT', message: '插字占位符' }), '插字占位符');
     assert.equal(issueLabel({ code: 'L2', message: '第 2 块与第 1 块时间交叉或倒挂' }), '行时间重叠/倒挂');
     assert.equal(issueLabel({ code: 'L1', message: '第 2 字与第 1 字交叉（重叠 50ms）' }), '字块重叠');
-    assert.equal(issueLabel({ code: 'L1', message: '行时长为 0ms（窗口 1–1）' }), '行时长为 0');
-    assert.equal(issueLabel({ code: 'L1', message: '第 1 字时长为 0ms（100）' }), '字时长为 0');
-    assert.equal(issueLabel({ code: 'L1', message: '首字「甲」100 早于本行窗口起点 300' }), '字超出本行窗口');
+    assert.equal(issueLabel({ code: 'L1', message: '第 1 字「甲」时长为 0ms：甲(100,0) → 建议 甲(100,50)' }), '字时长为 0');
+    assert.equal(issueLabel({ code: 'L1', message: '第 2 字「乙」start 100 不晚于第 1 字「甲」start 100，持续时间吸收不了' }), '字时间倒挂');
     assert.equal(issueLabel({ code: 'L1', message: '第 1 块没有任何字' }), '空行没有字');
     assert.equal(issueLabel({ code: 'BE', message: '后端' }), '后端体检');
   });
@@ -1703,8 +1681,8 @@ describe('checks：问题分类 / 位置（右上角摘要用）', () => {
 describe('checks：checkLines / checkModel', () => {
   test('checkLines = 全部 L1 + L2（不是只报第一条）', () => {
     const issues = checkLines([
-      checkLineOf([['甲', 100, 200], ['乙', 150, 250]], [0, 1000]),
-      checkLineOf([['丙', 100, 200]], [300, 400])
+      checkLineOf([['甲', 100, 200], ['乙', 150, 250]]),
+      checkLineOf([['丙', 100, 200], ['丁', 150, 250]])
     ]);
     assert.ok(issues.filter((i) => i.code === 'L1').length >= 2);
     assert.ok(issues.some((i) => i.code === 'L2'));
@@ -1721,6 +1699,128 @@ describe('checks：checkLines / checkModel', () => {
     assert.equal(q.length, 0);
     const ph = checkModel([mkModel('？', 0, 1000)]);
     assert.equal(ph.length, 0);
+  });
+});
+
+// ---------------------------------------------------------------- repair（D19：只改 dur，不动 start）
+
+/* 逐字构造行：pairs = [[字, start, end], ...] */
+function rline(pairs, extra) {
+  const words = pairs.map(([char, s, e]) => ({ char, start_ms: s, end_ms: e }));
+  return Object.assign({
+    start_ms: words[0].start_ms,
+    end_ms: words[words.length - 1].end_ms,
+    text: pairs.map((p) => p[0]).join(''),
+    words,
+    win_start_ms: words[0].start_ms,
+    win_end_ms: words[words.length - 1].end_ms
+  }, extra || {});
+}
+
+describe('repair：行内交叉 / 新接缝 / 行间', () => {
+  test('行内 3ms 交叉 -> 缩短前字 dur，start 一字不动', () => {
+    const cand = [rline([['罩', 66720, 67003], ['婵', 67000, 67560]])];
+    const r = repairLines(cand, cand, null);
+    assert.deepEqual(r.lines[0].words, [
+      { char: '罩', start_ms: 66720, end_ms: 67000 },
+      { char: '婵', start_ms: 67000, end_ms: 67560 }
+    ]);
+    assert.equal(r.fixes.length, 1);
+    assert.equal(r.fixes[0].kind, 'overlap');
+    assert.equal(r.fixes[0].text, '第 1 块 第 1 字 罩(66720,283) → 罩(66720,280) ｜ 吸收 3ms 行内重叠');
+  });
+
+  test('既有接缝的缝隙：一律不动（用户有意留的缝隙不会被吃）', () => {
+    const cand = [rline([['甲', 0, 200], ['乙', 230, 400]])];
+    const r = repairLines(cand, cand, null);
+    assert.equal(r.fixes.length, 0);
+    assert.equal(r.lines[0].words[0].end_ms, 200);
+  });
+
+  test('新接缝的 ≤50ms 缝隙 -> 拉长前字补上', () => {
+    const old = [rline([['甲', 0, 200], ['X', 200, 400]])];
+    const cand = [rline([['甲', 0, 200], ['乙', 230, 400]])];
+    const r = repairLines(cand, old, [0]);
+    assert.equal(r.lines[0].words[0].end_ms, 230);
+    assert.equal(r.fixes[0].kind, 'seamGap');
+    assert.ok(SEAM_GAP_MS >= 30);
+  });
+
+  test('新接缝的大缝隙不吸收（搬字可能隔着一整句停顿）', () => {
+    const old = [rline([['甲', 0, 200], ['X', 200, 400]])];
+    const cand = [rline([['甲', 0, 200], ['乙', 900, 1000]])];
+    const r = repairLines(cand, old, [0]);
+    assert.equal(r.lines[0].words[0].end_ms, 200);
+    assert.equal(r.fixes.length, 0);
+  });
+
+  test('行间交叉 -> 缩短前一末字；行间缝隙从不吸收', () => {
+    const cand = [rline([['甲', 0, 200], ['乙', 200, 600]]), rline([['丙', 500, 900]])];
+    const r = repairLines(cand, cand, null);
+    assert.equal(r.lines[0].words[1].end_ms, 500);
+    assert.equal(r.fixes[0].kind, 'l2');
+    const gap = [rline([['甲', 0, 200]]), rline([['丙', 230, 400]])];
+    assert.equal(repairLines(gap, gap, null).fixes.length, 0);
+  });
+
+  test('0 时长字 -> 按后字 start 补齐', () => {
+    const cand = [rline([['甲', 0, 0], ['乙', 200, 400]])];
+    const r = repairLines(cand, cand, null);
+    assert.equal(r.lines[0].words[0].end_ms, SEAM_GAP_MS);
+    assert.equal(r.fixes[0].kind, 'zeroDur');
+  });
+
+  test('同 start / 倒挂：原样不动，留给 checks 报', () => {
+    const same = [rline([['甲', 100, 200], ['乙', 100, 200]])];
+    const r1 = repairLines(same, same, null);
+    assert.equal(r1.fixes.length, 0);
+    assert.deepEqual(r1.lines[0].words[1], { char: '乙', start_ms: 100, end_ms: 200 });
+    assert.ok(checkLines(r1.lines).some((i) => /吸收不了/.test(i.message)));
+
+    const invert = [rline([['甲', 300, 400], ['乙', 100, 200]])];
+    const r2 = repairLines(invert, invert, null);
+    assert.equal(r2.fixes.length, 0);
+    assert.ok(checkLines(r2.lines).length > 0);
+  });
+
+  test('行间压到 ≤0：不动，留给 checkBetween 报', () => {
+    const cand = [rline([['甲', 200, 400]]), rline([['乙', 150, 300]])];
+    const r = repairLines(cand, cand, null);
+    assert.equal(r.fixes.length, 0);
+    assert.equal(checkBetween(r.lines).length, 1);
+  });
+
+  test('不改输入对象（纯波形路径传的是模型浅拷贝）', () => {
+    const cand = [rline([['甲', 0, 283], ['乙', 280, 840]])];
+    const before = JSON.parse(JSON.stringify(cand));
+    repairLines(cand, cand, null);
+    assert.deepEqual(cand, before);
+  });
+
+  test('win_* 恒等于首末字', () => {
+    const cand = [rline([['甲', 0, 200]], { win_start_ms: -50, win_end_ms: 900 })];
+    const r = repairLines(cand, cand, null);
+    assert.equal(r.lines[0].win_start_ms, 0);
+    assert.equal(r.lines[0].win_end_ms, 200);
+  });
+
+  test('拆行（把下一行开头搬到上一行尾）：3ms 交叉被吸收，直接能存', () => {
+    /* 旧：第 1 块 甲 乙 / 第 2 块 丙 丁 ；新：第 1 块 甲 乙 丙（新接缝 3ms 缝隙）/ 第 2 块 丁 */
+    const old = [
+      rline([['甲', 0, 1000], ['乙', 1000, 2000]]),
+      rline([['丙', 2000, 3000], ['丁', 3000, 4000]])
+    ];
+    const text = [
+      '[语音] [0,2000]甲(0,1000)乙(1000,1000)丙(1997,1000)',
+      '[语音] [3000,1000]丁(3000,1000)'
+    ].join('\n\n');
+    const r = commitWith(text, old);
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.fixes.length, 1);
+    assert.equal(r.fixes[0].kind, 'overlap'); /* 截图那种：搬过来的字 start 早 3ms */
+    assert.equal(r.lines[0].words[1].end_ms, 1997);
+    assert.equal(r.lines[0].win_end_ms, 2997);
+    assert.equal(r.lines[1].words[0].start_ms, 3000);
   });
 });
 
@@ -1783,24 +1883,24 @@ describe('commitText：L0 / 合并 / L1 / L2 串联', () => {
     assert.match(l2[0].message, /第 4 块与第 3 块/);
   });
 
-  test('复制后只把首字后移、括号不动：L1 必须报（相邻字交叉）', () => {
+  test('复制后只把首字后移成倒挂：dur 修不掉，L1 报「吸收不了」', () => {
     const copy = '[语音] [2000,300]戊(2150,50)己(2100,100)庚(2200,100)';
     const text = insertBlockAfter(BASE_TEXT, 3, copy);
     const r = commitWith(text, BASE);
     assert.equal(r.ok, false);
-    const l1 = r.issues.filter((i) => i.code === 'L1');
-    assert.ok(l1.length >= 1);
-    assert.ok(l1.some((i) => /交叉/.test(i.message)));
-    assert.ok(l1.every((i) => i.blocks[0] === 4));
+    assert.equal(r.fixes.length, 0);
+    assert.ok(r.issues.some((i) => i.code === 'L1' && /吸收不了/.test(i.message)), JSON.stringify(r.issues));
+    assert.equal(r.lines[3].words[0].start_ms, 2150);
+    assert.equal(r.lines[3].words[1].start_ms, 2100);
   });
 
-  test('复制后把 [语音] 括号改成 21000,3000、字不动：L1 必须报首字早于窗口', () => {
+  test('复制后把 [语音] 括号改成 21000,3000、字不动：窗口按字重算后通过', () => {
     const copy = '[语音] [21000,3000]戊(2000,100)己(2100,100)庚(2200,100)';
     const text = insertBlockAfter(BASE_TEXT, 3, copy);
     const r = commitWith(text, BASE);
-    assert.equal(r.ok, false);
-    const l1 = r.issues.filter((i) => i.code === 'L1');
-    assert.ok(l1.some((i) => /早于本行窗口起点/.test(i.message)));
+    assert.equal(r.lines[3].win_start_ms, 2000);
+    assert.equal(r.lines[3].win_end_ms, 2300);
+    assert.ok(r.issues.every((i) => i.code === 'L2'), JSON.stringify(r.issues));
   });
 
   test('复制后整行平移到别处、字与括号全部改到位：L1/L2 都不报', () => {
@@ -1844,36 +1944,42 @@ describe('commitText：L0 / 合并 / L1 / L2 串联', () => {
     assert.deepEqual(l2[0].blocks, [2, 3]);
   });
 
-  test('相邻字交叉：L1 必须报', () => {
+  test('相邻字交叉：自动缩短前字后通过', () => {
     const r = commitWith('[语音] [0,1000]甲(100,100)乙(150,100)', []);
-    assert.equal(r.ok, false);
-    assert.ok(r.issues.some((i) => i.code === 'L1' && /交叉/.test(i.message)));
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.fixes[0].kind, 'overlap');
+    assert.equal(r.lines[0].words[0].end_ms, 150);
+    assert.equal(r.lines[0].words[1].start_ms, 150);
   });
 
-  test('两字时间完全相同：L1 必须报', () => {
+  test('两字时间完全相同：dur 无解，L1 必须报并给建议值', () => {
     const r = commitWith('[语音] [0,1000]甲(100,100)乙(100,100)', []);
     assert.equal(r.ok, false);
-    assert.ok(r.issues.some((i) => i.code === 'L1' && /交叉/.test(i.message)));
+    assert.equal(r.fixes.length, 0);
+    assert.ok(r.issues.some((i) => i.code === 'L1' && /吸收不了/.test(i.message) && /建议 乙\(200,100\)/.test(i.message)),
+      JSON.stringify(r.issues));
   });
 
-  test('[语音] [50000,0]？(50000,0)：L1 报行时长为 0', () => {
+  test('[语音] [50000,0]？(50000,0)：字时长为 0，自动补齐后通过', () => {
     const r = commitWith('[语音] [50000,0]？(50000,0)', []);
-    assert.equal(r.ok, false);
-    assert.equal(r.issues.length, 1);
-    assert.match(r.issues[0].message, /行时长为 0ms/);
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.fixes[0].kind, 'zeroDur');
+    assert.equal(r.lines[0].words[0].end_ms, 50000 + 50);
   });
 
-  test('[语音] [50000,0]甲(50000,500)：L1 判据 1 先报，不再报末字越界', () => {
+  test('[语音] [50000,0]甲(50000,500)：窗口不参与判据，行时长按字算', () => {
     const r = commitWith('[语音] [50000,0]甲(50000,500)', []);
-    assert.equal(r.ok, false);
-    assert.equal(r.issues.length, 1);
-    assert.match(r.issues[0].message, /行时长为 0ms/);
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.lines[0].start_ms, 50000);
+    assert.equal(r.lines[0].end_ms, 50500);
+    assert.equal(r.lines[0].win_end_ms, 50500);
   });
 
-  test('某个字 end == start（插字残留）：L1 必须报', () => {
+  test('某个字 end == start（插字残留）：自动按后字补齐', () => {
     const r = commitWith('[语音] [0,1000]甲(100,0)乙(200,300)', []);
-    assert.equal(r.ok, false);
-    assert.ok(r.issues.some((i) => i.code === 'L1' && /时长为 0ms/.test(i.message)));
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.fixes[0].kind, 'zeroDur');
+    assert.equal(r.lines[0].words[0].end_ms, 200);
   });
 
   test('只改 [字幕] 行括号为乱码：L0/L1/L2 都不报', () => {
@@ -1943,13 +2049,13 @@ describe('commitText：L0 / 合并 / L1 / L2 串联', () => {
     assert.match(r.issues[0].message, /插字占位符「※」/);
   });
 
-  test('文本不脏：原样使用模型，不重写未编辑行的宽窗口', () => {
+  test('文本不脏：win_* 也被收成首末字（D14 废）', () => {
     const wide = mkModel('甲乙', 1000, 2000, { win_start_ms: 500, win_end_ms: 2500 });
     const text = buildPreText([wide]);
     const r = commitWith(text, [wide], { clean: true });
     assert.equal(r.ok, true, JSON.stringify(r.issues));
-    assert.equal(r.lines[0].win_start_ms, 500);
-    assert.equal(r.lines[0].win_end_ms, 2500);
+    assert.equal(r.lines[0].win_start_ms, 1000);
+    assert.equal(r.lines[0].win_end_ms, 2000);
   });
 
   test('波形改首字后立即同步本行窗口，切文本改字仍可保存', () => {
@@ -2029,7 +2135,7 @@ describe('commitText：L0 / 合并 / L1 / L2 串联', () => {
     assert.ok(r.bin && Object.keys(r.bin).length === 1, JSON.stringify(r.bin));
   });
 
-  test('文本不脏也要跑 L1/L2（波形路径不能绕过校验）', () => {
+  test('文本不脏也要跑 L1/L2：能修的自动修，修不掉的仍拦', () => {
     const bad = mkModel('甲乙', 0, 1000);
     bad.words = [
       { char: '甲', start_ms: 100, end_ms: 300 },
@@ -2041,8 +2147,23 @@ describe('commitText：L0 / 合并 / L1 / L2 串联', () => {
     bad.win_end_ms = 1000;
     const text = buildPreText([bad]);
     const r = commitWith(text, [bad], { clean: true });
-    assert.equal(r.ok, false);
-    assert.ok(r.issues.some((i) => i.code === 'L1' && /交叉/.test(i.message)));
+    assert.equal(r.ok, true, JSON.stringify(r.issues));
+    assert.equal(r.fixes[0].kind, 'overlap');
+    assert.equal(r.lines[0].words[0].end_ms, 200);
+
+    /* 纯波形路径修不掉的那类（同 start）仍然拦 */
+    const hard = mkModel('甲乙', 0, 1000);
+    hard.words = [
+      { char: '甲', start_ms: 100, end_ms: 300 },
+      { char: '乙', start_ms: 100, end_ms: 400 }
+    ];
+    hard.start_ms = 100;
+    hard.end_ms = 400;
+    hard.win_start_ms = 0;
+    hard.win_end_ms = 1000;
+    const r2 = commitWith(buildPreText([hard]), [hard], { clean: true });
+    assert.equal(r2.ok, false);
+    assert.ok(r2.issues.some((i) => i.code === 'L1' && /吸收不了/.test(i.message)));
   });
 });
 

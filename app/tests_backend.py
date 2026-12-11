@@ -217,11 +217,12 @@ def test_validate_v2() -> None:
     check("干净单行 0 警告", warnings([line([("甲", 0, 500), ("乙", 500, 1000)], (0, 1000))]) == [],
           str(warnings([line([("甲", 0, 500), ("乙", 500, 1000)], (0, 1000))])))
     zero = warnings([line([("甲", 50000, 50000)], (50000, 50000))])
-    check("行窗口为 0 -> 报警", len(zero) == 1 and "行时长为 0ms" in zero[0], str(zero))
+    check("字时长为 0（窗口已不参与判据）-> 报警",
+          len(zero) == 1 and "时长为 0ms" in zero[0], str(zero))
     early = warnings([line([("甲", 100, 200)], (300, 1000))])
-    check("首字早于窗口 -> 报警", len(early) == 1 and "早于本行窗口起点" in early[0], str(early))
+    check("首字早于窗口 -> 不报警（win_* 已派生，D14 废）", early == [], str(early))
     late = warnings([line([("甲", 100, 200)], (0, 150))])
-    check("末字晚于窗口 -> 报警", len(late) == 1 and "超出本行窗口终点" in late[0], str(late))
+    check("末字晚于窗口 -> 不报警（win_* 已派生，D14 废）", late == [], str(late))
     zw = warnings([line([("甲", 100, 100), ("乙", 200, 300)], (0, 1000))])
     check("字时长为 0 -> 报警", len(zw) == 1 and "时长为 0ms" in zw[0], str(zw))
     cross = warnings([line([("甲", 100, 200), ("乙", 150, 250)], (0, 1000))])
@@ -237,9 +238,8 @@ def test_validate_v2() -> None:
     check("行序倒挂 -> 报警第 3 与第 2", len(inverted) == 1 and "第 3 块与第 2 块" in inverted[0],
           str(inverted))
     zero_win = warnings([line([("甲", 0, 100)], (50, 50)), line([("乙", 50, 60)], (50, 60))])
-    check("零窗口行仍参与 L2（与前端一致）",
-          any("行时长为 0ms" in w for w in zero_win) and any("第 2 块与第 1 块" in w for w in zero_win),
-          str(zero_win))
+    check("窗口为 0 的行仍参与 L2（窗口本身不报）",
+          len(zero_win) == 1 and "第 2 块与第 1 块" in zero_win[0], str(zero_win))
     qmark = warnings([line([("甲", 0, 100), ("※", 100, 200)], (0, 200))])
     check("插字占位符「※」-> 报警",
           len(qmark) == 1 and "插字占位符「※」" in qmark[0], str(qmark))

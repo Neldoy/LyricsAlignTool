@@ -13,6 +13,7 @@ import { cancelPendingTrackSeek, setLoopChip, buildTracks, pickDefaultTrack, loa
 import { closeWordEditor } from './editing.js';
 import { updateScroll } from './viewport.js';
 import { checkModel } from './checks.js';
+import { repairLines } from './repair.js';
 import { clearDraft } from './draft.js';
 
 function selectProject(id) {
@@ -343,7 +344,9 @@ export function exportQrc() {
     }
     triggerExport();
   };
-  if (!S.dirty && !preTextDirty()) { health(); return; }
+  /* 干净工程里也可能有能被自动校正的历史脏值：先走一次保存把它修正落盘，再体检导出 */
+  var repairable = repairLines(S.lines, S.lines, null).fixes.length > 0;
+  if (!S.dirty && !preTextDirty() && !repairable) { health(); return; }
   saveAll().then(function (ok) {
     if (ok) health();
     else toast('保存未完成，已取消导出');

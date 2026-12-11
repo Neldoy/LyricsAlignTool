@@ -626,7 +626,7 @@ async function main() {
     check('导出文件名头正确', (exp.headers.get('content-disposition') || '').includes("filename*=UTF-8''"),
       exp.headers.get('content-disposition'));
 
-    /* D14：文本脏时 [语音] 括号是权威窗口；保存后文本变干净，再按一次保存不得缩窄窗口 */
+    /* D14 已废：文本框里改 [语音] 括号不影响落盘窗口，win_* 恒等于首末字（只验不报错） */
     const wideWin = await evaluate(`(() => {
       const ta = document.getElementById('draftEditor');
       const blocks = ta.value.split('\\n\\n');
@@ -647,21 +647,77 @@ async function main() {
     check('改宽 [语音] 窗口后保存成功', wideSave.ok === true, JSON.stringify(wideSave));
     check('提交后模型撤销栈已清空', wideSave.undo === 0, String(wideSave.undo));
     const diskWide = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
-    check('宽窗口已落盘（D14 权威值）',
-      diskWide.lines[editInfo.idx].win_start_ms === wideWin.ns &&
-      diskWide.lines[editInfo.idx].win_end_ms === wideWin.end,
-      JSON.stringify([diskWide.lines[editInfo.idx].win_start_ms, diskWide.lines[editInfo.idx].win_end_ms]));
+    check('落盘 win_* = 首末字（手改的括号被重算）',
+      diskWide.lines[editInfo.idx].win_start_ms === diskWide.lines[editInfo.idx].start_ms &&
+      diskWide.lines[editInfo.idx].win_end_ms === diskWide.lines[editInfo.idx].end_ms,
+      JSON.stringify([diskWide.lines[editInfo.idx].win_start_ms, diskWide.lines[editInfo.idx].end_ms]));
     const cleanSave = await evaluate(`window.__saveAll().then(ok => ok)`);
     const diskClean = await (await fetch(`${base}/api/projects/${encodeURIComponent(PROJECT_NAME)}/lyrics`)).json();
-    check('文本干净再保存不缩窄窗口', cleanSave === true &&
-      diskClean.lines[editInfo.idx].win_start_ms === wideWin.ns &&
-      diskClean.lines[editInfo.idx].win_end_ms === wideWin.end,
+    check('文本干净再保存：win_* 仍等于首末字', cleanSave === true &&
+      diskClean.lines[editInfo.idx].win_start_ms === diskClean.lines[editInfo.idx].start_ms &&
+      diskClean.lines[editInfo.idx].win_end_ms === diskClean.lines[editInfo.idx].end_ms,
       JSON.stringify([diskWide.lines[editInfo.idx].win_start_ms, diskClean.lines[editInfo.idx].win_start_ms]));
     const undoBefore = await evaluate(`JSON.stringify(__lyricsState())`);
     await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }))`);
     await sleep(200);
     const undoAfter = await evaluate(`JSON.stringify(__lyricsState())`);
     check('提交后 Ctrl+Z 不会改回旧模型', undoBefore === undoAfter);
+
+    /* 自动校正（D19）：文本里把一个字的 start 提前 3ms 造行内交叉，保存应被吸收并入「已自动校正」 */
+    const fixEdit = await evaluate(`(() => {
+      const ta = document.getElementById('draftEditor');
+      const blocks = ta.value.split('\\n\\n');
+      for (let i = 0; i < blocks.length; i++) {
+        const lines = blocks[i].split('\\n');
+        const li = lines.findIndex((x) => x.trim().startsWith('[语音]'));
+        if (li < 0) continue;
+        let n = 0;
+        let changed = false;
+        lines[li] = lines[li].replace(/\\((\\d+),(\\d+)\\)/g, (mm, st, du) => {
+          n++;
+          if (n !== 2) return mm;
+          changed = true;
+          return '(' + (Number(st) - 3) + ',' + du + ')';
+        });
+        if (!changed) continue;
+        blocks[i] = lines.join('\\n');
+        const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        set.call(ta, blocks.join('\\n\\n'));
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        const toks = lines[li].match(/\\(\\d+,\\d+\\)/g);
+        return { block: i, secondStart: Number(toks[1].match(/\\d+/)[0]) };
+      }
+      return { error: '找不到有两个 token 的 [语音] 行' };
+    })()`);
+    if (fixEdit.error) fail(fixEdit.error);
+    const fixPre = await evaluate(`__runPrecheck()`);
+    check('行内 3ms 交叉预检不报（已被自动校正）', !fixPre.some((i) => i.code === 'L1'),
+      JSON.stringify(fixPre).slice(0, 300));
+    const fixSave = await evaluate(`window.__saveAll().then(ok => ({ ok }))`);
+    check('行内 3ms 交叉保存成功', fixSave.ok === true, JSON.stringify(fixSave).slice(0, 300));
+    const fixChip = await evaluate(`(() => {
+      const c = document.getElementById('autoFixChip');
+      return { hidden: c.hidden, text: c.textContent, title: c.title };
+    })()`);
+    check('「已自动校正」标签出现',
+      fixChip.hidden === false && /已自动校正 \d+ 处/.test(fixChip.text), JSON.stringify(fixChip));
+    const fixSeam = await evaluate(`(() => {
+      const blocks = document.getElementById('draftEditor').value.split('\\n\\n');
+      for (let i = 0; i < blocks.length; i++) {
+        const lines = blocks[i].split('\\n');
+        const li = lines.findIndex((x) => x.trim().startsWith('[语音]'));
+        if (li < 0) continue;
+        const toks = lines[li].match(/\\(\\d+,\\d+\\)/g) || [];
+        if (toks.length < 2) continue;
+        const p = (t) => t.slice(1, -1).split(',').map(Number);
+        const a = p(toks[0]);
+        const b = p(toks[1]);
+        return { aEnd: a[0] + a[1], bStart: b[0] };
+      }
+      return { error: '找不到两个 token 的行' };
+    })()`);
+    check('自动校正后首尾相接（前字 end == 后字 start）',
+      fixSeam.aEnd === fixSeam.bStart, JSON.stringify(fixSeam));
 
     /* 波形改首字 -> 窗口必须当场同步；再切到文本改字，保存不能被自己生成的旧括号拦住 */
     const waveEdit = await evaluate(`(() => {

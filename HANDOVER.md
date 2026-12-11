@@ -1,6 +1,6 @@
 # 交接文档（HANDOVER）
 
-> 最后更新：2026-12-10 · 版本 1.2.3
+> 最后更新：2026-12-11 · 版本 1.3.0
 > 读者：接手的自己人或下一个 AI。先读本文件 + `docs/DESIGN.md`，改功能前看对应模块与测试。
 
 ## 1. 这个工具
@@ -38,7 +38,7 @@ run.bat                                                          # 浏览器自�
 | `app/lyrics_text.py` | QRC / 已校对文本导入：拆壳、筛数据行、加 `[语音]` 前缀、直接出 v2（无预处理，不改时间） |
 | `app/lyrics_format.py` | QRC 壳与序列化（导出字节口径唯一来源） |
 
-**前端（22 个 ES 模块，入口 `main.js`）**
+**前端（23 个 ES 模块，入口 `main.js`）**
 
 | 文件 | 职责 |
 |---|---|
@@ -51,7 +51,8 @@ run.bat                                                          # 浏览器自�
 | `editor.js` | 单文本框：`commitText`（L0→合并→L1/L2）、预检、行号槽、草稿、胶囊、绑定 |
 | `pre_text.js` | 预处理文本 codec：`buildPreText/parsePreText/preBlockMeta/ocrCopyPlan`（无 DOM） |
 | `text_sync.js` | 结构合并：LCS 锚定 + 段内配对 + 回收站 + `boundaryWindow`（无 DOM） |
-| `checks.js` | L1/L2/导出体检与问题文案（无 DOM） |
+| `checks.js` | L1/L2/导出体检与问题文案（无 DOM；文案统一 `字(开始,持续)` 并给建议值） |
+| `repair.js` | **保存前自动校正（D19）**：只改 dur 不动 start；行内/行间交叉、0 时长字、新接缝缝隙；`win_*` 派生（无 DOM、零依赖） |
 | `draft.js` | localStorage 草稿 |
 | `lines.js` | 行列表增量渲染、当前行、三向联动 |
 | `editing.js` | 撤销栈 + 时间/文本编辑 + 字块就地改字 |
@@ -80,9 +81,11 @@ run.bat                                                          # 浏览器自�
   → editor.commitText()
       → parsePreText(text)             L0 语法（按 [语音] 行配对）
       → mergeLines(S.lines, blocks, bin) 结构合并（LCS/配对/回收站）
-      → checkLines(候选行)             L1 行内 + L2 行间
+      → repairLines(候选行, S.lines, map) 自动校正（D19，只改 dur）
+      → checkLines(候选行)             L1 行内 + L2 行间（只报修不掉的）
   → 不过：reportCommitFailure（#draftLint + 定位，模型/文本不动）
   → 全过：S.lines = 候选行 → saveAll() → POST /lyrics/save
+    成功回灌后 S.autoFixes = r.fixes → #autoFixChip 列出本次自动校正的明细
 ```
 
 纯波形编辑走同一 `saveAll()`；候选行 = 当前模型，`win_*` 已按行同步，仍跑 L1/L2。`saveAll` 按工程去重，响应回来时若期间有新修改则不回灌、保持脏。
@@ -96,7 +99,7 @@ run.bat                                                          # 浏览器自�
 3. QRC 只能走 `lyrics_format.lyrics_to_qrc`，不要就地拼字符串。
 4. 时间轴唯一来源是 `WaveView.viewStart/pxPerMs`；字块条/滚动条/命中测试都向它取值。
 5. 波形区时间/文本编辑必须走 `editing.commitEdit()`，否则撤销栈会漏。
-6. 文本框保存 = 提交：L0 → `mergeLines` → `checkLines`，全过才改模型；语音行数允许与模型行数不等，禁止恢复“块数必须相等”的硬校验。
+6. 文本框保存 = 提交：L0 → `mergeLines` → `repairLines` → `checkLines`，全过才改模型；语音行数允许与模型行数不等，禁止恢复“块数必须相等”的硬校验。预检（`runPrecheck`）必须与提交同一条链，否则打字时又会因为 3ms 噪声变红。
 7. 唯一脏状态：`S.dirty || preTextDirty()`；两个保存按钮/Ctrl+S/切区/切工程都走 `saveAll()`。
 8. 行扩展字段 `ocr_*/asr_raw_text/kind/aligned/flags` 全程保留；不要重建行时丢掉。
 9. DOM id 只增不改；前端保持 ESM 单入口，不往 `window` 挂业务函数（调试钩子除外）。
@@ -123,10 +126,14 @@ run.bat                                                          # 浏览器自�
 | 载入失败永久锁 | `loadLyrics` 失败要 `applyEditorUI()` 解锁，空模型保存仍会被 L0 拦 |
 | 行列表首次空 | 0 行也要渲染“暂无歌词行”，不能只看缓存是否非空 |
 | 抽轨旧缓存 | 源视频替换后按 sidecar（size+mtime_ns）重抽；旧缓存退回 mtime 判断 |
+| 缝隙吸收跨行会把两句焊成一行 | 行间真实存在 30/40ms 换气（`谁料皇榜-复测` 53530→53560）。吸收必须严格限制在**同一行内 + 本次新形成的相邻对**，行间缝隙一律不碰 |
+| 纯波形路径「修了又丢」 | `commitText` 只返回候选数组，`saveAll` 原本只在文本脏时回写 `S.lines`。自动校正对波形路径也必须回写，否则磁盘还是旧值、chip 却报「已自动校正」 |
+| `repairLines` 就地改会污染模型 | 纯波形路径传进来的是 `S.lines.slice()`（浅拷贝，words 是同一批对象）。repair 必须先深拷贝 word，单测锁「不改输入对象」 |
 
 ## 7. 已知限制
 
-- 撤销不含 meta；拆行/并行暂不支持（只提示，避免丢 OCR/ASR 对照字段）。
+- 撤销不含 meta；拆行/并行没有命令（做法是在文本框里把 token 剪切到相邻行，接缝由 `repair.js` 兜住，`[字幕]`/`ocr_*` 原样留在原行）。
+- 自动校正只改 dur：同 start / 倒挂 / 行间压到 ≤0 这三类数学上无解，仍然阻断并给建议值；「新接缝」判定用字符对签名，行内重复字（`的的`）可能误判成既有 → 只少修、不会错修。
 - 删行首/行尾字会收紧窗口余量；想保留宽窗口先改字保存、再改括号保存。
 - 合法重叠（对唱/合唱）会被 L2 判错；当前数据 0 重叠，真遇到再按 `kind/flags` 开豁免。
 - 预处理不把 token clamp 到窗口；跨窗 token 可能触发下一行 L2，导入体检会提示。
@@ -152,6 +159,7 @@ run.bat                                                          # 浏览器自�
 | 保存/QRC 命名/占位过滤 | `lyrics_doc.py` 的 `save_preprocessed/qrc_text/qrc_filename/first_token_ms/validate_v2_doc` |
 | 提交语义/锁定/草稿 | `editor.commitText/runPrecheck/resetToSaved`、`status.waveLocked`、`playback.saveAll/tryCommitForZone`、`draft.js` |
 | 行时间校验 | `checks.js` 的 `checkLine/checkBetween/checkModel` + `lyrics_doc.validate_v2_doc`，两边一起改 |
+| 自动校正（改哪些、改多少） | `repair.js` 的 `repairLines`（`SEAM_GAP_MS` 阈值在这里）+ `scripts/frontend_unit_tests.mjs` 的 `repair：*` 用例；改完同步 DESIGN D19 |
 | 结构合并（增删行） | `text_sync.mergeLines/lcsPairs/mapCurrent`、`pre_text.parsePreText` |
 | 三向联动/本行波形 | `editor.syncDraftHl`、`lines.highlightPreBlock/zoomToLineIndex/followPlayhead/selectLine` |
 | 波形/字块画法 | `wave-view.js`/`word-bar.js` 的 `draw()`，颜色在 `canvas.js C` 与 `word-bar.js WB` |
@@ -163,14 +171,14 @@ run.bat                                                          # 浏览器自�
 ## 9. 验证与发布
 
 ```powershell
-workenv\python.exe scripts\run_tests.py        # 6 步：248/14/62/25/162/196
+workenv\python.exe scripts\run_tests.py        # 6 步：248/14/62/25/166/202
 workenv\python.exe scripts\run_tests.py --backend-only
 node scripts\frontend_smoke.mjs [--keep] [--verbose]
 node --test scripts\frontend_unit_tests.mjs
 ```
 
 - 冒烟需要 Node 22+、Chrome/Edge、ffmpeg；临时 data/Chrome profile 只写 `%TEMP%`，不碰真实 `data/`。
-- 单测覆盖 `pre_text/text_sync/checks/model/state` 与 `editor.commitText/runPrecheck`（`el.draftEditor` 桩）。
+- 单测覆盖 `pre_text/text_sync/checks/repair/model/state` 与 `editor.commitText/runPrecheck`（`el.draftEditor` 桩）。
 - QRC 导入单测（`app/tests_lyrics_text.py`）锁两条最容易回归的点：字间间隙不被均摊、导出逐句逐字与输入一致。
 - 调试钩子：`__lyricsState/__waveState/__curState/__preEditorState/__gutterState/__saveAll/__syncPreNav/__preNavFromTime/__draftLint/__precheck/__commitText/__runPrecheck/__lintSummary/__resetToSaved/__ocrCopyState`。
 - 发布：改 `VERSION`（唯一来源）→ 双击 `package.bat`（或 `python scripts\package.py`）→ 根目录生成 `LyricsAlignTool_<版本>.zip`，自检 workenv/ffmpeg/文档齐全；`*.zip` 不提交。
