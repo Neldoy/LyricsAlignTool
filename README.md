@@ -6,8 +6,10 @@
 
 第一次用建议看 [使用说明-图文版.html](使用说明-图文版.html)（单文件，双击浏览器打开）。
 
+需要 Windows x64。运行时自带 Python 与 ffmpeg，系统**不需要**预装。
+
 ```powershell
-# 1. 还原运行时（workenv + ffmpeg，约 150MB，只需一次）
+# 1. 还原运行时（workenv + ffmpeg，约 150MB，只需一次，见「环境搭建」）
 powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
 
 # 2. 启动
@@ -37,16 +39,37 @@ HANDOVER.md               代码地图、坑、验证与发布
 data\                     素材（不进 git）
 ```
 
-## 依赖与环境
+## 环境搭建
 
-- Python **3.10.11**（官方 embeddable）+ flask 3.1.3 + numpy 2.2.6，见 `requirements.txt`。
-- ffmpeg **7.1.1**（gyan.dev essentials），只用 `ffmpeg.exe`，不需要 ffprobe。
-- 为什么不用 venv、二进制从哪来：见 [docs/环境还原.md](docs/环境还原.md)。
+仓库里**没有** `workenv\` 和 `ffmpeg\`：它们约 150MB，是二进制运行时，被 `.gitignore` 排除，克隆后不存在。用下面的脚本从官方来源重建（只需一次，需要联网和 PowerShell）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup_env.ps1
+```
+
+脚本做三件事：
+
+1. **`workenv\`**：下载官方 **CPython 3.10.11 Windows embeddable**（`python-3.10.11-embed-amd64.zip`）解压到 `workenv\`，改 `python310._pth` 让它加载 `Lib\site-packages`。
+2. 用 `get-pip.py` 安装 `requirements.txt` 锁定的 8 个包（flask 3.1.3、numpy 2.2.6 及传递依赖）到 `workenv\Lib\site-packages`。
+3. **`ffmpeg\`**：下载 gyan.dev **ffmpeg essentials**（文档基准 7.1.1，脚本默认取当前 release；只用基础能力，小版本差异不影响），只取 `ffmpeg.exe` 放进 `ffmpeg\`，不需要 ffprobe。
+
+为什么不用 venv、依赖为什么这样锁版本、二进制从哪来：见 [docs/环境还原.md](docs/环境还原.md)。
+
+**内网 / 下载慢的兜底**：脚本会跳过已存在的 `workenv\` / `ffmpeg\ffmpeg.exe`，所以也可以直接从已装好的机器把这两个目录拷过来。若只缺 ffmpeg，从别处拷一个 `ffmpeg.exe` 到 `ffmpeg\` 即可；被杀软误报时把 `ffmpeg\` 加白名单。
+
+**确认环境可用**：
+
+```powershell
+workenv\python.exe -c "import flask, numpy; print(flask.__version__, numpy.__version__)"
+# 期望 3.1.3 2.2.6
+```
+
+运行程序只需要上述运行时；跑前端测试另需 Node 22+ 和 Chrome（见「自检」）。
 
 ## 自检
 
 ```powershell
-workenv\python.exe scripts\run_tests.py               # 248/14/62/25/146/179
+workenv\python.exe scripts\run_tests.py               # 全量测试
 workenv\python.exe scripts\run_tests.py --backend-only # 只跑 Python
 node scripts\frontend_smoke.mjs [--keep] [--verbose]   # 需 Node 22+ / Chrome / ffmpeg
 node --test scripts\frontend_unit_tests.mjs             # 纯函数单测
